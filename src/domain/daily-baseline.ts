@@ -21,6 +21,27 @@ export interface PreviousMonthSummary {
   byDay: Map<number, { revenue: number; bookings: number }>;
 }
 
+export interface WeekdayProfileItem {
+  dayOfWeek: number;   // 0=Minggu .. 6=Sabtu
+  dayName: string;     // nama panjang dari Intl id-ID ('Senin', ...)
+  avgRevenue: number;  // Rupiah, dibulatkan
+  avgBookings: number; // 1 desimal
+  samples: number;     // jumlah kemunculan hari ini di bulan-bulan terpakai
+}
+
+export interface DayOfMonthProfileItem {
+  day: number;         // 1..31 (hanya tanggal yang ada di minimal 1 bulan terpakai)
+  avgRevenue: number;
+  avgBookings: number;
+  samples: number;     // jumlah bulan terpakai yang punya tanggal ini
+}
+
+export interface AnalyticsProfiles {
+  monthsUsed: number;
+  weekday: WeekdayProfileItem[];       // urut Senin..Minggu: [1, 2, 3, 4, 5, 6, 0]
+  dayOfMonth: DayOfMonthProfileItem[]; // urut tanggal naik
+}
+
 export interface DailyBaselineResult {
   available: boolean;
   reason?: 'INSUFFICIENT_HISTORY' | 'NO_HISTORY';
@@ -32,6 +53,7 @@ export interface DailyBaselineResult {
   windowEnd: { year: number; month: number };
   byDay: Map<number, DailyComparisonPoint>;
   previousMonth: PreviousMonthSummary;
+  profiles: AnalyticsProfiles;
 }
 
 export type MonthPosition = 'past' | 'current' | 'future';
@@ -137,6 +159,94 @@ export function daysInMonth(year: number, month: number): number {
  */
 function weekdayWib(year: number, month: number, day: number): number {
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+const ID_WEEKDAY_LONG = new Intl.DateTimeFormat('id-ID', { weekday: 'long', timeZone: 'UTC' });
+
+/**
+ * Membangun profil analitik independen mode:
+ * 1. Profil hari-sepekan (Senin s/d Minggu)
+ * 2. Profil tanggal (1 s/d 31)
+ */
+function buildAnalyticsProfiles(
+  usedMonths: Array<{ year: number; month: number; daysCount: number; key: string }>,
+  dailyTotals: Map<string, { revenue: number; bookings: number }>
+): AnalyticsProfiles {
+  if (!usedMonths || usedMonths.length === 0) {
+    return {
+      monthsUsed: 0,
+      weekday: [],
+      dayOfMonth: [],
+    };
+  }
+
+  const weekdaySum = [0, 0, 0, 0, 0, 0, 0];
+  const weekdayBookingsSum = [0, 0, 0, 0, 0, 0, 0];
+  const weekdayCount = [0, 0, 0, 0, 0, 0, 0];
+
+  for (const um of usedMonths) {
+    for (let d = 1; d <= um.daysCount; d++) {
+      const wd = weekdayWib(um.year, um.month, d);
+      const dateKey = `${um.year}-${String(um.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const dayData = dailyTotals.get(dateKey);
+
+      if (dayData) {
+        weekdaySum[wd] += dayData.revenue;
+        weekdayBookingsSum[wd] += dayData.bookings;
+      }
+      weekdayCount[wd] += 1;
+    }
+  }
+
+  // Urutan Senin (1) .. Minggu (0)
+  const weekdayOrder = [1, 2, 3, 4, 5, 6, 0];
+  const weekday: WeekdayProfileItem[] = weekdayOrder.map((dow) => {
+    const samples = weekdayCount[dow];
+    const avgRevenue = samples > 0 ? Math.round(weekdaySum[dow] / samples) : 0;
+    const avgBookings = samples > 0 ? Math.round((weekdayBookingsSum[dow] / samples) * 10) / 10 : 0;
+    const dayName = ID_WEEKDAY_LONG.format(new Date(Date.UTC(2024, 0, 7 + dow))) || `H${dow === 0 ? 7 : dow}`;
+    return {
+      dayOfWeek: dow,
+      dayName,
+      avgRevenue,
+      avgBookings,
+      samples,
+    };
+  });
+
+  const dayOfMonth: DayOfMonthProfileItem[] = [];
+  for (let d = 1; d <= 31; d++) {
+    let sumRev = 0;
+    let sumBook = 0;
+    let monthMatches = 0;
+
+    for (const um of usedMonths) {
+      if (d <= um.daysCount) {
+        monthMatches += 1;
+        const dateKey = `${um.year}-${String(um.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const dayData = dailyTotals.get(dateKey);
+        if (dayData) {
+          sumRev += dayData.revenue;
+          sumBook += dayData.bookings;
+        }
+      }
+    }
+
+    if (monthMatches > 0) {
+      dayOfMonth.push({
+        day: d,
+        avgRevenue: Math.round(sumRev / monthMatches),
+        avgBookings: Math.round((sumBook / monthMatches) * 10) / 10,
+        samples: monthMatches,
+      });
+    }
+  }
+
+  return {
+    monthsUsed: usedMonths.length,
+    weekday,
+    dayOfMonth,
+  };
 }
 
 /**
@@ -365,6 +475,8 @@ export function buildDailyBaseline(input: {
     }
   }
 
+  const profiles = buildAnalyticsProfiles(usedMonths, dailyTotals);
+
   return {
     available,
     reason,
@@ -376,6 +488,7 @@ export function buildDailyBaseline(input: {
     windowEnd,
     byDay,
     previousMonth,
+    profiles,
   };
 }
 

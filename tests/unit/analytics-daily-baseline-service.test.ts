@@ -384,4 +384,152 @@ describe('Analytics Daily Baseline Service Wiring (Fase 3)', () => {
       vi.useRealTimers();
     });
   });
+
+  describe('Fase 2 - baselineProfiles Wiring', () => {
+    it('1. Sukses -> baselineProfiles memiliki 7 weekday, dayOfMonth lengkap, dan monthsUsed konsisten', async () => {
+      vi.spyOn(prisma.reservation, 'findMany').mockImplementation(async (args?: any) => {
+        if (args?.where?.status?.notIn) {
+          // Buat data 3 bulan historis (Mei, Juni, Juli 2026)
+          return [
+            {
+              booking_date: new Date('2026-05-04T05:00:00Z'),
+              status: 'completed',
+              purchase_value: 300000,
+              discount_amount: 0,
+              delivery_fee: 0,
+              treatment_detail: 'Baby Spa',
+              customer: { ongkir: 0 },
+              items: [{ price: 300000 }],
+            },
+            {
+              booking_date: new Date('2026-06-05T05:00:00Z'),
+              status: 'completed',
+              purchase_value: 400000,
+              discount_amount: 0,
+              delivery_fee: 0,
+              treatment_detail: 'Kids Spa',
+              customer: { ongkir: 0 },
+              items: [{ price: 400000 }],
+            },
+            {
+              booking_date: new Date('2026-07-06T05:00:00Z'),
+              status: 'completed',
+              purchase_value: 500000,
+              discount_amount: 0,
+              delivery_fee: 0,
+              treatment_detail: 'Baby Spa',
+              customer: { ongkir: 0 },
+              items: [{ price: 500000 }],
+            },
+          ] as any[];
+        }
+        return [];
+      });
+
+      const res = await FinancialAnalyticsService.getMonthlyAnalytics('tenant-prof-1', 2026, 11);
+      expect(res.baselineProfiles).not.toBeNull();
+      expect(res.baselineProfiles!.monthsUsed).toBe(res.baseline.monthsUsed);
+      expect(res.baselineProfiles!.monthsUsed).toBe(3);
+      expect(res.baselineProfiles!.weekday).toHaveLength(7);
+      expect(res.baselineProfiles!.dayOfMonth.length).toBeGreaterThan(0);
+      // Urutan Senin (1) .. Minggu (0)
+      expect(res.baselineProfiles!.weekday[0].dayOfWeek).toBe(1);
+      expect(res.baselineProfiles!.weekday[6].dayOfWeek).toBe(0);
+    });
+
+    it('2. mode=calendar di tenant settings -> baselineProfiles tetap terisi 7 weekday dengan nilai identik (mode-independent)', async () => {
+      // Mock tenant settings dengan mode: 'calendar'
+      vi.spyOn((prisma as any).tenant, 'findUnique').mockResolvedValue({
+        settings: {
+          analyticsBaseline: {
+            months: 6,
+            mode: 'calendar',
+            smoothingWindowDays: 5,
+            minMonths: 1,
+          },
+        },
+      } as any);
+
+      vi.spyOn(prisma.reservation, 'findMany').mockImplementation(async (args?: any) => {
+        if (args?.where?.status?.notIn) {
+          return [
+            {
+              booking_date: new Date('2026-10-05T05:00:00Z'), // Senin, 5 Okt 2026
+              status: 'completed',
+              purchase_value: 250000,
+              discount_amount: 0,
+              delivery_fee: 0,
+              treatment_detail: 'Baby Spa',
+              customer: { ongkir: 0 },
+              items: [{ price: 250000 }],
+            },
+          ] as any[];
+        }
+        return [];
+      });
+
+      const res = await FinancialAnalyticsService.getMonthlyAnalytics('tenant-cal-mode', 2026, 11);
+      expect(res.baseline.mode).toBe('calendar');
+      expect(res.baselineProfiles).not.toBeNull();
+      // Weekday profile tetap 7 item walau mode chart adalah calendar!
+      expect(res.baselineProfiles!.weekday).toHaveLength(7);
+      const senin = res.baselineProfiles!.weekday.find((w) => w.dayOfWeek === 1)!;
+      expect(senin.samples).toBeGreaterThan(0);
+    });
+
+    it('3. baseline query gagal (QUERY_FAILED) -> baselineProfiles bernilai null', async () => {
+      vi.spyOn(prisma.reservation, 'findMany').mockImplementation(async (args?: any) => {
+        if (args?.where?.status?.notIn) {
+          throw new Error('DB connection fail');
+        }
+        return [];
+      });
+
+      const res = await FinancialAnalyticsService.getMonthlyAnalytics('tenant-fail', 2026, 11);
+      expect(res.baseline.available).toBe(false);
+      expect(res.baseline.reason).toBe('QUERY_FAILED');
+      expect(res.baselineProfiles).toBeNull();
+    });
+
+    it('4. riwayat kurang dari minMonths (available=false) -> baselineProfiles TETAP terisi selama monthsUsed > 0', async () => {
+      // Hanya 1 bulan transaksi (Okt 2026), sedangkan minMonths default adalah 3
+      vi.spyOn(prisma.reservation, 'findMany').mockImplementation(async (args?: any) => {
+        if (args?.where?.status?.notIn) {
+          return [
+            {
+              booking_date: new Date('2026-10-15T05:00:00Z'),
+              status: 'completed',
+              purchase_value: 350000,
+              discount_amount: 0,
+              delivery_fee: 0,
+              treatment_detail: 'Baby Spa',
+              customer: { ongkir: 0 },
+              items: [{ price: 350000 }],
+            },
+          ] as any[];
+        }
+        return [];
+      });
+
+      const res = await FinancialAnalyticsService.getMonthlyAnalytics('tenant-insuf', 2026, 11);
+      expect(res.baseline.available).toBe(false);
+      expect(res.baseline.reason).toBe('INSUFFICIENT_HISTORY');
+      expect(res.baseline.monthsUsed).toBe(1);
+      // Profil tetap tersedia untuk insight statistik pengguna
+      expect(res.baselineProfiles).not.toBeNull();
+      expect(res.baselineProfiles!.monthsUsed).toBe(1);
+    });
+
+    it('5. includeBaseline: false (jalur CSV) -> baselineProfiles bernilai null', async () => {
+      vi.spyOn(prisma.reservation, 'findMany').mockResolvedValue([]);
+
+      const res = await FinancialAnalyticsService.getMonthlyAnalytics('tenant-csv', 2026, 11, {
+        includeBaseline: false,
+      });
+
+      expect(res.baseline.available).toBe(false);
+      expect(res.baseline.reason).toBe('DISABLED');
+      expect(res.baselineProfiles).toBeNull();
+    });
+  });
 });

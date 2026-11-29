@@ -24,6 +24,7 @@ import {
 import {
   buildDailyBaseline,
   computeCumulativeAndForecast,
+  type AnalyticsProfiles,
   type BaselineReservationInput,
   type CumulativeTrendPoint,
   type DailyBaselineResult,
@@ -181,6 +182,7 @@ export interface MonthlyAnalyticsResponse {
   topServices: TopServiceItem[];
   transactions: TransactionLedgerItem[];
   baseline: BaselineMeta;
+  baselineProfiles: AnalyticsProfiles | null;
 }
 
 export class FinancialAnalyticsService {
@@ -795,6 +797,8 @@ export class FinancialAnalyticsService {
       topServices,
       transactions,
       baseline: baselineMeta,
+      baselineProfiles:
+        baselineResult && baselineResult.monthsUsed > 0 ? baselineResult.profiles : null,
     };
 
     if (includeBaseline) {

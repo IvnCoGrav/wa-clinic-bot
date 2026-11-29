@@ -9017,3 +9017,26 @@ px prisma db push + generate penuh (kill dev server dulu, EPERM DLL lock trap) �
   - **A-018** (kontrak bukti tes): Diperbaiki — S-08 evidence/backlog & kontrak nested location webhook diperbarui.
   - **A-012/A-013** (dipertahankan/ditangani sesuai plan): bukti data terkait dilindungi oleh F8 (belum dieksekusi) dan guard baru F0–F7.
 - **Catatan verifikasi (lokal):** `npm run typecheck`, `npm run build`, `packages/admin-dashboard npm run build`, gate arsitektur/reuse warn hijau, serta tes unit/integrasi relevan F0–F6 hijau (termasuk F6.4). Full `npm test` dan healing/deploy ditunda sesuai batas persetujuan.
+
+## 314. [Analytics/Overview] Technical Debt Ditunda: Payday Window Eksplisit & Duplikasi Komponen Chart
+
+- **Ditemukan:** 2026-11-29 (Plan Profil Harian & Baseline Overview).
+- **Status:** SENGAJA DITUNDA (CONFIRMATION GATE / PR-DEBT).
+- **Item Debt:**
+  1. **Band "Payday Window" Eksplisit per-Tenant:** Saat ini puncak dan lembah tanggal dihitung otomatis dari data (Top-3 / Bottom-3). Penentuan rentang tanggal gajian spesifik (misal: "tgl 25–31" & "tgl 1–5") adalah asumsi bisnis per-tenant yang memerlukan skema konfigurasi tenant di DB (`Tenant.settings`) dan UI pengaturan baru. Ditunda hingga ada kebutuhan kustomisasi spesifik tenant.
+  2. **Ekstraksi Penuh Chart Harian Overview vs FinancialAnalytics:** Logika pemetaan dataKey, sumbu, dan switcher metrik telah disatukan via `resolveDailyComparisonKeys` dan `MetricTypeSwitch`. Namun komponen pembungkus `<ComposedChart>` harian belum disatukan menjadi satu komponen visual mandiri (Overview memiliki defs gradient tersendiri dan layout Card yang spesifik).
+- **Workaround:** Penanda puncak/lembah otomatis dari data di `DayOfMonthProfileCard` sudah bekerja dinamis tanpa hardcode; helper `resolveDailyComparisonKeys` mencegah duplikasi dataKey.
+- **Catatan verifikasi ulang (2026-11-29, read-only terhadap DB produksi):**
+  1. **Angka diagnostik Fase 0 pada narasi awal tidak tereproduksi.** Yang cocok hanya total jendela (495 reservasi / Rp 48.236.500), sehingga cakupan data benar tetapi agregasinya salah. Angka terverifikasi + tabel bukti ada di `docs/plans/PLAN_OVERVIEW_PROFIL_HARIAN_DAN_BASELINE_2026-11-29.md` §3.1; `CHANGELOG.md` sudah dikoreksi.
+  2. **`booking_date` tersimpan UTC.** Bukti: distribusi jam `booking_date` memuncak di 02:00 & 06:00 UTC (= 09:00 & 13:00 WIB) dan hampir kosong 17:00–23:00 UTC. Setiap agregasi SQL manual WAJIB memakai geseran `+ interval '7 hours'`; tanpa itu hari-sepekan/tanggal bergeser dan angkanya salah.
+  3. **`docs/MODULE_INDEX.md` WAJIB digenerasi** via `npm run docs:modules` setiap `scripts/module-registry.json` berubah. Edit manual memutus `tests/unit/module-registry.test.ts` meski isinya "terlihat benar".
+
+## 315. [Test Suite] Tiga Kegagalan Pre-Existing yang Terlihat Saat `npm test` Penuh (2026-11-29)
+
+- **Ditemukan:** 2026-11-29 saat verifikasi full suite untuk plan "Profil Kepadatan Harian & Baseline Overview".
+- **Status:** OPEN — pre-existing, **bukan** regresi fitur analytics. Terbukti dengan **revert-and-rerun**: dua file `src/` yang berubah (`daily-baseline.ts`, `financial-analytics.service.ts`) di-`git stash`, test dijalankan ulang, kegagalan tetap sama (`reuse-gate.test.ts` 2 failed; durasi gate 105,7 dtk).
+- **Item:**
+  1. **`tests/unit/reuse-gate.test.ts` #10 (ambang 60 dtk):** gate nyata berjalan **103–106 dtk** di mesin pengembangan ini (komentar test menyebut 18–45 dtk). Tindak lanjut: ukur ulang saat mesin idle, naikkan ambang berbasis baseline durasi — **jangan** menaikkan baseline pelanggaran.
+  2. **`tests/unit/followup-date-and-milestone.test.ts` (time-bomb tanggal):** kasus "kategori BABY (bukan BOTH)" membangun `nineMonthsAgo = new Date(y, getMonth()-9, getDate())`. Pada 29 November, `new Date(2026, 1, 29)` bergulir ke 1 Maret → usia anak ~8,9 bulan → `resolveMilestoneType` mengembalikan `null` (expected `MILESTONE_9M`). Tindak lanjut: pakai tanggal relatif aman (mis. tanggal 15) atau `vi.setSystemTime`.
+  3. **`tests/unit/report-reuse.test.ts` gagal parse di Vite:** `SyntaxError: Invalid or unexpected token` saat import `scripts/reuse/report-reuse.mjs`, padahal `node --check` exit 0 dan file tidak dimodifikasi. Dugaan: encoding/karakter khusus yang tidak ditangani transform Vite di Windows.
+- **Efek samping test:** full suite menulis ulang `audit/evidence/P1/evidence_g10_slang_inquiry.json` sehingga muncul sebagai modified meski isinya sama; sudah dipulihkan dengan `git checkout --`. Pertimbangkan menulis artefak itu ke direktori temp.

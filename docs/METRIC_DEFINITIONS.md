@@ -22,6 +22,10 @@ Dokumen ini adalah **sumber kebenaran tunggal (single source of truth)** untuk s
 | `cancellationRate` | `cancelledBookings / totalBookings` (operasional bulan berjalan) | `booking_date` | Semua status (termasuk cancelled) | N/A | N/A | **Cancellation Rate** |
 | `historicalCancellationRate` | `cancelled / total` dari 3 bulan tertutup; dipakai forecast | `booking_date` | Semua status historis | N/A | N/A | **Cancellation Rate Historis (3 Bln)** |
 | `target` | Disimpan di `Tenant.settings.financialTargets`; gap & required pace memakai realisasi s/d hari ini | Bulan kalender | N/A | N/A | N/A | **Target Bulanan** |
+| `avgWeekdayRevenue` | Σ bookingValue hari X ÷ jumlah kemunculan hari X di jendela historis | `booking_date` (historis) | non-cancelled | Termasuk | Diterapkan | **Rata-rata Nilai Booking per Hari-Sepekan** |
+| `avgWeekdayBookings` | Σ reservasi hari X ÷ jumlah kemunculan hari X di jendela historis | `booking_date` (historis) | non-cancelled | N/A | N/A | **Rata-rata Reservasi per Hari-Sepekan** |
+| `avgDayOfMonthRevenue` | Σ bookingValue tgl D ÷ jumlah bulan historis yang punya tgl D | `booking_date` (historis) | non-cancelled | Termasuk | Diterapkan | **Rata-rata Nilai Booking per Tanggal** |
+| `avgDayOfMonthBookings` | Σ reservasi tgl D ÷ jumlah bulan historis yang punya tgl D | `booking_date` (historis) | non-cancelled | N/A | N/A | **Rata-rata Reservasi per Tanggal** |
 
 ---
 

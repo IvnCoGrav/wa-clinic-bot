@@ -57,6 +57,11 @@ import { ChartSeriesToggle, type ChartSeriesToggleItem } from '../../components/
 import { CumulativeTrendChart } from '../../components/analytics/CumulativeTrendChart';
 import { DailyComparisonTooltip } from '../../components/analytics/DailyComparisonTooltip';
 import { MetricBasisBadge } from '../../components/analytics/MetricBasisBadge';
+import { MetricTypeSwitch } from '../../components/analytics/MetricTypeSwitch';
+import { WeekdayProfileCard } from '../../components/analytics/WeekdayProfileCard';
+import { DayOfMonthProfileCard } from '../../components/analytics/DayOfMonthProfileCard';
+import { resolveDailyComparisonKeys } from '../../lib/dailyChartSeries';
+import { mapAnalyticsProfiles, type DailyMetricType } from '../../lib/analyticsProfiles';
 import { useChartSeriesToggles } from '../../hooks/useChartSeriesToggles';
 import {
   mapDailyTrendToChart,
@@ -195,6 +200,7 @@ interface MonthlyAnalyticsData {
   topServices: TopServiceItem[];
   transactions: TransactionLedgerItem[];
   baseline?: BaselineMeta;
+  baselineProfiles?: unknown;
 }
 
 const CATEGORY_COLORS = chartTheme.series;
@@ -258,7 +264,9 @@ export const FinancialAnalytics: React.FC = () => {
   });
 
   const [baselineMonths, setBaselineMonths] = useState<3 | 6 | 12 | 'auto'>('auto');
-  const [metricType, setMetricType] = useState<'revenue' | 'bookings'>('revenue');
+  const [metricType, setMetricType] = useState<DailyMetricType>('revenue');
+  const dailyKeys = useMemo(() => resolveDailyComparisonKeys(metricType), [metricType]);
+  const profiles = useMemo(() => mapAnalyticsProfiles(data?.baselineProfiles), [data?.baselineProfiles]);
 
   useEffect(() => {
     try {
@@ -992,32 +1000,7 @@ export const FinancialAnalytics: React.FC = () => {
             </div>
 
             {/* 2. Metric Switcher (Nilai Booking vs Reservasi) */}
-            <div className="inline-flex p-0.5 rounded-xl bg-fill-1 border border-divider text-xs">
-              <button
-                type="button"
-                onClick={() => setMetricType('revenue')}
-                aria-pressed={metricType === 'revenue'}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  metricType === 'revenue'
-                    ? 'bg-surface text-accent shadow-xs ring-1 ring-accent/20'
-                    : 'text-ink-2 hover:text-ink'
-                }`}
-              >
-                Nilai Booking (Rp)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMetricType('bookings')}
-                aria-pressed={metricType === 'bookings'}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  metricType === 'bookings'
-                    ? 'bg-surface text-accent shadow-xs ring-1 ring-accent/20'
-                    : 'text-ink-2 hover:text-ink'
-                }`}
-              >
-                Reservasi (Pax)
-              </button>
-            </div>
+            <MetricTypeSwitch value={metricType} onChange={setMetricType} />
 
             {/* 3. Baseline Months Selector (Auto/3/6/12) */}
             <div className="inline-flex p-0.5 rounded-xl bg-fill-1 border border-divider text-xs items-center gap-1">
@@ -1114,7 +1097,7 @@ export const FinancialAnalytics: React.FC = () => {
                     tickLine={false}
                     stroke={chartTheme.axis.stroke}
                     fontSize={11}
-                    tickFormatter={(val) => (metricType === 'revenue' ? formatCompactRupiah(val) : `${Math.round(val)}`)}
+                    tickFormatter={dailyKeys.axisTick}
                   />
                   <Tooltip
                     content={
@@ -1139,7 +1122,7 @@ export const FinancialAnalytics: React.FC = () => {
                   {chartVisible.lastMonth && (
                     <Line
                       type="monotone"
-                      dataKey={metricType === 'revenue' ? 'lastMonthRevenue' : 'lastMonthBookings'}
+                      dataKey={dailyKeys.lastMonth}
                       name="Bulan Lalu"
                       stroke="rgb(var(--c-info))"
                       strokeWidth={2}
@@ -1151,7 +1134,7 @@ export const FinancialAnalytics: React.FC = () => {
                   {chartVisible.baseline && baselineAvailable && (
                     <Line
                       type="monotone"
-                      dataKey={metricType === 'revenue' ? 'avg6mRevenue' : 'avg6mBookings'}
+                      dataKey={dailyKeys.baseline}
                       name="Rata-rata Baseline"
                       stroke="rgb(var(--c-warning))"
                       strokeWidth={2.5}
@@ -1174,6 +1157,20 @@ export const FinancialAnalytics: React.FC = () => {
                   : 'Baseline dinonaktifkan (riwayat belum mencukupi)'}
               </span>
               <span className="italic">Garis putus-putus & kurva adalah pembanding historis, bukan target mutlak.</span>
+            </div>
+
+            {/* Profil Kepadatan Hari & Rata-rata per Tanggal */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 pt-4 border-t border-divider">
+              <WeekdayProfileCard
+                profiles={profiles}
+                metricType={metricType}
+                isLoading={loading}
+              />
+              <DayOfMonthProfileCard
+                profiles={profiles}
+                metricType={metricType}
+                isLoading={loading}
+              />
             </div>
           </div>
         )}

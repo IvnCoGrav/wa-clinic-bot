@@ -405,6 +405,42 @@
       "reviewed": false
     },
     {
+      "name": "MetricTypeSwitch",
+      "layer": "domain",
+      "path": "src/components/analytics/MetricTypeSwitch.tsx",
+      "whenToUse": "Switcher metrik bersama untuk memilih tampilan grafik antara Nilai Booking (Rp) atau Reservasi (Pax). Dipakai di header grafik Overview dan Financial Analytics.",
+      "states": [
+        "default",
+        "active",
+        "hover"
+      ],
+      "reviewed": false
+    },
+    {
+      "name": "WeekdayProfileCard",
+      "layer": "domain",
+      "path": "src/components/analytics/WeekdayProfileCard.tsx",
+      "whenToUse": "Kartu profil visualisasi rata-rata 7 hari dalam sepekan (Senin s/d Minggu) dengan penanda puncak/ramai dan lembah/sepi. Dipakai di Overview dan Financial Analytics.",
+      "states": [
+        "default",
+        "loading",
+        "empty"
+      ],
+      "reviewed": false
+    },
+    {
+      "name": "DayOfMonthProfileCard",
+      "layer": "domain",
+      "path": "src/components/analytics/DayOfMonthProfileCard.tsx",
+      "whenToUse": "Kartu profil visualisasi rata-rata tanggal kalender (1 s/d 31) dengan batang interaktif dan ringkasan 5 pekan kalender. Dipakai di Overview dan Financial Analytics.",
+      "states": [
+        "default",
+        "loading",
+        "empty"
+      ],
+      "reviewed": false
+    },
+    {
       "name": "CumulativeTrendChart",
       "layer": "domain",
       "path": "src/components/analytics/CumulativeTrendChart.tsx",

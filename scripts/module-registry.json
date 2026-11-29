@@ -781,14 +781,17 @@
     },
     {
       "id": "analytics.daily_baseline",
-      "title": "Perhitungan kurva baseline multi-bulan harian (domain murni)",
-      "description": "Perhitungan statistik baseline multi-bulan (weekday atau kalender moving average) dan komparasi bulan lalu untuk analitik tren harian tanpa I/O.",
+      "title": "Perhitungan kurva baseline multi-bulan & profil kepadatan harian (domain murni)",
+      "description": "Perhitungan statistik baseline multi-bulan (weekday atau kalender moving average), komparasi bulan lalu, dan profil distribusi hari-sepekan (Senin–Minggu) serta per-tanggal (1–31) untuk analitik tren tanpa I/O.",
       "canonical": "src/domain/daily-baseline.ts",
       "exports": [
         "buildDailyBaseline",
         "computeCumulativeAndForecast",
         "daysInMonth",
-        "wibDateParts"
+        "wibDateParts",
+        "AnalyticsProfiles",
+        "WeekdayProfileItem",
+        "DayOfMonthProfileItem"
       ],
       "forbiddenDeclarations": [
         "buildDailyBaseline"

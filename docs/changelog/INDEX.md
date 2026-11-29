@@ -5,8 +5,9 @@
 > Dilarang menyerap seluruh file sejarah 1,1 MB ke context window LLM.
 > Regenerate ulang index setiap entri baru: `node scripts/make-changelog-index.mjs --write`.
 
-Total entri terindeks: 716
+Total entri terindeks: 717
 
+- 2026-11-29 | Feat: Peningkatan Visualisasi Baseline Overview, Switcher Metrik & Profil Kepadatan Harian
 - 2026-11-28 | Fix: Remediasi CSP Nonce Duplikat & SSR Hydration Pricelist (#381)
 - 2026-11-27 | Feat: Sentralisasi & Penyelarasan Seluruh Dashboard Analytics (#379)
 - 2026-11-26 | Feat: Grafik Akumulasi MTD, Forecasting Runway & Breakdown Repeat (#378)

@@ -15,6 +15,7 @@ import {
 import { 
   ComposedChart,
   Area, 
+  Bar,
   Line,
   XAxis, 
   YAxis, 
@@ -27,6 +28,11 @@ import { APP_VERSION, BUILD_DATE, BUILD_TIME } from '../../config/version';
 import { pickNumber, hasChartData, formatRupiah, mapDailyTrendToChart, describeBaselineMode, type DailyChartPoint } from '../../lib/dashboard-metrics';
 import { ChartSeriesToggle, type ChartSeriesToggleItem } from '../../components/analytics/ChartSeriesToggle';
 import { DailyComparisonTooltip } from '../../components/analytics/DailyComparisonTooltip';
+import { MetricTypeSwitch } from '../../components/analytics/MetricTypeSwitch';
+import { WeekdayProfileCard } from '../../components/analytics/WeekdayProfileCard';
+import { DayOfMonthProfileCard } from '../../components/analytics/DayOfMonthProfileCard';
+import { resolveDailyComparisonKeys } from '../../lib/dailyChartSeries';
+import { mapAnalyticsProfiles, type DailyMetricType, type AnalyticsProfilesView } from '../../lib/analyticsProfiles';
 import { useChartSeriesToggles } from '../../hooks/useChartSeriesToggles';
 import { Card } from '../../components/ui/Card';
 import { KpiCard } from '../../components/ui/KpiCard';
@@ -53,6 +59,9 @@ export const Overview: React.FC = () => {
   const [chartData, setChartData] = useState<DailyChartPoint[]>([]);
   const [chartLabel, setChartLabel] = useState('');
   const [baselineMeta, setBaselineMeta] = useState<any>(null);
+  const [metricType, setMetricType] = useState<DailyMetricType>('revenue');
+  const [profiles, setProfiles] = useState<AnalyticsProfilesView | null>(null);
+  const dailyKeys = useMemo(() => resolveDailyComparisonKeys(metricType), [metricType]);
 
   const { visible: chartVisible, toggle: toggleChartSeries } = useChartSeriesToggles(
     'overview:daily-series',
@@ -84,19 +93,14 @@ export const Overview: React.FC = () => {
     [chartLabel, prevMonthLabel, baselineLabel]
   );
 
-  const toggleItems: ChartSeriesToggleItem[] = useMemo(
-    () => [
+  const toggleItems: ChartSeriesToggleItem[] = useMemo(() => {
+    const isRevenue = metricType === 'revenue';
+    return [
       {
-        key: 'revenue',
-        label: 'Nilai Booking',
+        key: isRevenue ? 'revenue' : 'bookings',
+        label: isRevenue ? 'Nilai Booking' : 'Reservasi (Pax)',
         color: 'rgb(var(--c-accent))',
-        shape: 'area',
-      },
-      {
-        key: 'bookings',
-        label: 'Reservasi',
-        color: 'rgb(var(--c-info))',
-        shape: 'line',
+        shape: isRevenue ? 'area' : 'bar',
       },
       {
         key: 'lastMonth',
@@ -118,9 +122,8 @@ export const Overview: React.FC = () => {
             ? 'Belum ada riwayat transaksi 6 bulan sebelumnya'
             : 'Data baseline tidak tersedia',
       },
-    ],
-    [prevMonthLabel, baselineLabel, baselineAvailable, baselineMeta]
-  );
+    ];
+  }, [metricType, prevMonthLabel, baselineLabel, baselineAvailable, baselineMeta]);
 
   const fetchStatus = async () => {
     try {
@@ -150,6 +153,7 @@ export const Overview: React.FC = () => {
         setChartLabel(d?.monthName ? `${d.monthName} ${d.year}` : '');
         setChartData(mapDailyTrendToChart(d?.dailyTrend));
         setBaselineMeta(d?.baseline ?? null);
+        setProfiles(mapAnalyticsProfiles(d?.baselineProfiles));
       }
     } catch (err: any) {
       console.error('Failed to load dashboard overview metrics:', err);
@@ -191,6 +195,7 @@ export const Overview: React.FC = () => {
             setChartLabel(d?.monthName ? `${d.monthName} ${d.year}` : '');
             setChartData(mapDailyTrendToChart(d?.dailyTrend));
             setBaselineMeta(d?.baseline ?? null);
+            setProfiles(mapAnalyticsProfiles(d?.baselineProfiles));
           } catch (err) {
             console.warn('Silent analytics refresh failed:', err);
           }
@@ -314,15 +319,18 @@ export const Overview: React.FC = () => {
                 {chartLabel ? `Tren transaksi bulan ${chartLabel}` : 'Tren transaksi harian bulan berjalan'}
               </p>
             </div>
-            <ChartSeriesToggle
-              items={toggleItems}
-              visible={chartVisible}
-              onToggle={toggleChartSeries}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <MetricTypeSwitch value={metricType} onChange={setMetricType} />
+              <ChartSeriesToggle
+                items={toggleItems}
+                visible={chartVisible}
+                onToggle={toggleChartSeries}
+              />
+            </div>
           </div>
 
           <div className="h-72">
-            {hasChartData(chartData) || chartData.some((p) => (p.avg6mRevenue ?? 0) > 0) ? (
+            {hasChartData(chartData) || chartData.some((p) => (p.avg6mRevenue ?? 0) > 0 || (p.avg6mBookings ?? 0) > 0) ? (
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                   <defs>
@@ -333,18 +341,24 @@ export const Overview: React.FC = () => {
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                   <XAxis dataKey="name" stroke="rgb(var(--c-ink-3))" fontSize={11} tickFormatter={(val) => `Tgl ${val}`} />
-                  <YAxis yAxisId="left" stroke="rgb(var(--c-accent))" fontSize={11} tickFormatter={(val) => `${(val / 1000).toFixed(0)}k`} />
-                  <YAxis yAxisId="right" orientation="right" stroke="rgb(var(--c-info))" fontSize={11} allowDecimals={false} />
+                  <YAxis
+                    yAxisId="left"
+                    stroke={metricType === 'revenue' ? 'rgb(var(--c-accent))' : 'rgb(var(--c-info))'}
+                    fontSize={11}
+                    tickFormatter={dailyKeys.axisTick}
+                    allowDecimals={metricType === 'revenue'}
+                  />
                   <Tooltip
                     content={
                       <DailyComparisonTooltip
                         labels={overviewLabels}
                         baselineAvailable={baselineAvailable}
                         showBookings={true}
+                        metricType={metricType}
                       />
                     }
                   />
-                  {chartVisible.revenue && (
+                  {metricType === 'revenue' && chartVisible.revenue && (
                     <Area
                       yAxisId="left"
                       type="monotone"
@@ -356,22 +370,20 @@ export const Overview: React.FC = () => {
                       fill="url(#colorRevenue)"
                     />
                   )}
-                  {chartVisible.bookings && (
-                    <Line
-                      yAxisId="right"
-                      type="monotone"
+                  {metricType === 'bookings' && chartVisible.bookings && (
+                    <Bar
+                      yAxisId="left"
                       dataKey="bookings"
-                      name="Reservasi"
-                      stroke="rgb(var(--c-info))"
-                      strokeWidth={2}
-                      dot={{ r: 3 }}
+                      name="Reservasi (Pax)"
+                      fill="rgb(var(--c-accent))"
+                      radius={[4, 4, 0, 0]}
                     />
                   )}
                   {chartVisible.lastMonth && (
                     <Line
                       yAxisId="left"
                       type="monotone"
-                      dataKey="lastMonthRevenue"
+                      dataKey={dailyKeys.lastMonth}
                       name="Bulan Lalu"
                       stroke="rgb(var(--c-info))"
                       strokeDasharray="4 4"
@@ -384,8 +396,8 @@ export const Overview: React.FC = () => {
                     <Line
                       yAxisId="left"
                       type="monotone"
-                      dataKey="avg6mRevenue"
-                      name="Rata-rata 6 Bln"
+                      dataKey={dailyKeys.baseline}
+                      name={metricType === 'revenue' ? 'Rata-rata 6 Bln' : 'Rata-rata Baseline'}
                       stroke="rgb(var(--c-warning))"
                       strokeWidth={2.5}
                       dot={false}
@@ -483,6 +495,14 @@ export const Overview: React.FC = () => {
           </div>
         </Card>
       </div>
+
+      {/* Profil Kepadatan Hari & Rata-rata per Tanggal */}
+      {canViewFinancialOverview && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+          <WeekdayProfileCard profiles={profiles} metricType={metricType} isLoading={loading} />
+          <DayOfMonthProfileCard profiles={profiles} metricType={metricType} isLoading={loading} />
+        </div>
+      )}
     </div>
   );
 };
