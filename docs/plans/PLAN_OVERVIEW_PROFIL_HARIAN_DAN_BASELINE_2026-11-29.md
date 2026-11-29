@@ -246,6 +246,27 @@ Rentang: revenue **Rp 158.333–402.500**, pasien **1,7–3,7** per tanggal.
 
 **Koreksi angka:** klaim "tgl 5 = Rp 1.780.000 / 23 reservasi", "tgl 12 = Rp 2.640.000", "tgl 14 = Rp 900.000 / 8", dan "puncak gajian 28–30" **tidak tereproduksi** — baik dengan geseran WIB maupun pengelompokan UTC. Aktual (WIB): tgl 5 = Rp 1.395.000 total / 15 reservasi (rata-rata Rp 232.500 & 2,5 pasien/hari), tgl 12 = Rp 2.150.000 total, tgl 14 = Rp 1.610.000 total / 17 reservasi. Puncak volume ada di tgl 4/6/28/29; **tidak ada bukti lonjakan khusus tanggal 25–31**. `CHANGELOG.md` sudah dikoreksi memakai tabel di atas.
 
+#### 3.2 Verifikasi pasca-deploy (API produksi, 2026-11-29 21:32 WIB)
+
+`GET /api/admin/financial-analytics?year=2026&month=11` → HTTP 200, `baseline.mode = weekday`, `available = true`, `baselineProfiles.monthsUsed = 6`, `weekday.length = 7`, `dayOfMonth.length = 31`.
+
+| Hari | Pasien/hari | Revenue/hari (bookingValue) | n |
+|---|---|---|---|
+| Jumat | 2,6 | **258.148** | 27 |
+| Kamis | 2,8 | **318.442** | 26 |
+
+| Tanggal | Pasien/hari | Revenue/hari | n |
+|---|---|---|---|
+| 5 | 2,5 | 260.000 | 6 |
+| 12 | 2,7 | 390.833 | 6 |
+| 13 | 2,5 | 437.500 | 6 |
+| 14 | 2,8 | 297.500 | 6 |
+| 15 | **1,7** | **191.667** | 6 |
+| 18 | 2,0 | 191.667 | 6 |
+| 28 | **3,5** | 330.000 | 6 |
+
+**Catatan penting:** tabel §3.1 memakai proxy `purchase_value` sehingga nominalnya ~15–25% lebih rendah dari angka kanonis `bookingValue` di atas. **Koridor weekday** (selisih Rp 59.834 proxy vs Rp 60.294 kanonis) dan **selisih pola antar-tanggal** tidak berubah, jadi keputusan arsitektur tetap sah. Angka narasi awal untuk **weekday memang benar** (bersumber dari API), tetapi angka **per tanggal salah** (mis. "tgl 5 = 23 reservasi / Rp 1.780.000" vs aktual 2,5 pasien/hari & Rp 260.000/hari).
+
 **Acceptance:** tabel bukti terisi; penyebab ditetapkan eksplisit. Tidak ada gate test (belum ada perubahan kode runtime).
 
 ---
