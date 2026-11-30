@@ -56,7 +56,7 @@ export const Overview: React.FC = () => {
 
   const { visible: chartVisible, toggle: toggleChartSeries } = useChartSeriesToggles(
     'overview:daily-series',
-    { revenue: true, bookings: true, lastMonth: true, baseline: true }
+    { bookings: true, baseline: true, lastMonth: true, revenue: false }
   );
 
   const baselineAvailable = Boolean(baselineMeta?.available);
@@ -87,23 +87,10 @@ export const Overview: React.FC = () => {
   const toggleItems: ChartSeriesToggleItem[] = useMemo(
     () => [
       {
-        key: 'revenue',
-        label: 'Nilai Booking',
+        key: 'bookings',
+        label: 'Treatment (Hari Ini)',
         color: 'rgb(var(--c-accent))',
         shape: 'area',
-      },
-      {
-        key: 'bookings',
-        label: 'Reservasi',
-        color: 'rgb(var(--c-info))',
-        shape: 'line',
-      },
-      {
-        key: 'lastMonth',
-        label: prevMonthLabel,
-        color: 'rgb(var(--c-info))',
-        dashed: true,
-        shape: 'line',
       },
       {
         key: 'baseline',
@@ -117,6 +104,19 @@ export const Overview: React.FC = () => {
             : baselineMeta?.reason === 'NO_HISTORY'
             ? 'Belum ada riwayat transaksi 6 bulan sebelumnya'
             : 'Data baseline tidak tersedia',
+      },
+      {
+        key: 'lastMonth',
+        label: prevMonthLabel,
+        color: 'rgb(var(--c-info))',
+        dashed: true,
+        shape: 'line',
+      },
+      {
+        key: 'revenue',
+        label: 'Nilai Booking',
+        color: 'rgb(var(--c-info))',
+        shape: 'line',
       },
     ],
     [prevMonthLabel, baselineLabel, baselineAvailable, baselineMeta]
@@ -305,13 +305,13 @@ export const Overview: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-ink">Nilai Booking & Reservasi Harian</h3>
+                <h3 className="text-sm font-bold text-ink">Kepadatan Treatment & Nilai Booking Harian</h3>
                 <Link to="/admin/financial-analytics" className="text-xs font-bold text-accent hover:underline">
                   Detail Transaksi →
                 </Link>
               </div>
               <p className="text-xs text-ink-3">
-                {chartLabel ? `Tren transaksi bulan ${chartLabel}` : 'Tren transaksi harian bulan berjalan'}
+                {chartLabel ? `Profil kepadatan treatment & pembanding per tanggal (${chartLabel})` : 'Profil kepadatan treatment & pembanding per tanggal'}
               </p>
             </div>
             <ChartSeriesToggle
@@ -322,57 +322,65 @@ export const Overview: React.FC = () => {
           </div>
 
           <div className="h-72">
-            {hasChartData(chartData) || chartData.some((p) => (p.avg6mRevenue ?? 0) > 0) ? (
+            {hasChartData(chartData) || chartData.some((p) => (p.avg6mBookings ?? 0) > 0 || (p.avg6mRevenue ?? 0) > 0) ? (
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                   <defs>
-                    <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id="colorBookings" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="rgb(var(--c-accent))" stopOpacity={0.25}/>
                       <stop offset="95%" stopColor="rgb(var(--c-accent))" stopOpacity={0}/>
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                   <XAxis dataKey="name" stroke="rgb(var(--c-ink-3))" fontSize={11} tickFormatter={(val) => `Tgl ${val}`} />
-                  <YAxis yAxisId="left" stroke="rgb(var(--c-accent))" fontSize={11} tickFormatter={(val) => `${(val / 1000).toFixed(0)}k`} />
-                  <YAxis yAxisId="right" orientation="right" stroke="rgb(var(--c-info))" fontSize={11} allowDecimals={false} />
+                  <YAxis yAxisId="left" stroke="rgb(var(--c-accent))" fontSize={11} allowDecimals={false} />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    stroke="rgb(var(--c-info))"
+                    fontSize={11}
+                    tickFormatter={(val) => (val >= 1000000 ? `${(val / 1000000).toFixed(1)}jt` : `${(val / 1000).toFixed(0)}k`)}
+                  />
                   <Tooltip
                     content={
                       <DailyComparisonTooltip
                         labels={overviewLabels}
                         baselineAvailable={baselineAvailable}
                         showBookings={true}
+                        metricType="bookings"
                       />
                     }
                   />
-                  {chartVisible.revenue && (
+                  {chartVisible.bookings && (
                     <Area
                       yAxisId="left"
                       type="monotone"
-                      dataKey="revenue"
-                      name="Nilai Booking (Rp)"
+                      dataKey="bookings"
+                      name="Treatment"
                       stroke="rgb(var(--c-accent))"
                       strokeWidth={2.5}
                       fillOpacity={1}
-                      fill="url(#colorRevenue)"
+                      fill="url(#colorBookings)"
                     />
                   )}
-                  {chartVisible.bookings && (
+                  {chartVisible.baseline && baselineAvailable && (
                     <Line
-                      yAxisId="right"
+                      yAxisId="left"
                       type="monotone"
-                      dataKey="bookings"
-                      name="Reservasi"
-                      stroke="rgb(var(--c-info))"
-                      strokeWidth={2}
-                      dot={{ r: 3 }}
+                      dataKey="avg6mBookings"
+                      name={baselineLabel}
+                      stroke="rgb(var(--c-warning))"
+                      strokeWidth={2.5}
+                      dot={false}
+                      connectNulls={false}
                     />
                   )}
                   {chartVisible.lastMonth && (
                     <Line
                       yAxisId="left"
                       type="monotone"
-                      dataKey="lastMonthRevenue"
-                      name="Bulan Lalu"
+                      dataKey="lastMonthBookings"
+                      name={prevMonthLabel}
                       stroke="rgb(var(--c-info))"
                       strokeDasharray="4 4"
                       strokeWidth={2}
@@ -380,15 +388,15 @@ export const Overview: React.FC = () => {
                       connectNulls={false}
                     />
                   )}
-                  {chartVisible.baseline && baselineAvailable && (
+                  {chartVisible.revenue && (
                     <Line
-                      yAxisId="left"
+                      yAxisId="right"
                       type="monotone"
-                      dataKey="avg6mRevenue"
-                      name="Rata-rata 6 Bln"
-                      stroke="rgb(var(--c-warning))"
-                      strokeWidth={2.5}
-                      dot={false}
+                      dataKey="revenue"
+                      name="Nilai Booking (Rp)"
+                      stroke="rgb(var(--c-info))"
+                      strokeWidth={2}
+                      dot={{ r: 2 }}
                       connectNulls={false}
                     />
                   )}

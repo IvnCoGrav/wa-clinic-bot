@@ -258,7 +258,7 @@ export const FinancialAnalytics: React.FC = () => {
   });
 
   const [baselineMonths, setBaselineMonths] = useState<3 | 6 | 12 | 'auto'>('auto');
-  const [metricType, setMetricType] = useState<'revenue' | 'bookings'>('revenue');
+  const [metricType, setMetricType] = useState<'revenue' | 'bookings'>('bookings');
 
   useEffect(() => {
     try {
@@ -345,7 +345,7 @@ export const FinancialAnalytics: React.FC = () => {
     () => [
       {
         key: 'current',
-        label: currentMonthLabel,
+        label: metricType === 'revenue' ? currentMonthLabel : 'Treatment (Hari Ini)',
         color: chartTheme.accent,
         shape: 'bar',
       },
@@ -949,6 +949,8 @@ export const FinancialAnalytics: React.FC = () => {
                 <span>
                   {chartMode === 'cumulative'
                     ? `Akumulasi MTD & Proyeksi (${data?.monthName} ${selectedYear})`
+                    : metricType === 'bookings'
+                    ? `Kepadatan Treatment Harian (${data?.monthName} ${selectedYear})`
                     : `Histori Pendapatan Harian (${data?.monthName} ${selectedYear})`}
                 </span>
               </h2>
@@ -1015,7 +1017,7 @@ export const FinancialAnalytics: React.FC = () => {
                     : 'text-ink-2 hover:text-ink'
                 }`}
               >
-                Reservasi (Pax)
+                Treatment (Pax)
               </button>
             </div>
 
