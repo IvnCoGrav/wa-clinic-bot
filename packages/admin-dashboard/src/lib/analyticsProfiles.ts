@@ -214,5 +214,5 @@ export function formatProfileValue(
   if (metricType === 'revenue') {
     return formatRupiah(value);
   }
-  return `${Math.round(value * 10) / 10} Pasien`;
+  return `${Math.round(value * 10) / 10} Treatment`;
 }

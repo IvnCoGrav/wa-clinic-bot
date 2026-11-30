@@ -22,7 +22,7 @@ export const DayOfMonthProfileCard: React.FC<DayOfMonthProfileCardProps> = ({
   className = '',
 }) => {
   const isBookings = metricType === 'bookings';
-  const unit = isBookings ? 'Pasien' : 'Rp';
+  const unit = isBookings ? 'Treatment' : 'Rp';
   const monthsUsed = profiles?.monthsUsed ?? 0;
   const isSmallSample = monthsUsed > 0 && monthsUsed < 3;
 
@@ -180,7 +180,7 @@ export const DayOfMonthProfileCard: React.FC<DayOfMonthProfileCardProps> = ({
                 </span>
                 <span className="text-divider">·</span>
                 <span className="font-semibold text-accent">
-                  {selectedItem.avgBookings} Pasien / hari
+                  {selectedItem.avgBookings} Treatment / hari
                 </span>
                 <span className="text-divider">·</span>
                 <span className="font-semibold text-ink-2">
@@ -203,7 +203,7 @@ export const DayOfMonthProfileCard: React.FC<DayOfMonthProfileCardProps> = ({
                 >
                   <span className="font-semibold text-ink-3 truncate">{w.label}</span>
                   <div className="font-bold text-ink mt-0.5">
-                    {isBookings ? `${w.avgBookings} Pasien` : formatRupiahRingkas(w.avgRevenue)}
+                    {isBookings ? `${w.avgBookings} Treatment` : formatRupiahRingkas(w.avgRevenue)}
                   </div>
                 </div>
               ))}

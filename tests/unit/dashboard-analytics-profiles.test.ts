@@ -125,10 +125,10 @@ describe('Dashboard Analytics Profiles & Chart Series Helpers (Fase 3)', () => {
   });
 
   describe('formatProfileValue', () => {
-    it('memakai format Rupiah untuk revenue dan Pasien untuk bookings', () => {
+    it('memakai format Rupiah untuk revenue dan Treatment untuk bookings', () => {
       expect(formatProfileValue(2500000, 'revenue')).toContain('2.500.000');
-      expect(formatProfileValue(3.45, 'bookings')).toBe('3.5 Pasien');
-      expect(formatProfileValue(4, 'bookings')).toBe('4 Pasien');
+      expect(formatProfileValue(3.45, 'bookings')).toBe('3.5 Treatment');
+      expect(formatProfileValue(4, 'bookings')).toBe('4 Treatment');
     });
   });
 
@@ -146,7 +146,7 @@ describe('Dashboard Analytics Profiles & Chart Series Helpers (Fase 3)', () => {
       const keys = resolveDailyComparisonKeys('bookings');
       expect(keys.lastMonth).toBe('lastMonthBookings');
       expect(keys.baseline).toBe('avg6mBookings');
-      expect(keys.unitLabel).toBe('Pasien');
+      expect(keys.unitLabel).toBe('Treatment');
       expect(keys.axisTick(3.6)).toBe('4');
       expect(keys.axisTick(0)).toBe('0');
     });

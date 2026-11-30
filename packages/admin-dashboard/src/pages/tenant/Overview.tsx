@@ -59,7 +59,7 @@ export const Overview: React.FC = () => {
   const [chartData, setChartData] = useState<DailyChartPoint[]>([]);
   const [chartLabel, setChartLabel] = useState('');
   const [baselineMeta, setBaselineMeta] = useState<any>(null);
-  const [metricType, setMetricType] = useState<DailyMetricType>('revenue');
+  const [metricType, setMetricType] = useState<DailyMetricType>('bookings');
   const [profiles, setProfiles] = useState<AnalyticsProfilesView | null>(null);
   const dailyKeys = useMemo(() => resolveDailyComparisonKeys(metricType), [metricType]);
 
@@ -98,7 +98,7 @@ export const Overview: React.FC = () => {
     return [
       {
         key: isRevenue ? 'revenue' : 'bookings',
-        label: isRevenue ? 'Nilai Booking' : 'Reservasi (Pax)',
+        label: isRevenue ? 'Nilai Booking' : 'Treatment (Hari Ini)',
         color: 'rgb(var(--c-accent))',
         shape: isRevenue ? 'area' : 'bar',
       },
@@ -310,13 +310,13 @@ export const Overview: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-ink">Nilai Booking & Reservasi Harian</h3>
+                <h3 className="text-sm font-bold text-ink">Kepadatan Treatment & Nilai Booking Harian</h3>
                 <Link to="/admin/financial-analytics" className="text-xs font-bold text-accent hover:underline">
                   Detail Transaksi →
                 </Link>
               </div>
               <p className="text-xs text-ink-3">
-                {chartLabel ? `Tren transaksi bulan ${chartLabel}` : 'Tren transaksi harian bulan berjalan'}
+                {chartLabel ? `Profil kepadatan treatment & pembanding per tanggal (${chartLabel})` : 'Profil kepadatan treatment & pembanding per tanggal'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -374,7 +374,7 @@ export const Overview: React.FC = () => {
                     <Bar
                       yAxisId="left"
                       dataKey="bookings"
-                      name="Reservasi (Pax)"
+                      name="Treatment"
                       fill="rgb(var(--c-accent))"
                       radius={[4, 4, 0, 0]}
                     />

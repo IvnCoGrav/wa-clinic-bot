@@ -22,7 +22,7 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
   labels,
   baselineAvailable = true,
   showBookings = true,
-  metricType = 'revenue',
+  metricType = 'bookings',
 }) => {
   if (!active || !payload || !payload.length) return null;
 
@@ -60,7 +60,7 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
 
   const formatValue = (v: number | null): string => {
     if (v === null) return '-';
-    return isBookings ? `${Math.round(v * 10) / 10} Pasien` : formatRupiah(v);
+    return isBookings ? `${Math.round(v * 10) / 10} Treatment` : formatRupiah(v);
   };
 
   // Hitung deviasi terhadap baseline (A-018: baseline null atau 0 -> jangan tampilkan persen)
@@ -102,7 +102,17 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
           </span>
         </div>
 
-        {/* Rincian lunas & tagih di tempat jika ada */}
+        {/* Jika tampilan utama Treatment, tampilkan Nilai Booking sebagai informasi pendukung */}
+        {isBookings && currentRevenue !== null && (
+          <div className="pl-3.5 text-[11px] text-ink-3 flex items-center justify-between">
+            <span>Nilai: {formatRupiah(currentRevenue)}</span>
+            {lunasRevenue > 0 && pendingRevenue > 0 && (
+              <span className="text-warning">⏳ Tagih: {formatRupiah(pendingRevenue)}</span>
+            )}
+          </div>
+        )}
+
+        {/* Jika tampilan utama Nilai Booking, tampilkan rincian lunas & jumlah treatment di bawahnya */}
         {!isBookings && lunasRevenue > 0 && pendingRevenue > 0 && (
           <div className="pl-3.5 text-[11px] text-ink-3 flex items-center justify-between">
             <span>✓ Lunas: {formatRupiah(lunasRevenue)}</span>
@@ -112,7 +122,7 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
 
         {!isBookings && showBookings && currentRevenue !== null && (
           <div className="pl-3.5 text-[11px] text-ink-3">
-            {currentBookings} Pasien/Reservasi
+            {currentBookings} Treatment
           </div>
         )}
       </div>
@@ -128,9 +138,14 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
             {formatValue(prevValue)}
           </span>
         </div>
+        {isBookings && prevRevenue !== null && (
+          <div className="pl-3.5 text-[11px] text-ink-3">
+            Nilai: {formatRupiah(prevRevenue)}
+          </div>
+        )}
         {!isBookings && showBookings && prevBookings !== null && (
           <div className="pl-3.5 text-[11px] text-ink-3">
-            {prevBookings} Pasien
+            {prevBookings} Treatment
           </div>
         )}
       </div>
@@ -146,9 +161,15 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
             {baselineAvailable && avgValue !== null ? formatValue(avgValue) : 'Data belum cukup'}
           </span>
         </div>
+        {isBookings && baselineAvailable && avgRevenue !== null && (
+          <div className="pl-3.5 text-[11px] text-ink-3">
+            Rata-rata Nilai: {formatRupiah(avgRevenue)}
+            {samples > 0 && <span className="text-ink-3"> · n={samples}</span>}
+          </div>
+        )}
         {!isBookings && baselineAvailable && showBookings && avgBookings !== null && (
           <div className="pl-3.5 text-[11px] text-ink-3">
-            Rata-rata {avgBookings} Pasien
+            Rata-rata {avgBookings} Treatment
             {samples > 0 && <span className="text-ink-3"> · n={samples}</span>}
           </div>
         )}

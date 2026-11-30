@@ -40,7 +40,7 @@ export const MetricTypeSwitch: React.FC<MetricTypeSwitchProps> = ({
             : 'text-ink-2 hover:text-ink'
         }`}
       >
-        Reservasi (Pax)
+        Treatment (Pax)
       </button>
     </div>
   );

@@ -22,7 +22,7 @@ export const WeekdayProfileCard: React.FC<WeekdayProfileCardProps> = ({
   className = '',
 }) => {
   const isBookings = metricType === 'bookings';
-  const unit = isBookings ? 'Pasien' : 'Rp';
+  const unit = isBookings ? 'Treatment' : 'Rp';
   const monthsUsed = profiles?.monthsUsed ?? 0;
   const isSmallSample = monthsUsed > 0 && monthsUsed < 3;
 

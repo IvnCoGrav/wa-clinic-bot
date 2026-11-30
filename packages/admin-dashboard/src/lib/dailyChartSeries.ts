@@ -18,7 +18,7 @@ export function resolveDailyComparisonKeys(
     return {
       lastMonth: 'lastMonthBookings',
       baseline: 'avg6mBookings',
-      unitLabel: 'Pasien',
+      unitLabel: 'Treatment',
       axisTick: (val: number) => `${Math.round(val)}`,
     };
   }

@@ -3,6 +3,7 @@ import {
   pickNumber,
   hasChartData,
   formatRupiah,
+  mapDailyTrendToChart,
   mapCumulativeTrendToChart,
 } from '../../packages/admin-dashboard/src/lib/dashboard-metrics';
 
@@ -115,6 +116,37 @@ describe('dashboard-metrics helper (audit anti-slop)', () => {
       expect(res[1].cumulativeRevenue).toBeNull();
       expect(res[1].cumulativeForecastRevenue).toBe(300000);
       expect(res[1].scheduledRevenue).toBe(200000);
+    });
+  });
+
+  describe('mapDailyTrendToChart (Treatment Density & Baseline Bookings)', () => {
+    it('maps bookingsCount and baseline bookings for treatment density display', () => {
+      const input = [
+        {
+          day: 15,
+          dateStr: '2026-11-15',
+          dayName: 'Min',
+          isPastOrToday: true,
+          revenue: 1500000,
+          lunasRevenue: 1200000,
+          pendingRevenue: 300000,
+          bookingsCount: 6,
+          lastMonthRevenue: 1000000,
+          lastMonthBookings: 4,
+          avg6mRevenue: 1100000,
+          avg6mBookings: 4.5,
+          baselineSamples: 6,
+        },
+      ];
+
+      const res = mapDailyTrendToChart(input);
+      expect(res.length).toBe(1);
+      expect(res[0].bookings).toBe(6);
+      expect(res[0].lastMonthBookings).toBe(4);
+      expect(res[0].avg6mBookings).toBe(4.5);
+      expect(res[0].revenue).toBe(1500000);
+      expect(res[0].lastMonthRevenue).toBe(1000000);
+      expect(res[0].avg6mRevenue).toBe(1100000);
     });
   });
 });

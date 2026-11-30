@@ -264,7 +264,7 @@ export const FinancialAnalytics: React.FC = () => {
   });
 
   const [baselineMonths, setBaselineMonths] = useState<3 | 6 | 12 | 'auto'>('auto');
-  const [metricType, setMetricType] = useState<DailyMetricType>('revenue');
+  const [metricType, setMetricType] = useState<DailyMetricType>('bookings');
   const dailyKeys = useMemo(() => resolveDailyComparisonKeys(metricType), [metricType]);
   const profiles = useMemo(() => mapAnalyticsProfiles(data?.baselineProfiles), [data?.baselineProfiles]);
 
@@ -957,6 +957,8 @@ export const FinancialAnalytics: React.FC = () => {
                 <span>
                   {chartMode === 'cumulative'
                     ? `Akumulasi MTD & Proyeksi (${data?.monthName} ${selectedYear})`
+                    : metricType === 'bookings'
+                    ? `Kepadatan Treatment Harian (${data?.monthName} ${selectedYear})`
                     : `Histori Pendapatan Harian (${data?.monthName} ${selectedYear})`}
                 </span>
               </h2>
