@@ -41,7 +41,7 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
 
   const formatVal = (v: number | null | undefined): string => {
     if (v == null) return '-';
-    return isRevenue ? formatRupiah(v) : `${Math.round(v * 10) / 10} Pasien`;
+    return isRevenue ? formatRupiah(v) : `${Math.round(v * 10) / 10} Treatment`;
   };
 
   const momPct =

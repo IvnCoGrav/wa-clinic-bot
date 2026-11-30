@@ -60,6 +60,7 @@ import { MetricBasisBadge } from '../../components/analytics/MetricBasisBadge';
 import { MetricTypeSwitch } from '../../components/analytics/MetricTypeSwitch';
 import { WeekdayProfileCard } from '../../components/analytics/WeekdayProfileCard';
 import { DayOfMonthProfileCard } from '../../components/analytics/DayOfMonthProfileCard';
+import { MultiMonthGrowthCard } from '../../components/analytics/MultiMonthGrowthCard';
 import { resolveDailyComparisonKeys } from '../../lib/dailyChartSeries';
 import { mapAnalyticsProfiles, type DailyMetricType } from '../../lib/analyticsProfiles';
 import { useChartSeriesToggles } from '../../hooks/useChartSeriesToggles';
@@ -476,10 +477,9 @@ export const FinancialAnalytics: React.FC = () => {
 
   // Handle month selection buttons
   const setMonthOffset = (offset: number) => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + offset);
-    setSelectedYear(d.getFullYear());
-    setSelectedMonth(d.getMonth() + 1);
+    const d = new Date(Date.UTC(now.getFullYear(), now.getMonth() + offset, 1));
+    setSelectedYear(d.getUTCFullYear());
+    setSelectedMonth(d.getUTCMonth() + 1);
   };
 
   const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
@@ -1159,6 +1159,11 @@ export const FinancialAnalytics: React.FC = () => {
                   : 'Baseline dinonaktifkan (riwayat belum mencukupi)'}
               </span>
               <span className="italic">Garis putus-putus & kurva adalah pembanding historis, bukan target mutlak.</span>
+            </div>
+
+            {/* Tren Pertumbuhan Multi-Bulan (Growth 3, 6, 12 Bulan) */}
+            <div className="pt-4 border-t border-divider">
+              <MultiMonthGrowthCard metricType={metricType} initialMonths={6} />
             </div>
 
             {/* Profil Kepadatan Hari & Rata-rata per Tanggal */}

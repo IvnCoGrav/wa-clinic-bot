@@ -31,6 +31,7 @@ import { DailyComparisonTooltip } from '../../components/analytics/DailyComparis
 import { MetricTypeSwitch } from '../../components/analytics/MetricTypeSwitch';
 import { WeekdayProfileCard } from '../../components/analytics/WeekdayProfileCard';
 import { DayOfMonthProfileCard } from '../../components/analytics/DayOfMonthProfileCard';
+import { MultiMonthGrowthCard } from '../../components/analytics/MultiMonthGrowthCard';
 import { resolveDailyComparisonKeys } from '../../lib/dailyChartSeries';
 import { mapAnalyticsProfiles, type DailyMetricType, type AnalyticsProfilesView } from '../../lib/analyticsProfiles';
 import { useChartSeriesToggles } from '../../hooks/useChartSeriesToggles';
@@ -60,6 +61,7 @@ export const Overview: React.FC = () => {
   const [chartLabel, setChartLabel] = useState('');
   const [baselineMeta, setBaselineMeta] = useState<any>(null);
   const [metricType, setMetricType] = useState<DailyMetricType>('bookings');
+  const [baselinePeriod, setBaselinePeriod] = useState<3 | 6>(6);
   const [profiles, setProfiles] = useState<AnalyticsProfilesView | null>(null);
   const dailyKeys = useMemo(() => resolveDailyComparisonKeys(metricType), [metricType]);
 
@@ -137,7 +139,7 @@ export const Overview: React.FC = () => {
         refreshApi<any>('/api/admin/health'),
         refreshApi<any>(`/api/admin/reservations/count?date=${todayWib}&refresh=1`),
         canViewFinancialOverview
-          ? refreshApi<any>(`/api/admin/financial-analytics?year=${year}&month=${month}`)
+          ? refreshApi<any>(`/api/admin/financial-analytics?year=${year}&month=${month}&baselineMonths=${baselinePeriod}`)
           : Promise.resolve(null),
         refreshApi<any>('/api/admin/live-chat/conversations?limit=1'),
       ]);
@@ -188,7 +190,7 @@ export const Overview: React.FC = () => {
             const now = new Date();
             const year = now.getFullYear();
             const month = now.getMonth() + 1;
-            const analytics = await refreshApi<any>(`/api/admin/financial-analytics?year=${year}&month=${month}`);
+            const analytics = await refreshApi<any>(`/api/admin/financial-analytics?year=${year}&month=${month}&baselineMonths=${baselinePeriod}`);
             const d = analytics?.data;
             setRevenueMonth(pickNumber(d?.kpi?.totalRevenue));
             setAovMonth(pickNumber(d?.kpi?.aov));
@@ -206,7 +208,7 @@ export const Overview: React.FC = () => {
       clearInterval(countInterval);
       if (analyticsInterval) clearInterval(analyticsInterval);
     };
-  }, [canViewFinancialOverview]);
+  }, [canViewFinancialOverview, baselinePeriod]);
 
   return (
     <div className="space-y-6">
@@ -302,6 +304,49 @@ export const Overview: React.FC = () => {
         )}
       </div>
 
+      {/* Sentralisasi Kontrol Analitik Overview */}
+      {canViewFinancialOverview && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-surface-1 border border-divider rounded-2xl shadow-xs">
+          <div className="flex items-center gap-2 text-xs font-bold text-ink">
+            <TrendingUp size={16} className="text-accent shrink-0" />
+            <span>Kontrol Analitik Terpusat</span>
+            <span className="hidden md:inline text-ink-3 font-normal text-[11px]">
+              · Selaras untuk grafik harian, profil kepadatan, dan pertumbuhan
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Switcher Metrik Utama */}
+            <MetricTypeSwitch value={metricType} onChange={setMetricType} />
+
+            {/* Switcher Periode Baseline Multi-Bulan */}
+            <div className="inline-flex rounded-lg bg-surface-2 p-0.5 border border-divider text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setBaselinePeriod(3)}
+                className={`px-3 py-1 rounded-md transition cursor-pointer ${
+                  baselinePeriod === 3
+                    ? 'bg-surface-1 text-ink font-bold shadow-xs'
+                    : 'text-ink-3 hover:text-ink'
+                }`}
+              >
+                Baseline 3 Bulan
+              </button>
+              <button
+                type="button"
+                onClick={() => setBaselinePeriod(6)}
+                className={`px-3 py-1 rounded-md transition cursor-pointer ${
+                  baselinePeriod === 6
+                    ? 'bg-surface-1 text-ink font-bold shadow-xs'
+                    : 'text-ink-3 hover:text-ink'
+                }`}
+              >
+                Baseline 6 Bulan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Analytics Chart Block */}
       <div className={`grid grid-cols-1 ${canViewFinancialOverview ? 'lg:grid-cols-3' : 'lg:grid-cols-1'} gap-6`}>
         {/* Main Composed Chart — hanya untuk role dengan izin omzet (KNOWN #358 K-1) */}
@@ -320,7 +365,6 @@ export const Overview: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <MetricTypeSwitch value={metricType} onChange={setMetricType} />
               <ChartSeriesToggle
                 items={toggleItems}
                 visible={chartVisible}
@@ -495,6 +539,11 @@ export const Overview: React.FC = () => {
           </div>
         </Card>
       </div>
+
+      {/* Tren Pertumbuhan Multi-Bulan (Growth 3, 6, 12 Bulan) */}
+      {canViewFinancialOverview && (
+        <MultiMonthGrowthCard metricType={metricType} initialMonths={6} />
+      )}
 
       {/* Profil Kepadatan Hari & Rata-rata per Tanggal */}
       {canViewFinancialOverview && (

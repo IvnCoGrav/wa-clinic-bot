@@ -61,6 +61,40 @@ export async function analyticsAdminRoutes(fastify: FastifyInstance) {
   );
 
   /**
+   * GET /api/admin/financial-analytics/growth
+   * Mengambil tren pertumbuhan performa multi-bulan (3, 6, 12 bulan terakhir) & rata-ratanya
+   */
+  fastify.get(
+    '/api/admin/financial-analytics/growth',
+    async (
+      request: FastifyRequest<{
+        Querystring: {
+          months?: string;
+        };
+      }>,
+      reply: FastifyReply
+    ) => {
+      const monthsParam = request.query.months ? parseInt(request.query.months, 10) : 6;
+      const months = [3, 6, 12].includes(monthsParam) ? monthsParam : 6;
+
+      try {
+        const tenantId = tenantOf(request);
+        const data = await FinancialAnalyticsService.getMonthlyGrowth(tenantId, months);
+        return reply
+          .header('Cache-Control', 'private, max-age=10, stale-while-revalidate=60')
+          .status(200)
+          .send({ success: true, data });
+      } catch (err: any) {
+        const statusCode = err.statusCode || 500;
+        return reply.status(statusCode).send({
+          success: false,
+          error: err.message || 'Gagal memuat tren pertumbuhan bulanan.',
+        });
+      }
+    }
+  );
+
+  /**
    * GET /api/admin/financial-analytics/heatmap
    * Heatmap kepadatan treatment: jumlah reservasi `completed` per tanggal/jam
    * (scope weekly | monthly | multi). Metrik warna = count, bukan omzet.

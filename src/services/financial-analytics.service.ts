@@ -30,10 +30,34 @@ import {
   type DailyBaselineResult,
   type ForecastSummary,
   type MonthPosition,
+  wibDateParts,
 } from '../domain/daily-baseline';
 import { escapeCsvCell } from '../utils/spreadsheet-escape';
 
 export { escapeCsvCell };
+
+export interface MonthlyGrowthItem {
+  year: number;
+  month: number;
+  monthKey: string;
+  monthLabel: string;
+  monthShort: string;
+  bookings: number;
+  revenue: number;
+  daysInMonth: number;
+  avgDailyBookings: number;
+  momGrowthBookings: number | null;
+  momGrowthRevenue: number | null;
+}
+
+export interface MonthlyGrowthResponse {
+  monthsRequested: number;
+  monthsCount: number;
+  averageMonthlyBookings: number;
+  averageMonthlyRevenue: number;
+  averageDailyBookings: number;
+  items: MonthlyGrowthItem[];
+}
 
 function buildMonthlyAnalyticsCacheKey(
   tenantId: string,
@@ -868,5 +892,176 @@ export class FinancialAnalyticsService {
     });
 
     return [headers.join(','), ...rows].join('\r\n');
+  }
+
+  /**
+   * Mengambil tren pertumbuhan performa bulanan (3, 6, atau 12 bulan terakhir) & rata-ratanya
+   */
+  static async getMonthlyGrowth(
+    tenantId = DEFAULT_TENANT_ID,
+    requestedMonths = 6
+  ): Promise<MonthlyGrowthResponse> {
+    const validMonths = [3, 6, 12].includes(requestedMonths) ? requestedMonths : 6;
+    const cacheKey = `analytics:growth:${tenantId}:${validMonths}`;
+    const cached = responseCacheService.get<MonthlyGrowthResponse>(cacheKey);
+    if (cached) return cached;
+
+    const nowWib = new Date(Date.now() + WIB_OFFSET_MS);
+    const currentYear = nowWib.getUTCFullYear();
+    const currentMonth = nowWib.getUTCMonth() + 1;
+
+    const monthList: Array<{
+      year: number;
+      month: number;
+      daysCount: number;
+      key: string;
+      start: Date;
+      end: Date;
+    }> = [];
+
+    for (let offset = -(validMonths - 1); offset <= 0; offset++) {
+      const ym = shiftWibMonth(currentYear, currentMonth, offset);
+      const bounds = wibMonthBoundsUtc(ym.year, ym.month);
+      if (bounds) {
+        monthList.push({
+          year: ym.year,
+          month: ym.month,
+          daysCount: bounds.daysInMonth,
+          key: `${ym.year}-${String(ym.month).padStart(2, '0')}`,
+          start: bounds.start,
+          end: bounds.end,
+        });
+      }
+    }
+
+    if (monthList.length === 0) {
+      return {
+        monthsRequested: validMonths,
+        monthsCount: 0,
+        averageMonthlyBookings: 0,
+        averageMonthlyRevenue: 0,
+        averageDailyBookings: 0,
+        items: [],
+      };
+    }
+
+    const overallStart = monthList[0].start;
+    const overallEnd = monthList[monthList.length - 1].end;
+
+    let rows: Array<{
+      booking_date: Date | null;
+      status: string;
+      purchase_value: unknown;
+      discount_amount: unknown;
+      delivery_fee: unknown;
+      treatment_detail: string | null;
+      customer: { ongkir: unknown } | null;
+      items: Array<{ price: unknown }>;
+    }> = [];
+
+    try {
+      rows = await prisma.reservation.findMany({
+        where: {
+          tenant_id: tenantId,
+          booking_date: { gte: overallStart, lte: overallEnd },
+        },
+        select: {
+          booking_date: true,
+          status: true,
+          purchase_value: true,
+          discount_amount: true,
+          delivery_fee: true,
+          treatment_detail: true,
+          customer: { select: { ongkir: true } },
+          items: { select: { price: true } },
+        },
+      });
+    } catch (err) {
+      console.warn('[ANALYTICS] monthly growth fallback:', err);
+    }
+
+    const cache: CatalogPriceCache = new Map();
+    const monthlyTotals = new Map<string, { bookings: number; revenue: number }>();
+    for (const m of monthList) {
+      monthlyTotals.set(m.key, { bookings: 0, revenue: 0 });
+    }
+
+    for (const r of rows) {
+      if (!r.booking_date || isCancelledStatus(r.status)) continue;
+      const parts = wibDateParts(r.booking_date);
+      if (!parts) continue;
+      const key = `${parts.year}-${String(parts.month).padStart(2, '0')}`;
+      const entry = monthlyTotals.get(key);
+      if (!entry) continue;
+
+      const rev = await resolveRevenueAmounts(r as any, tenantId, { includeDeliveryFee: true }, cache);
+      entry.bookings += 1;
+      entry.revenue += rev.bookingValue;
+    }
+
+    const ID_MONTH_LONG = new Intl.DateTimeFormat('id-ID', { month: 'long', timeZone: 'UTC' });
+    const ID_MONTH_SHORT = new Intl.DateTimeFormat('id-ID', { month: 'short', timeZone: 'UTC' });
+
+    let totalBookings = 0;
+    let totalRevenue = 0;
+    let totalDays = 0;
+
+    const items: MonthlyGrowthItem[] = [];
+    let prevBookings: number | null = null;
+    let prevRevenue: number | null = null;
+
+    for (const m of monthList) {
+      const data = monthlyTotals.get(m.key) || { bookings: 0, revenue: 0 };
+      totalBookings += data.bookings;
+      totalRevenue += data.revenue;
+      totalDays += m.daysCount;
+
+      const dateRef = new Date(Date.UTC(m.year, m.month - 1, 15));
+      const monthLong = ID_MONTH_LONG.format(dateRef);
+      const monthShort = ID_MONTH_SHORT.format(dateRef);
+
+      const momGrowthBookings =
+        prevBookings !== null && prevBookings > 0
+          ? Math.round(((data.bookings - prevBookings) / prevBookings) * 1000) / 10
+          : null;
+      const momGrowthRevenue =
+        prevRevenue !== null && prevRevenue > 0
+          ? Math.round(((data.revenue - prevRevenue) / prevRevenue) * 1000) / 10
+          : null;
+
+      prevBookings = data.bookings;
+      prevRevenue = data.revenue;
+
+      items.push({
+        year: m.year,
+        month: m.month,
+        monthKey: m.key,
+        monthLabel: `${monthLong} ${m.year}`,
+        monthShort: `${monthShort}`,
+        bookings: data.bookings,
+        revenue: data.revenue,
+        daysInMonth: m.daysCount,
+        avgDailyBookings: m.daysCount > 0 ? Math.round((data.bookings / m.daysCount) * 10) / 10 : 0,
+        momGrowthBookings,
+        momGrowthRevenue,
+      });
+    }
+
+    const nMonths = items.length;
+    const averageMonthlyBookings = nMonths > 0 ? Math.round((totalBookings / nMonths) * 10) / 10 : 0;
+    const averageMonthlyRevenue = nMonths > 0 ? Math.round(totalRevenue / nMonths) : 0;
+    const averageDailyBookings = totalDays > 0 ? Math.round((totalBookings / totalDays) * 10) / 10 : 0;
+
+    const result: MonthlyGrowthResponse = {
+      monthsRequested: validMonths,
+      monthsCount: nMonths,
+      averageMonthlyBookings,
+      averageMonthlyRevenue,
+      averageDailyBookings,
+      items,
+    };
+
+    responseCacheService.set(cacheKey, result, 60);
+    return result;
   }
 }

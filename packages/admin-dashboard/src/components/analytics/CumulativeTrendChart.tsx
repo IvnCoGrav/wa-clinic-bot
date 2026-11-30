@@ -137,17 +137,29 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
               }
             />
 
-            {/* 1. Realisasi Total (Non-Stacked jika repeat breakdown tidak aktif) */}
-            {visible.total && !(visible.new || visible.repeat) && (
-              <Area
-                type="monotone"
-                dataKey={keys.total}
-                stroke={chartTheme.accent}
-                fill="url(#colorCumRevenue)"
-                strokeWidth={2.5}
-                dot={false}
-                connectNulls={false}
-              />
+            {/* 1. Realisasi Total (Area bila solo, Line kontur bila breakdown aktif) */}
+            {visible.total && (
+              !(visible.new || visible.repeat) ? (
+                <Area
+                  type="monotone"
+                  dataKey={keys.total}
+                  stroke={chartTheme.accent}
+                  fill="url(#colorCumRevenue)"
+                  strokeWidth={2.5}
+                  dot={false}
+                  connectNulls={false}
+                />
+              ) : (
+                <Line
+                  type="monotone"
+                  dataKey={keys.total}
+                  name={`${labels.current} (Total)`}
+                  stroke={chartTheme.accent}
+                  strokeWidth={3}
+                  dot={false}
+                  connectNulls={false}
+                />
+              )
             )}
 
             {/* 2. Realisasi Stacked Breakdown (Pasien Baru) */}
