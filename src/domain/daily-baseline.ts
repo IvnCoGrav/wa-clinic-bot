@@ -40,6 +40,11 @@ export interface AnalyticsProfiles {
   monthsUsed: number;
   weekday: WeekdayProfileItem[];       // urut Senin..Minggu: [1, 2, 3, 4, 5, 6, 0]
   dayOfMonth: DayOfMonthProfileItem[]; // urut tanggal naik
+  dayOfMonth3m?: DayOfMonthProfileItem[];
+  dayOfMonth6m?: DayOfMonthProfileItem[];
+  overallAvgBookings?: number;
+  overallAvgBookings3m?: number;
+  overallAvgBookings6m?: number;
 }
 
 export interface DailyBaselineResult {
@@ -214,38 +219,87 @@ function buildAnalyticsProfiles(
     };
   });
 
-  const dayOfMonth: DayOfMonthProfileItem[] = [];
-  for (let d = 1; d <= 31; d++) {
-    let sumRev = 0;
-    let sumBook = 0;
-    let monthMatches = 0;
+  const computeDayOfMonthProfile = (
+    months: Array<{ year: number; month: number; daysCount: number; key: string }>
+  ) => {
+    const items: DayOfMonthProfileItem[] = [];
+    let totalBookings = 0;
+    let totalRevenue = 0;
+    let totalDays = 0;
 
-    for (const um of usedMonths) {
-      if (d <= um.daysCount) {
-        monthMatches += 1;
+    for (const um of months) {
+      totalDays += um.daysCount;
+      for (let d = 1; d <= um.daysCount; d++) {
         const dateKey = `${um.year}-${String(um.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
         const dayData = dailyTotals.get(dateKey);
         if (dayData) {
-          sumRev += dayData.revenue;
-          sumBook += dayData.bookings;
+          totalRevenue += dayData.revenue;
+          totalBookings += dayData.bookings;
         }
       }
     }
 
-    if (monthMatches > 0) {
-      dayOfMonth.push({
-        day: d,
-        avgRevenue: Math.round(sumRev / monthMatches),
-        avgBookings: Math.round((sumBook / monthMatches) * 10) / 10,
-        samples: monthMatches,
-      });
+    for (let d = 1; d <= 31; d++) {
+      let sumRev = 0;
+      let sumBook = 0;
+      let monthMatches = 0;
+
+      for (const um of months) {
+        if (d <= um.daysCount) {
+          monthMatches += 1;
+          const dateKey = `${um.year}-${String(um.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          const dayData = dailyTotals.get(dateKey);
+          if (dayData) {
+            sumRev += dayData.revenue;
+            sumBook += dayData.bookings;
+          }
+        }
+      }
+
+      if (monthMatches > 0) {
+        items.push({
+          day: d,
+          avgRevenue: Math.round(sumRev / monthMatches),
+          avgBookings: Math.round((sumBook / monthMatches) * 10) / 10,
+          samples: monthMatches,
+        });
+      }
     }
+
+    const overallAvgBookings = totalDays > 0 ? Math.round((totalBookings / totalDays) * 10) / 10 : 0;
+    const overallAvgRevenue = totalDays > 0 ? Math.round(totalRevenue / totalDays) : 0;
+    return { items, overallAvgBookings, overallAvgRevenue };
+  };
+
+  const mainProfile = computeDayOfMonthProfile(usedMonths);
+  const dayOfMonth = mainProfile.items;
+  const overallAvgBookings = mainProfile.overallAvgBookings;
+
+  let dayOfMonth3m: DayOfMonthProfileItem[] | undefined;
+  let overallAvgBookings3m: number | undefined;
+  if (usedMonths.length >= 3) {
+    const p3m = computeDayOfMonthProfile(usedMonths.slice(-3));
+    dayOfMonth3m = p3m.items;
+    overallAvgBookings3m = p3m.overallAvgBookings;
+  }
+
+  let dayOfMonth6m: DayOfMonthProfileItem[] | undefined;
+  let overallAvgBookings6m: number | undefined;
+  if (usedMonths.length >= 6) {
+    const p6m = computeDayOfMonthProfile(usedMonths.slice(-6));
+    dayOfMonth6m = p6m.items;
+    overallAvgBookings6m = p6m.overallAvgBookings;
   }
 
   return {
     monthsUsed: usedMonths.length,
     weekday,
     dayOfMonth,
+    dayOfMonth3m,
+    dayOfMonth6m,
+    overallAvgBookings,
+    overallAvgBookings3m,
+    overallAvgBookings6m,
   };
 }
 

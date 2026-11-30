@@ -4,6 +4,7 @@ import {
   pickProfileExtremes,
   bucketDayOfMonthByWeek,
   formatProfileValue,
+  computeSma3,
   type WeekdayProfileItem,
   type DayOfMonthProfileItem,
 } from '../../packages/admin-dashboard/src/lib/analyticsProfiles';
@@ -149,6 +150,42 @@ describe('Dashboard Analytics Profiles & Chart Series Helpers (Fase 3)', () => {
       expect(keys.unitLabel).toBe('Treatment');
       expect(keys.axisTick(3.6)).toBe('4');
       expect(keys.axisTick(0)).toBe('0');
+    });
+  });
+
+  describe('computeSma3', () => {
+    it('mengembalikan array kosong bila items kosong', () => {
+      expect(computeSma3([])).toEqual([]);
+    });
+
+    it('menghitung Moving Average 3 Hari (SMA-3) dan target benchmark dengan tepat', () => {
+      const items: DayOfMonthProfileItem[] = [
+        { day: 1, avgRevenue: 300000, avgBookings: 3.0, samples: 6 },
+        { day: 2, avgRevenue: 250000, avgBookings: 2.5, samples: 6 },
+        { day: 3, avgRevenue: 250000, avgBookings: 2.5, samples: 6 },
+        { day: 4, avgRevenue: 350000, avgBookings: 3.5, samples: 6 },
+        { day: 5, avgRevenue: 250000, avgBookings: 2.5, samples: 6 },
+        { day: 6, avgRevenue: 370000, avgBookings: 3.7, samples: 6 },
+      ];
+
+      const res = computeSma3(items, 'bookings', 2.7);
+      expect(res).toHaveLength(6);
+
+      // Day 1 (idx 0): circular wrap-around dari day 5 (2.5), day 6 (3.7), day 1 (3.0) -> (2.5 + 3.7 + 3.0)/3 = 3.07
+      expect(res[0].day).toBe(1);
+      expect(res[0].val).toBe(3.0);
+      expect(res[0].sma3).toBe(3.07);
+      expect(res[0].benchmark).toBe(2.7);
+
+      // Day 4 (idx 3): day 2 (2.5), day 3 (2.5), day 4 (3.5) -> (2.5 + 2.5 + 3.5)/3 = 2.83
+      expect(res[3].day).toBe(4);
+      expect(res[3].val).toBe(3.5);
+      expect(res[3].sma3).toBe(2.83);
+
+      // Day 6 (idx 5): day 4 (3.5), day 5 (2.5), day 6 (3.7) -> (3.5 + 2.5 + 3.7)/3 = 3.23
+      expect(res[5].day).toBe(6);
+      expect(res[5].val).toBe(3.7);
+      expect(res[5].sma3).toBe(3.23);
     });
   });
 });

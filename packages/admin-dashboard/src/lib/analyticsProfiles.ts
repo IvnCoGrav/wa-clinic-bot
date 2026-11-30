@@ -21,6 +21,11 @@ export interface AnalyticsProfilesView {
   monthsUsed: number;
   weekday: WeekdayProfileItem[];
   dayOfMonth: DayOfMonthProfileItem[];
+  dayOfMonth3m?: DayOfMonthProfileItem[];
+  dayOfMonth6m?: DayOfMonthProfileItem[];
+  overallAvgBookings?: number;
+  overallAvgBookings3m?: number;
+  overallAvgBookings6m?: number;
 }
 
 export interface WeekSummaryBucket {
@@ -81,33 +86,100 @@ export function mapAnalyticsProfiles(raw: unknown): AnalyticsProfilesView | null
   // Normalisasi urutan Senin (1) s/d Minggu (0)
   weekday.sort((a, b) => (orderMap[a.dayOfWeek] ?? 99) - (orderMap[b.dayOfWeek] ?? 99));
 
-  const dayOfMonth: DayOfMonthProfileItem[] = r.dayOfMonth
-    .filter((item: any) => {
-      const d = Number(item?.day);
-      return Number.isInteger(d) && d >= 1 && d <= 31;
-    })
-    .map((item: any) => ({
-      day: Math.round(item.day),
-      avgRevenue:
-        typeof item?.avgRevenue === 'number' && Number.isFinite(item.avgRevenue)
-          ? Math.max(0, Math.round(item.avgRevenue))
-          : 0,
-      avgBookings:
-        typeof item?.avgBookings === 'number' && Number.isFinite(item.avgBookings)
-          ? Math.max(0, Math.round(item.avgBookings * 10) / 10)
-          : 0,
-      samples:
-        typeof item?.samples === 'number' && Number.isFinite(item.samples)
-          ? Math.max(0, Math.round(item.samples))
-          : 0,
-    }))
-    .sort((a, b) => a.day - b.day);
+  const mapDayOfMonthList = (arr: unknown): DayOfMonthProfileItem[] => {
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((item: any) => {
+        const d = Number(item?.day);
+        return Number.isInteger(d) && d >= 1 && d <= 31;
+      })
+      .map((item: any) => ({
+        day: Math.round(item.day),
+        avgRevenue:
+          typeof item?.avgRevenue === 'number' && Number.isFinite(item.avgRevenue)
+            ? Math.max(0, Math.round(item.avgRevenue))
+            : 0,
+        avgBookings:
+          typeof item?.avgBookings === 'number' && Number.isFinite(item.avgBookings)
+            ? Math.max(0, Math.round(item.avgBookings * 10) / 10)
+            : 0,
+        samples:
+          typeof item?.samples === 'number' && Number.isFinite(item.samples)
+            ? Math.max(0, Math.round(item.samples))
+            : 0,
+      }))
+      .sort((a, b) => a.day - b.day);
+  };
+
+  const dayOfMonth = mapDayOfMonthList(r.dayOfMonth);
+  const dayOfMonth3m = Array.isArray(r.dayOfMonth3m) ? mapDayOfMonthList(r.dayOfMonth3m) : undefined;
+  const dayOfMonth6m = Array.isArray(r.dayOfMonth6m) ? mapDayOfMonthList(r.dayOfMonth6m) : undefined;
+
+  const pickNum = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10) / 10 : undefined;
+
+  const overallAvgBookings = pickNum(r.overallAvgBookings);
+  const overallAvgBookings3m = pickNum(r.overallAvgBookings3m);
+  const overallAvgBookings6m = pickNum(r.overallAvgBookings6m);
 
   return {
     monthsUsed,
     weekday,
     dayOfMonth,
+    dayOfMonth3m,
+    dayOfMonth6m,
+    overallAvgBookings,
+    overallAvgBookings3m,
+    overallAvgBookings6m,
   };
+}
+
+export interface Sma3Point {
+  day: number;
+  val: number;
+  sma3: number;
+  benchmark: number;
+}
+
+/**
+ * Menghitung Moving Average 3 Hari (SMA-3) dengan circular/trailing wrap-around
+ * dan garis horizontal target benchmark harian.
+ */
+export function computeSma3(
+  items: DayOfMonthProfileItem[],
+  metricType: DailyMetricType = 'bookings',
+  customBenchmark?: number
+): Sma3Point[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+
+  const sorted = [...items].sort((a, b) => a.day - b.day);
+  const n = sorted.length;
+  if (n === 0) return [];
+
+  const getVal = (it: DayOfMonthProfileItem) =>
+    metricType === 'revenue' ? it.avgRevenue : it.avgBookings;
+
+  const values = sorted.map(getVal);
+
+  const benchmark =
+    typeof customBenchmark === 'number' && Number.isFinite(customBenchmark) && customBenchmark > 0
+      ? customBenchmark
+      : Math.round((values.reduce((acc, v) => acc + v, 0) / n) * 10) / 10;
+
+  return sorted.map((it, idx) => {
+    const vCurrent = values[idx];
+    const vPrev1 = values[(idx - 1 + n) % n];
+    const vPrev2 = values[(idx - 2 + n) % n];
+    const avg3 = (vPrev2 + vPrev1 + vCurrent) / 3;
+    const sma3 = Math.round(avg3 * 100) / 100;
+
+    return {
+      day: it.day,
+      val: vCurrent,
+      sma3,
+      benchmark,
+    };
+  });
 }
 
 /**
