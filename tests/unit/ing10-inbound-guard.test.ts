@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { prisma } from '../../src/db/client';
 import {
   DEFAULT_MAX_INBOUND_AGE_SECONDS,
   classifyStaleInbound,
   computeInboundAgeSeconds,
   hasInboundBypassFlag,
   logInboundWithoutReply,
+  parseProviderTimestamp,
+  resolveCatchUpReadAt,
   resolveInboundBypass,
   resolveMaxInboundAgeSeconds,
 } from '../../src/services/ingress/inbound-guard.service';
@@ -216,6 +219,80 @@ describe('ING-10 — guard ingress bersama (WAHA + WABA)', () => {
         direction: 'INBOUND',
         content: 'tes',
       });
+    });
+
+    it('meneruskan createdAt & mempertahankan unread bila preserveUnreadIfUnreplied dan belum ada outbound lebih baru', async () => {
+      const log = vi.spyOn(messageService, 'logMessage').mockResolvedValue(undefined as any);
+      const msgDate = new Date(Date.now() - 3600_000); // 1 jam lalu
+
+      await logInboundWithoutReply({
+        tenantId: 'default-tenant',
+        phone: '628333',
+        customer: { id: 'cust-3' },
+        conversation: { id: 'conv-3' },
+        content: 'pesan catch-up belum dibalas',
+        createdAt: msgDate,
+        isHistorical: true,
+        preserveUnreadIfUnreplied: true,
+      });
+
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: 'conv-3',
+          createdAt: msgDate,
+          readAt: null,
+          isHistorical: true,
+        })
+      );
+    });
+  });
+
+  describe('parseProviderTimestamp & resolveCatchUpReadAt', () => {
+    it('mem-parsing epoch detik, milidetik, Date, ISO string, dan menolak nilai kacau', () => {
+      const sec = 1796101401;
+      expect(parseProviderTimestamp(sec)?.getTime()).toBe(sec * 1000);
+      expect(parseProviderTimestamp(sec * 1000)?.getTime()).toBe(sec * 1000);
+      expect(parseProviderTimestamp('2026-12-01T05:03:21.000Z')?.toISOString()).toBe('2026-12-01T05:03:21.000Z');
+      for (const bad of [null, undefined, '', 0, -5, 'abc', 'foo 1', NaN]) {
+        expect(parseProviderTimestamp(bad)).toBeUndefined();
+      }
+    });
+
+    it('resolveCatchUpReadAt mengembalikan null jika belum dibalas <24h, dan msgDate jika sudah dibalas atau >24h', async () => {
+      const now = Date.now();
+      const msgDate = new Date(now - 2 * 3600_000);
+      const convId = `conv-catchup-${now}`;
+
+      // Belum ada outbound → null (unread)
+      await expect(
+        resolveCatchUpReadAt({ conversationId: convId, tenantId: 'default-tenant', messageDate: msgDate, nowMs: now })
+      ).resolves.toBeNull();
+
+      // Pesan sangat tua (>24h) → auto-read
+      const ancientDate = new Date(now - 30 * 3600_000);
+      await expect(
+        resolveCatchUpReadAt({ conversationId: convId, tenantId: 'default-tenant', messageDate: ancientDate, nowMs: now })
+      ).resolves.toEqual(ancientDate);
+
+      // Ada outbound di memory fallback (DB offline) setelah msgDate → auto-read
+      vi.spyOn(prisma.message, 'findFirst').mockRejectedValueOnce(new Error('Database offline'));
+      vi.spyOn(messageService, 'getMemoryMessages').mockReturnValue([
+        {
+          conversation_id: convId,
+          tenant_id: 'default-tenant',
+          direction: 'OUTBOUND',
+          created_at: new Date(now - 3600_000),
+        },
+      ]);
+      await expect(
+        resolveCatchUpReadAt({ conversationId: convId, tenantId: 'default-tenant', messageDate: msgDate, nowMs: now })
+      ).resolves.toEqual(msgDate);
+
+      // Ada outbound di DB online setelah msgDate → auto-read
+      vi.spyOn(prisma.message, 'findFirst').mockResolvedValueOnce({ id: 'out-1' } as any);
+      await expect(
+        resolveCatchUpReadAt({ conversationId: convId, tenantId: 'default-tenant', messageDate: msgDate, nowMs: now })
+      ).resolves.toEqual(msgDate);
     });
   });
 });

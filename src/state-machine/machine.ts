@@ -105,6 +105,8 @@ export class ConversationStateMachine {
       || incomingMessage.text?.body
       || (hasMedia ? (incomingMessage.media?.caption ? `[IMAGE: ${incomingMessage.media.caption}]` : '[MEDIA]') : hasValidLocation ? `[LOCATION SHARE: Lat ${loc.latitude}, Lng ${loc.longitude}]` : '[MEDIA/UNKNOWN]');
     if (!(incomingMessage as any)._preLogged) {
+      const { parseProviderTimestamp } = await import('../services/ingress/inbound-guard.service');
+      const inboundCreatedAt = parseProviderTimestamp(incomingMessage.timestamp);
       await messageService.logMessage({
         tenantId,
         conversationId: conversation.id,
@@ -112,6 +114,7 @@ export class ConversationStateMachine {
         content: inboundContent,
         waMessageId: incomingMessage.id,
         payloadRaw: incomingMessage,
+        ...(inboundCreatedAt ? { createdAt: inboundCreatedAt } : {}),
       });
     }
 

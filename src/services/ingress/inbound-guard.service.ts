@@ -11,6 +11,7 @@
  * sehingga dapat diuji adversarial tanpa DB/Redis; helper I/O hanya membungkus
  * service yang sudah ada.
  */
+import { prisma } from '../../db/client';
 import { customerService } from '../customer.service';
 import { conversationService } from '../conversation.service';
 import { messageService } from '../message.service';
@@ -21,6 +22,31 @@ export const DEFAULT_MAX_INBOUND_AGE_SECONDS = 300;
 
 /** Ambang batas timestamp milidetik (epoch ms > 1e10; epoch detik jauh di bawahnya). */
 const MILLISECOND_THRESHOLD = 10_000_000_000;
+
+/** Batas umur maksimal pesan catch-up yang masih ditandai unread bila belum dibalas (24 jam). */
+const CATCHUP_UNREAD_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Parsing deterministik timestamp provider (WAHA/WABA): menerima epoch detik,
+ * epoch milidetik, Date, atau string ISO (YYYY-MM-DD...). Nilai tidak valid/<= 0 → undefined.
+ */
+export function parseProviderTimestamp(timestamp: unknown): Date | undefined {
+  if (timestamp === null || timestamp === undefined || timestamp === '') return undefined;
+  if (timestamp instanceof Date) {
+    return Number.isNaN(timestamp.getTime()) || timestamp.getTime() <= 0 ? undefined : timestamp;
+  }
+  const rawTs = Number(timestamp);
+  if (Number.isFinite(rawTs) && rawTs > 0) {
+    const ms = rawTs > MILLISECOND_THRESHOLD ? rawTs : rawTs * 1000;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? undefined : d;
+  }
+  if (typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}/.test(timestamp.trim())) {
+    const d = new Date(timestamp.trim());
+    return Number.isNaN(d.getTime()) || d.getTime() <= 0 ? undefined : d;
+  }
+  return undefined;
+}
 
 export type StaleInboundReason =
   | 'fresh'
@@ -73,11 +99,9 @@ export function computeInboundAgeSeconds(
   timestamp: string | number | null | undefined,
   nowMs: number = Date.now()
 ): number | null {
-  if (timestamp === null || timestamp === undefined || timestamp === '') return null;
-  const rawTs = Number(timestamp);
-  if (!Number.isFinite(rawTs) || rawTs <= 0) return null;
-  const msgTimeMs = rawTs > MILLISECOND_THRESHOLD ? rawTs : rawTs * 1000;
-  return Math.floor((nowMs - msgTimeMs) / 1000);
+  const parsed = parseProviderTimestamp(timestamp);
+  if (!parsed) return null;
+  return Math.floor((nowMs - parsed.getTime()) / 1000);
 }
 
 /**
@@ -136,6 +160,16 @@ export interface LogInboundWithoutReplyInput {
   content: string;
   waMessageId?: string | null;
   payloadRaw?: unknown;
+  /** Timestamp kirim asli dari provider (WhatsApp). */
+  createdAt?: Date;
+  /** Override status baca (null = paksa unread; Date = tandai terbaca). */
+  readAt?: Date | null;
+  /**
+   * Jika true bersama `isHistorical` + `createdAt`: pesan catch-up dalam 24 jam
+   * terakhir tetap dibiarkan unread (`read_at = null`) apabila belum ada balasan
+   * OUTBOUND yang lebih baru dari waktu kirim pesan tersebut.
+   */
+  preserveUnreadIfUnreplied?: boolean;
   /** true = pesan historis (catch-up), tidak memicu evaluasi MQL. */
   isHistorical?: boolean;
   /** true = lewati evaluasi MQL (pesan bypass/admin). */
@@ -143,6 +177,48 @@ export interface LogInboundWithoutReplyInput {
   /** Objek yang sudah dimuat route — mencegah lookup ganda. */
   customer?: any;
   conversation?: any;
+}
+
+/**
+ * Tentukan `read_at` untuk pesan catch-up (`isHistorical: true`):
+ * - Usia > 24 jam → dianggap arsip lama (`read_at = msgDate`) agar tidak membanjiri unread.
+ * - Sudah ada balasan OUTBOUND pada >= `msgDate` → sudah tertangani (`read_at = msgDate`).
+ * - Belum ada balasan OUTBOUND → biarkan `null` agar tetap muncul sebagai Unread di LiveChat.
+ */
+export async function resolveCatchUpReadAt(params: {
+  conversationId: string;
+  tenantId: string;
+  messageDate: Date;
+  nowMs?: number;
+}): Promise<Date | null> {
+  const { conversationId, tenantId, messageDate } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  if (nowMs - messageDate.getTime() > CATCHUP_UNREAD_WINDOW_MS) {
+    return messageDate;
+  }
+  try {
+    const newerOutbound = await prisma.message.findFirst({
+      where: {
+        conversation_id: conversationId,
+        tenant_id: tenantId,
+        direction: 'OUTBOUND',
+        created_at: { gte: messageDate },
+      },
+      select: { id: true },
+    });
+    return newerOutbound ? messageDate : null;
+  } catch {
+    const memOut = messageService
+      .getMemoryMessages()
+      .some(
+        (m) =>
+          m.conversation_id === conversationId &&
+          m.tenant_id === tenantId &&
+          String(m.direction) === 'OUTBOUND' &&
+          new Date(m.created_at).getTime() >= messageDate.getTime()
+      );
+    return memOut ? messageDate : null;
+  }
 }
 
 /**
@@ -159,6 +235,20 @@ export async function logInboundWithoutReply(
   const conversation =
     input.conversation ?? (await conversationService.getOrCreateConversation(customer.id, input.tenantId));
 
+  let resolvedReadAt = input.readAt;
+  if (
+    resolvedReadAt === undefined &&
+    input.isHistorical &&
+    input.preserveUnreadIfUnreplied &&
+    input.createdAt
+  ) {
+    resolvedReadAt = await resolveCatchUpReadAt({
+      conversationId: conversation.id,
+      tenantId: input.tenantId,
+      messageDate: input.createdAt,
+    });
+  }
+
   await messageService.logMessage({
     tenantId: input.tenantId,
     conversationId: conversation.id,
@@ -166,6 +256,8 @@ export async function logInboundWithoutReply(
     content: input.content,
     ...(input.waMessageId ? { waMessageId: input.waMessageId } : {}),
     ...(input.payloadRaw !== undefined ? { payloadRaw: input.payloadRaw } : {}),
+    ...(input.createdAt ? { createdAt: input.createdAt } : {}),
+    ...(resolvedReadAt !== undefined ? { readAt: resolvedReadAt } : {}),
     ...(input.isHistorical ? { isHistorical: true } : {}),
     ...(input.skipMqlEvaluation ? { skipMqlEvaluation: true } : {}),
   });

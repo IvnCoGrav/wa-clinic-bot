@@ -16,6 +16,7 @@ import { DEFAULT_TENANT_ID } from '../config/tenant';
 import {
   classifyStaleInbound,
   logInboundWithoutReply,
+  parseProviderTimestamp,
   resolveInboundBypass,
   resolveMaxInboundAgeSeconds,
 } from '../services/ingress/inbound-guard.service';
@@ -297,6 +298,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
       };
 
       const wabaCanonicalContent = buildWabaCanonicalContent(msg as any);
+      const inboundMsgDate = parseProviderTimestamp(msg.timestamp);
 
       const existingCustomer = await customerService.getCustomerByPhone(msg.fromNumber, tenantId);
       const isNewCustomerRecord = !existingCustomer;
@@ -327,6 +329,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
             content: wabaCanonicalContent,
             waMessageId: msg.messageId,
             payloadRaw: mergeWabaMedia(msg.rawPayload),
+            createdAt: inboundMsgDate,
             skipMqlEvaluation: true,
           });
           // Ack transaksional hanya bila bukan sesi CS manusia (jangan menyela admin).
@@ -363,7 +366,9 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
             content: wabaCanonicalContent,
             waMessageId: msg.messageId,
             payloadRaw: mergeWabaMedia(msg.rawPayload),
+            createdAt: inboundMsgDate,
             isHistorical: true,
+            preserveUnreadIfUnreplied: true,
           });
           processed++;
           continue;
@@ -381,6 +386,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
           content: wabaCanonicalContent,
           waMessageId: msg.messageId,
           payloadRaw: mergeWabaMedia(msg.rawPayload),
+          createdAt: inboundMsgDate,
           skipMqlEvaluation: true,
         });
         processed++;
@@ -439,6 +445,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
           content: wabaCanonicalContent,
           waMessageId: msg.messageId,
           payloadRaw: mergeWabaMedia(msg.rawPayload),
+          createdAt: inboundMsgDate,
           skipMqlEvaluation: true,
         });
         if (!bypassConversation.is_human_handling) {
@@ -464,7 +471,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
       let conversation = await conversationService.getOrCreateConversation(customer.id, tenantId);
       // Paritas WAHA (webhook.route.ts): catat chat MASUK customer agar gerbang AI-scope
       // mengukur idle dari chat customer (bukan aktivitas bot/outbound).
-      conversationService.updateLastCustomerMessageAt(conversation.id, tenantId).catch(() => {});
+      conversationService.updateLastCustomerMessageAt(conversation.id, tenantId, inboundMsgDate).catch(() => {});
 
       // --- ATTRIBUTION CHECK & CAPI CONTACT (SHARED SERVICE) ---
       const attributionResult = await matchAdClickAndFireContact({
@@ -491,6 +498,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
           content: wabaCanonicalContent,
           waMessageId: msg.messageId,
           payloadRaw: mergeWabaMedia(msg.rawPayload),
+          createdAt: inboundMsgDate,
         });
         continue;
       }
@@ -518,6 +526,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
         content: wabaCanonicalContent,
         waMessageId: msg.messageId,
         payloadRaw: mergeWabaMedia(msg.rawPayload),
+        createdAt: inboundMsgDate,
       });
       if (scopeGate.action === 'silence') {
         continue;
@@ -544,6 +553,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
           content: wabaCanonicalContent,
           waMessageId: msg.messageId,
           payloadRaw: mergeWabaMedia(msg.rawPayload),
+          createdAt: inboundMsgDate,
         });
         processed++;
         continue;

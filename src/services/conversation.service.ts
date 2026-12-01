@@ -840,18 +840,35 @@ export class ConversationService {
       return null;
     }
   }
-  public async updateLastCustomerMessageAt(conversationId: string, tenantId: string): Promise<void> {
-    const now = new Date();
+  public async updateLastCustomerMessageAt(
+    conversationId: string,
+    tenantId: string,
+    msgDate?: Date
+  ): Promise<void> {
+    const effectiveDate = msgDate && !Number.isNaN(msgDate.getTime()) ? msgDate : new Date();
     try {
-      // AUDIT FASE 3 (K-03): tenant_id wajib ikut di WHERE.
+      // AUDIT FASE 3 (K-03): tenant_id wajib ikut di WHERE + monotonik maju.
       await prisma.conversation.updateMany({
-        where: { id: conversationId, tenant_id: tenantId },
-        data: { last_customer_message_at: now },
+        where: {
+          id: conversationId,
+          tenant_id: tenantId,
+          OR: [
+            { last_customer_message_at: null },
+            { last_customer_message_at: { lt: effectiveDate } },
+          ],
+        },
+        data: { last_customer_message_at: effectiveDate },
       });
     } catch {
-      const conv = memoryConversations.get(conversationId);
-      if (conv && (!tenantId || !conv.tenant_id || conv.tenant_id === tenantId)) {
-        conv.last_customer_message_at = now;
+      // Fallback ke memory store di bawah
+    }
+    const conv = memoryConversations.get(conversationId);
+    if (conv && (!tenantId || !conv.tenant_id || conv.tenant_id === tenantId)) {
+      const existingMs = conv.last_customer_message_at
+        ? new Date(conv.last_customer_message_at).getTime()
+        : 0;
+      if (!existingMs || existingMs < effectiveDate.getTime()) {
+        conv.last_customer_message_at = effectiveDate;
       }
     }
   }

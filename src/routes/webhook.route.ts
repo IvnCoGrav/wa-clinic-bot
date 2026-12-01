@@ -30,6 +30,7 @@ import { isBypassLabelName } from '../utils/customer-bypass';
 import {
   classifyStaleInbound,
   logInboundWithoutReply,
+  parseProviderTimestamp,
   resolveInboundBypass,
   resolveMaxInboundAgeSeconds,
 } from '../services/ingress/inbound-guard.service';
@@ -569,14 +570,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               }
 
               // 5. Log outbound reply ke tabel Messages & broadcast SSE ke Live Chat Panel
-              let msgDate: Date | undefined = undefined;
-              if (payload.timestamp) {
-                const rawTs = Number(payload.timestamp);
-                if (!isNaN(rawTs) && rawTs > 0) {
-                  const ms = rawTs > 10000000000 ? rawTs : rawTs * 1000;
-                  msgDate = new Date(ms);
-                }
-              }
+              const msgDate = parseProviderTimestamp(payload.timestamp);
 
               const outboundPayloadRaw: Record<string, any> = outboundMedia
                 ? { ...payload, media: outboundMedia }
@@ -911,6 +905,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // Pesan lama tetap dicatat ke database (audit trail & Live Chat) dengan media jika ada,
       // tetapi dilewati dari bot auto-reply & API eksternal.
       // ING-10: keputusan basi dipusatkan di `inbound-guard.service` (seam bersama WABA).
+      const inboundMsgDate = parseProviderTimestamp(payload.timestamp);
       const maxAgeSeconds = resolveMaxInboundAgeSeconds();
       let staleDecision = classifyStaleInbound({
         timestamp: payload.timestamp,
@@ -957,7 +952,9 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             waMessageId,
             content: inboundContent,
             payloadRaw: mergeMediaIntoPayload(payload),
+            createdAt: inboundMsgDate,
             isHistorical: true,
+            preserveUnreadIfUnreplied: true,
             skipMqlEvaluation: true,
           });
           return reply.status(200).send({ status: 'IGNORED_STALE_MESSAGE' });
@@ -1137,6 +1134,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           content: inboundContent,
           waMessageId,
           payloadRaw: mergeMediaIntoPayload(payload),
+          createdAt: inboundMsgDate,
           skipMqlEvaluation: true,
         });
 
@@ -1173,6 +1171,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               content: inboundContent,
               waMessageId,
               payloadRaw: mergeMediaIntoPayload(payload),
+              createdAt: inboundMsgDate,
             });
             // Mandat Anti-Label WAHA: penandaan hold via DB internal (is_human_handling), zero WAHA label
             // Fire-and-forget scrape
@@ -1199,7 +1198,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // Flag is_new_customer sudah tercatat di kolom created_at (record baru < 5 detik)
 
       let conversation = await conversationService.getOrCreateConversation(customer.id, resolvedTenantId);
-      conversationService.updateLastCustomerMessageAt(conversation.id, resolvedTenantId).catch(() => {});
+      conversationService.updateLastCustomerMessageAt(conversation.id, resolvedTenantId, inboundMsgDate).catch(() => {});
 
       // --- GUARD CLAUSE: BLOCKED CUSTOMER (Tergolong di awal pemrosesan, setelah Idempotency Check) ---
       if (customer.status === 'blocked') {
@@ -1213,6 +1212,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           content: inboundContent,
           waMessageId,
           payloadRaw: mergeMediaIntoPayload(payload),
+          createdAt: inboundMsgDate,
         });
         return reply.status(200).send({ status: 'BLOCKED' });
       }
@@ -1240,6 +1240,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
         content: inboundContent,
         waMessageId,
         payloadRaw: mergeMediaIntoPayload(payload),
+        createdAt: inboundMsgDate,
       });
       if (scopeGate.action === 'silence') {
         return reply.status(200).send({ status: scopeGate.status });
@@ -1294,6 +1295,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             '[PESAN]',
           waMessageId,
           payloadRaw: mergeMediaIntoPayload(payload),
+          createdAt: inboundMsgDate,
         });
 
       // --- PURCHASE EVENT DETECTION (sebelum state machine / HUMAN HANDLING guard,

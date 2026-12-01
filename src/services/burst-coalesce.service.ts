@@ -378,6 +378,8 @@ export class BurstCoalesceService {
     const { tenantId, phone, conversation, incomingMessage } = opts;
     const hasMedia = !!(incomingMessage.media || incomingMessage.type === 'image');
     const logContent = (incomingMessage as any).originalText || incomingMessage.text?.body || (hasMedia ? (incomingMessage.media?.caption ? `[IMAGE: ${incomingMessage.media.caption}]` : '[IMAGE]') : '[TEXT]');
+    const { parseProviderTimestamp } = await import('./ingress/inbound-guard.service');
+    const createdAt = parseProviderTimestamp(incomingMessage.timestamp);
     await messageService.logMessage({
       tenantId,
       conversationId: conversation.id,
@@ -385,6 +387,7 @@ export class BurstCoalesceService {
       content: logContent,
       waMessageId: incomingMessage.id,
       payloadRaw: incomingMessage,
+      ...(createdAt ? { createdAt } : {}),
     });
 
     // Task 5.1.2 / W-005: persist turn inbound secara durable saat masuk buffer

@@ -129,14 +129,14 @@ export class LiveChatService {
       const rows = await prisma.$queryRaw<any[]>`
         WITH ranked AS (
           SELECT id, tenant_id, conversation_id, direction, content, sender_type, sender_name, payload_raw, delivery_status, is_revoked, created_at,
-                 ROW_NUMBER() OVER(PARTITION BY conversation_id ORDER BY created_at DESC) as rn
+                 ROW_NUMBER() OVER(PARTITION BY conversation_id ORDER BY created_at DESC, id DESC) as rn
           FROM messages
           WHERE conversation_id = ANY(${conversationIds}::text[]) AND tenant_id = ${tenantId}
         )
         SELECT id, tenant_id, conversation_id, direction, content, sender_type, sender_name, payload_raw, delivery_status, is_revoked, created_at
         FROM ranked
         WHERE rn <= 3
-        ORDER BY created_at ASC;
+        ORDER BY created_at ASC, id ASC;
       `;
       for (const m of rows) {
         const arr = lastMessagesByConv.get(m.conversation_id) || [];

@@ -8,6 +8,7 @@ import { getLiveChatHub } from './live-chat-hub.service';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { isGenericCustomerName } from '../utils/name-sanitizer';
+import { parseProviderTimestamp } from './ingress/inbound-guard.service';
 
 export interface WahaHistorySyncResult {
   success: boolean;
@@ -314,17 +315,11 @@ export class WahaHistorySyncService {
             for (const msg of validMessages) {
               if (!msg.id) continue;
 
-              let msgDate: Date | undefined = undefined;
               const rawTimestamp = (msg as any).timestamp ?? (msg as any).t ?? (msg as any)._data?.t ?? (msg as any).messageTimestamp;
-              if (rawTimestamp) {
-                const rawTs = Number(rawTimestamp);
-                if (!isNaN(rawTs) && rawTs > 0) {
-                  const ms = rawTs > 10000000000 ? rawTs : rawTs * 1000;
-                  msgDate = new Date(ms);
-                } else {
-                  const d = new Date(rawTimestamp);
-                  if (!isNaN(d.getTime())) msgDate = d;
-                }
+              let msgDate = parseProviderTimestamp(rawTimestamp);
+              if (!msgDate && rawTimestamp) {
+                const d = new Date(rawTimestamp);
+                if (!isNaN(d.getTime())) msgDate = d;
               }
               if (msgDate && (!latestMsgDate || msgDate > latestMsgDate)) {
                 latestMsgDate = msgDate;
@@ -568,17 +563,11 @@ export class WahaHistorySyncService {
         for (const msg of validMessages) {
           if (!msg.id) continue;
 
-          let msgDate: Date | undefined = undefined;
           const rawTimestamp = (msg as any).timestamp ?? (msg as any).t ?? (msg as any)._data?.t ?? (msg as any).messageTimestamp;
-          if (rawTimestamp) {
-            const rawTs = Number(rawTimestamp);
-            if (!isNaN(rawTs) && rawTs > 0) {
-              const ms = rawTs > 10000000000 ? rawTs : rawTs * 1000;
-              msgDate = new Date(ms);
-            } else {
-              const d = new Date(rawTimestamp);
-              if (!isNaN(d.getTime())) msgDate = d;
-            }
+          let msgDate = parseProviderTimestamp(rawTimestamp);
+          if (!msgDate && rawTimestamp) {
+            const d = new Date(rawTimestamp);
+            if (!isNaN(d.getTime())) msgDate = d;
           }
           if (msgDate && (!latestMsgDate || msgDate > latestMsgDate)) {
             latestMsgDate = msgDate;
