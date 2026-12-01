@@ -4,6 +4,23 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-01 - Fix: Ketahanan Sinkronisasi WAHA — Anti Customer LID Palsu, Guard Chat Kosong, Alarm Inbound-Silence & Toleransi Drift LiveChat
+
+- **Konteks (insiden live 2026-12-01):** sesi WAHA `WORKING` dan outbound tetap jalan, tetapi **inbound berhenti pukul 13:23 WIB** tanpa notifikasi. Pemicu berlapis: `WAHA_NOWEB_WA_VERSION_FORCE=true` (versi WA Web lama) → disconnect 07:18 & stuck `STARTING`, lalu burst `Bad MAC`/`No matching sessions` pukul 13:20 merusak kunci Signal perangkat. Restart sesi & recreate container tidak menyembuhkan; **re-pair QR** (identitas + kunci baru) memulihkan inbound. Setelah itu `sync-full` mengimpor 959/961 chat (371 pesan), tetapi memunculkan efek samping data.
+- **Temuan pasca-sync:** 238 customer LID palsu (190 tanpa pesan, 48 berisi 51 pesan nyata) dan health `false` karena 110 drift `last_message_at` berselisih hanya **0–0,1 menit** (bukan pesan hilang).
+- **Akar masalah:**
+  1. `waha-history-sync.service.ts` memakai **digit LID sebagai nomor HP** bila `getPhoneNumberFromLid()` gagal, dan membuat customer/conversation **sebelum** memastikan ada pesan valid.
+  2. Tidak ada alarm yang mendeteksi inbound berhenti saat sesi masih `WORKING` (hanya STARTING/FAILED yang dipantau).
+  3. `sync-health` memakai perbandingan `last_message_at` **harus persis sama** dengan `MAX(created_at)`, sehingga selisih beberapa detik menandai sistem tidak sehat.
+- **Perbaikan fondasional:**
+  1. **Kontrak identitas chat** (`src/domain/waha-chat-identity.ts`): LID yang gagal dipetakan → `skip` eksplisit (tanpa fallback digit), grup/broadcast/newsletter/dummy ditolak, target JID LID dipertahankan bila resolusi berhasil.
+  2. **Dua jalur sync memakai kontrak yang sama** (`waha-history-sync.service.ts` — `syncChats` & `startBackgroundFullSync`): skip LID tak terpetakan dan skip chat tanpa pesan valid **sebelum** `getOrCreateCustomer`/`getOrCreateConversation`, sehingga tidak ada lagi customer/conversation kosong.
+  3. **Alarm inbound-silence tenant-aware** (`src/domain/waha-inbound-silence.ts`, `waha-monitor.service.ts`, `alert.service.ts`): `WAHA_INBOUND_SILENCE` hanya menyala bila sesi `WORKING`, ada baseline inbound, dalam jam operasional tenant, **outbound masih aktif ≤60 menit**, dan inbound sunyi melewati ambang; cooldown per tenant mencegah spam.
+  4. **Setelan tenant baru** (`tenant-settings.config.ts`): `wahaMonitor.inboundSilenceMinutes` (5–1440, default 60) divalidasi ketat dan dapat di-PATCH admin tanpa migrasi DB.
+  5. **Toleransi drift** (`livechat.subroute.ts`): health hanya menandai selisih >60 detik, bukan selisih detik akibat waktu update.
+- **Tindakan data:** 190 customer + 190 conversation LID kosong dihapus dalam transaksi dengan backup `_backup_lid_junk_customers_20261201` / `_backup_lid_junk_conversations_20261201`; 48 LID berisi pesan nyata dipertahankan (tidak ada pemetaan PN).
+- **Verifikasi:** `npm run typecheck` 0 error; 60 test terarah hijau (`waha-chat-identity` 7, `waha-inbound-silence` 8, `waha-monitor-settings` 4, `waha_stuck_alert` 10, `tenant-settings-endpoint` 21, `waha-history-sync` 4, `live-chat-sync-health` 2, `waha-sync-tenant` 4).
+
 #### 2026-12-01 - Fix: Integritas Timestamp Catch-Up WAHA/WABA, Monotonisitas Urutan LiveChat & Skrip Backfill (#383)
 
 - **Konteks:** Menindaklanjuti audit sinkronisasi WAHA vs PostgreSQL vs LiveChat: seluruh isi pesan lengkap (0 hilang), namun **30 percakapan (160 pesan hari ini + 6 historis)** mengalami pergeseran `messages.created_at` ke waktu server (sehingga **18 chat** mengalami urutan bubble terbalik di LiveChat), **19 percakapan** berstatus `unread = 0` palsu akibat auto-read `isHistorical: true` meski belum dibalas, serta **303 percakapan** mengalami drift `conversations.last_message_at`.

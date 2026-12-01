@@ -3,6 +3,21 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 383. [WAHA/LiveChat] Inbound mati ±7 jam meski sesi WORKING; kunci Signal perangkat korup; sync-full membuat 238 customer LID palsu (2026-12-01, RESOLVED OPERASIONAL — FIX KODE BELUM DEPLOY)
+
+- **Status:** Operasional pulih (re-pair QR + sync-full). Perbaikan kode sudah di source & test hijau, **belum di-deploy**. 48 chat LID berisi pesan sengaja dipertahankan.
+- **Gejala:** Outbound normal, inbound berhenti 13:23 WIB (0 pesan 7 jam) tanpa alert; pesan uji pelanggan masuk di HP tetapi tidak di WAHA/LiveChat.
+- **Akar masalah:**
+  1. `WAHA_NOWEB_WA_VERSION_FORCE=true` memaksa versi WhatsApp Web lama → disconnect 07:18 & stuck `STARTING` (client-fingerprint rejection).
+  2. Burst `Bad MAC` / `No matching sessions` pukul 13:20 merusak kunci Signal perangkat; restart sesi/recreate container memuat ulang kunci rusak sehingga tidak menyembuhkan. Hanya re-pair QR (identitas + kunci baru) yang berhasil.
+  3. `waha-history-sync.service.ts` memakai digit LID sebagai nomor HP bila `getPhoneNumberFromLid()` gagal, dan membuat customer/conversation sebelum memastikan ada pesan valid → 238 customer palsu.
+  4. Tidak ada alarm inbound-silence saat sesi `WORKING`; `sync-health` memakai kesetaraan persis `last_message_at` vs `MAX(created_at)` sehingga drift detik menandai tidak sehat.
+- **Perbaikan (source):** `src/domain/waha-chat-identity.ts` (LID tak terpetakan = skip), guard chat tanpa pesan valid di dua jalur sync, `src/domain/waha-inbound-silence.ts` + `WAHA_INBOUND_SILENCE` (tenant-aware, default 60 menit, hanya saat jam operasional & outbound aktif), setelan `Tenant.settings.wahaMonitor.inboundSilenceMinutes`, toleransi drift 60 detik.
+- **Tindakan data:** 190 customer/conversation kosong dihapus dengan backup `_backup_lid_junk_customers_20261201` & `_backup_lid_junk_conversations_20261201`; 48 LID berisi 51 pesan dipertahankan (tidak ada mapping PN).
+- **Sisa pekerjaan:** (a) deploy kode + verifikasi alarm, (b) label UI untuk chat LID agar tidak tampil seperti nomor rusak, (c) upgrade WAHA ≥2026.8.1 + `auto-web` (staging) agar tidak mem-pin versi manual, (d) alarm decrypt-burst belum bisa dideteksi dari app (hanya inbound-silence).
+- **Bukti:** `logs/waha-forensic-2026-12-01.log`, `docs/plans/PLAN_PEMULIHAN_WAHA_LIVECHAT_2026-12-01.md`, test `tests/unit/waha-chat-identity.test.ts`, `tests/unit/waha-inbound-silence.test.ts`, `tests/unit/waha-monitor-settings.test.ts`.
+
+
 ## 382. [Infra/Cron/WAHA] Insiden Live Server 2026-12-01: zona worker OOM → zombie standby, /ready 503 berjam-jam, WAHA FAILED tanpa alert, disk 85%, cron watchdog tidak pernah jalan (2026-12-01, FIXED IN SOURCE — BELUM DEPLOY)
 
 - **Status:** FIXED in source (unit test hijau). **Belum di-deploy**; perubahan `docker-compose.yml` untuk WAHA baru aktif pada recreate WAHA berikutnya (wajib 2-step verification, G12). Tiga item operasional menunggu keputusan owner (lihat "Sisa pekerjaan").

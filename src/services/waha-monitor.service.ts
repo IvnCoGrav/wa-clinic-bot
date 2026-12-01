@@ -2,6 +2,7 @@ import { wahaClient } from '../integrations/waha/client';
 import { AlertService, AlertType, AlertSeverity } from './alert.service';
 import { QueueService, queueService as singletonQueueService } from './queue.service';
 import { trackInterval } from '../lifecycle/interval-registry';
+import { evaluateInboundSilence } from '../domain/waha-inbound-silence';
 
 export class WahaMonitorService {
   private static instance: WahaMonitorService | null = null;
@@ -15,6 +16,8 @@ export class WahaMonitorService {
   /** Alert FAILED/STOPPED: sekali saat transisi + pengulangan berkala selama masih mati. */
   private isFailedAlertActive: boolean = false;
   private lastFailedAlertAt: number | null = null;
+  /** Cooldown alarm inbound-silence per tenant. */
+  private lastInboundSilenceAlertAt: Map<string, number> = new Map();
 
   private constructor(alertService?: AlertService, queueService?: QueueService) {
     this.alertService = alertService || new AlertService();
@@ -56,6 +59,7 @@ export class WahaMonitorService {
     this.isStuckAlertActive = false;
     this.isFailedAlertActive = false;
     this.lastFailedAlertAt = null;
+    this.lastInboundSilenceAlertAt.clear();
     this.consecutiveFailures = 0;
   }
 
@@ -93,6 +97,7 @@ export class WahaMonitorService {
     try {
       const status = await wahaClient.getSessionStatus();
       await this.evaluateStatusChange(status);
+      await this.checkInboundSilence(status);
       return status;
     } catch (err: any) {
       console.error('[WAHA MONITOR] Failed to retrieve status:', err.message);
@@ -145,6 +150,92 @@ export class WahaMonitorService {
     } catch (err: any) {
       console.error('[WAHA MONITOR] Gagal mengirim alert WAHA_SESSION_FAILED:', err?.message || err);
     }
+  }
+
+  /**
+   * Alarm "inbound berhenti" (insiden 2026-12-01). Hanya menyala bila sesi
+   * WORKING, masih jam operasional, dan outbound terbaru menunjukkan sistem
+   * sedang aktif — sehingga tidak spam di malam hari / saat klinik tutup.
+   */
+  private async checkInboundSilence(currentStatus: string): Promise<void> {
+    if (currentStatus !== 'WORKING') return;
+    try {
+      const { prisma } = await import('../db/client');
+      const tenants = await (prisma as any).tenant?.findMany?.({
+        select: { id: true, settings: true },
+      });
+      if (!Array.isArray(tenants) || tenants.length === 0) return;
+
+      const now = Date.now();
+      for (const tenant of tenants) {
+        const tenantId = String(tenant?.id || '');
+        if (!tenantId) continue;
+
+        const settings =
+          tenant?.settings && typeof tenant.settings === 'object' ? (tenant.settings as any) : {};
+        const monitorCfg =
+          settings.wahaMonitor && typeof settings.wahaMonitor === 'object' ? settings.wahaMonitor : {};
+        const thresholdMinutes = this.resolveInboundSilenceMinutes(monitorCfg.inboundSilenceMinutes);
+
+        const [lastInbound, lastOutbound] = await Promise.all([
+          (prisma as any).message.findFirst({
+            where: { tenantId, direction: 'INBOUND' },
+            orderBy: { createdAt: 'desc' },
+            select: { createdAt: true },
+          }),
+          (prisma as any).message.findFirst({
+            where: { tenantId, direction: 'OUTBOUND' },
+            orderBy: { createdAt: 'desc' },
+            select: { createdAt: true },
+          }),
+        ]);
+
+        const decision = evaluateInboundSilence({
+          nowMs: now,
+          lastInboundAtMs: lastInbound?.createdAt ? new Date(lastInbound.createdAt).getTime() : null,
+          lastOutboundAtMs: lastOutbound?.createdAt ? new Date(lastOutbound.createdAt).getTime() : null,
+          sessionStatus: currentStatus,
+          thresholdMinutes,
+          operationalHours: settings.operationalHours ?? null,
+        });
+        if (!decision.shouldAlert) continue;
+
+        const lastAlertAt = this.lastInboundSilenceAlertAt.get(tenantId) ?? 0;
+        if (now - lastAlertAt < thresholdMinutes * 60 * 1000) continue;
+        this.lastInboundSilenceAlertAt.set(tenantId, now);
+
+        const sessionName = process.env.WAHA_SESSION || 'default';
+        const silentMinutes = Math.round(decision.minutesSinceInbound ?? thresholdMinutes);
+        await this.alertService.notifyAlert({
+          type: AlertType.WAHA_INBOUND_SILENCE,
+          severity: AlertSeverity.CRITICAL,
+          tenantId,
+          message:
+            `🚨 Tidak ada pesan MASUK selama ${silentMinutes} menit, padahal sesi WAHA '${sessionName}' ` +
+            `WORKING dan outbound masih aktif. Kemungkinan kunci Signal perangkat rusak / sesi setengah mati. ` +
+            `Periksa log WAHA (failed to decrypt / Bad MAC), lalu restart sesi; bila tetap, re-pair QR.`,
+          metadata: {
+            sessionName,
+            tenantId,
+            minutesSinceInbound: silentMinutes,
+            thresholdMinutes,
+            waVersion: process.env.WAHA_NOWEB_WA_VERSION || null,
+            waVersionForce: process.env.WAHA_NOWEB_WA_VERSION_FORCE || null,
+          },
+        });
+      }
+    } catch (err: any) {
+      // DB offline / tenant belum tersedia: jangan gagalkan monitor status utama.
+      console.warn('[WAHA MONITOR] Inbound-silence check dilewati:', err?.message || err);
+    }
+  }
+
+  private resolveInboundSilenceMinutes(raw: unknown): number {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 1440) return Math.round(parsed);
+    const envParsed = parseInt(process.env.WAHA_INBOUND_SILENCE_MINUTES || '', 10);
+    if (Number.isFinite(envParsed) && envParsed >= 5 && envParsed <= 1440) return envParsed;
+    return 60;
   }
 
   public async evaluateStatusChange(currentStatus: string): Promise<void> {

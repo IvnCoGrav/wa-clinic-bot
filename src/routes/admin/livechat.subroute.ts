@@ -345,7 +345,10 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           GROUP BY conversation_id
         ) sub ON sub.conversation_id = c.id
         WHERE c.tenant_id = ${tenantId}
-          AND (c.last_message_at IS NULL OR c.last_message_at != sub.latest)
+          AND (
+            c.last_message_at IS NULL
+            OR ABS(EXTRACT(EPOCH FROM (c.last_message_at - sub.latest))) > 60
+          )
       `) as Array<{ count: bigint }>;
       const missingRows = (await prisma.$queryRaw`
         SELECT

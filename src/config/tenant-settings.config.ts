@@ -46,6 +46,15 @@ export interface CopilotSettings {
   styleTone: string | null;
 }
 
+/** Ambang alarm inbound-silence per tenant (menit). */
+export interface WahaMonitorSettings {
+  inboundSilenceMinutes: number;
+}
+
+const DEFAULT_INBOUND_SILENCE_MINUTES = 60;
+const MIN_INBOUND_SILENCE_MINUTES = 5;
+const MAX_INBOUND_SILENCE_MINUTES = 1440;
+
 export interface TenantSettingsView {
   clinicLocation: ClinicLocation;
   operationalHours: OperationalHours;
@@ -55,6 +64,7 @@ export interface TenantSettingsView {
   brand: BrandIdentity;
   delayWatchdog: DelayWatchdogSettings;
   financialTargets: FinancialTargets;
+  wahaMonitor: WahaMonitorSettings;
 }
 
 export interface ClinicLocationPatch {
@@ -77,6 +87,7 @@ export interface TenantSettingsPatch {
     monthlyRevenueTarget?: number | null;
     monthlyBookingTarget?: number | null;
   };
+  wahaMonitor?: { inboundSilenceMinutes?: number };
 }
 
 export type ParseResult =
@@ -100,6 +111,7 @@ const TOP_LEVEL_KEYS = [
   'brand',
   'delayWatchdog',
   'financialTargets',
+  'wahaMonitor',
 ] as const;
 const MAX_TEXT_LENGTH = 200;
 const MAX_LOGO_URL_LENGTH = 500;
@@ -195,6 +207,30 @@ export function parseTenantSettingsPatch(raw: unknown): ParseResult {
         errors.push('operationalHours: startHourWib harus lebih kecil dari endHourWib.');
       }
       if (Object.keys(dst).length > 0) patch.operationalHours = dst;
+    }
+  }
+
+  if (raw.wahaMonitor !== undefined) {
+    if (!isPlainObject(raw.wahaMonitor)) {
+      errors.push('wahaMonitor harus berupa objek.');
+    } else {
+      rejectUnknownKeys(raw.wahaMonitor, ['inboundSilenceMinutes'], 'wahaMonitor.', errors);
+      const src = raw.wahaMonitor;
+      const dst: { inboundSilenceMinutes?: number } = {};
+      if (src.inboundSilenceMinutes !== undefined) {
+        if (
+          !isFiniteNumber(src.inboundSilenceMinutes) ||
+          src.inboundSilenceMinutes < MIN_INBOUND_SILENCE_MINUTES ||
+          src.inboundSilenceMinutes > MAX_INBOUND_SILENCE_MINUTES
+        ) {
+          errors.push(
+            `wahaMonitor.inboundSilenceMinutes harus angka ${MIN_INBOUND_SILENCE_MINUTES}-${MAX_INBOUND_SILENCE_MINUTES}.`
+          );
+        } else {
+          dst.inboundSilenceMinutes = Math.round(src.inboundSilenceMinutes);
+        }
+      }
+      if (Object.keys(dst).length > 0) patch.wahaMonitor = dst;
     }
   }
 
@@ -482,6 +518,12 @@ export function applyTenantSettingsPatch(
     if (Object.keys(targets).length > 0) next.financialTargets = targets;
     else delete next.financialTargets;
   }
+  if (patch.wahaMonitor) {
+    next.wahaMonitor = {
+      ...(isPlainObject(current.wahaMonitor) ? current.wahaMonitor : {}),
+      ...patch.wahaMonitor,
+    };
+  }
 
   return next;
 }
@@ -516,13 +558,38 @@ async function readDeliveryAndCopilot(
 }
 
 /**
+ * Setelan monitor WAHA per tenant. Fallback aman saat DB offline / belum diatur.
+ */
+async function readWahaMonitorSettings(tenantId: string): Promise<WahaMonitorSettings> {
+  try {
+    const tenant = await (prisma as any).tenant?.findUnique?.({
+      where: { id: tenantId },
+      select: { settings: true },
+    });
+    const settings = isPlainObject(tenant?.settings) ? tenant.settings : {};
+    const raw = isPlainObject((settings as any).wahaMonitor) ? (settings as any).wahaMonitor : {};
+    const minutes = Number(raw.inboundSilenceMinutes);
+    return {
+      inboundSilenceMinutes:
+        Number.isFinite(minutes) &&
+        minutes >= MIN_INBOUND_SILENCE_MINUTES &&
+        minutes <= MAX_INBOUND_SILENCE_MINUTES
+          ? Math.round(minutes)
+          : DEFAULT_INBOUND_SILENCE_MINUTES,
+    };
+  } catch {
+    return { inboundSilenceMinutes: DEFAULT_INBOUND_SILENCE_MINUTES };
+  }
+}
+
+/**
  * Nilai efektif (default + override tenant) untuk ditampilkan/diedit admin.
  * Semua reader sudah punya cache 5 menit & fallback aman saat DB offline.
  */
 export async function getTenantSettingsView(
   tenantId: string = DEFAULT_TENANT_ID
 ): Promise<TenantSettingsView> {
-  const [clinicLocation, operationalHours, staffNotification, brand, extra, delayWatchdog, financialTargets] =
+  const [clinicLocation, operationalHours, staffNotification, brand, extra, delayWatchdog, financialTargets, wahaMonitor] =
     await Promise.all([
       getClinicLocationAsync(tenantId),
       getOperationalHours(tenantId),
@@ -531,6 +598,7 @@ export async function getTenantSettingsView(
       readDeliveryAndCopilot(tenantId),
       getDelayWatchdogSettings(tenantId),
       getFinancialTargets(tenantId),
+      readWahaMonitorSettings(tenantId),
     ]);
 
   return {
@@ -542,5 +610,6 @@ export async function getTenantSettingsView(
     brand: { ...brand },
     delayWatchdog: { ...delayWatchdog },
     financialTargets: { ...financialTargets },
+    wahaMonitor: { ...wahaMonitor },
   };
 }

@@ -41,6 +41,8 @@ export enum AlertType {
   CRON_LEADER_STANDBY = 'CRON_LEADER_STANDBY',
   /** Sesi WAHA berhenti total (FAILED/STOPPED), bukan sekadar STARTING lama. */
   WAHA_SESSION_FAILED = 'WAHA_SESSION_FAILED',
+  /** Sesi WORKING & sistem aktif, tetapi tidak ada pesan masuk melewati ambang. */
+  WAHA_INBOUND_SILENCE = 'WAHA_INBOUND_SILENCE',
 }
 
 
