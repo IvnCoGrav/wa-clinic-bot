@@ -123,7 +123,7 @@ export const WhatsAppProviderPanel: React.FC<Props> = ({
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 rounded-xl bg-surface-2 border border-divider gap-3">
         <div className="flex items-center space-x-2.5">
           <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${provider === 'WABA' ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-info border border-sky-200 dark:border-sky-800' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-accent border border-emerald-200 dark:border-emerald-800'}`}>
-            {provider === 'WABA' ? 'Meta Cloud API v25.0' : 'WAHA Self-Hosted'}
+            {provider === 'WABA' ? 'Meta Cloud API v26.0' : 'WAHA Self-Hosted'}
           </span>
           <p className="text-xs text-ink-3">Channel outbound aktif untuk follow-up &amp; reminder. Safety net default WAHA.</p>
         </div>

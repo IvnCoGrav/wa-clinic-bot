@@ -250,5 +250,25 @@ describe('FASE 4: Attribution Integrity & Funnel Collision Prevention', () => {
     expect(userData.st).toBeDefined();
     expect(userData.st[0]).toMatch(/^[a-f0-9]{64}(\.[a-zA-Z0-9_-]+)?$/);
     expect(userData.st[0]).not.toContain('sha256(');
+
+    // Tambahan Fase 1.1: plaintext PII pada customUserData wajib ter-hash, IP privat di-drop
+    await capiService.sendCapiEvent({
+      eventName: 'Contact',
+      // Nomor berbeda dari panggilan sebelumnya: Contact organik punya cooldown 24 jam
+      // per phoneKey, sehingga memakai nomor sama akan men-skip event (bukan bug kontrak).
+      customer: { id: 'cust-test-plain', phone: '081298887777' },
+      tenantId,
+      customUserData: {
+        ph: '081299990000',
+        fn: 'Siti',
+        client_ip_address: '127.0.0.1',
+      },
+    });
+    const plainUserData = capturedPayload.data[0].user_data;
+    expect(plainUserData.ph[0]).toMatch(/^[a-f0-9]{64}(\.[a-zA-Z0-9_-]+)?$/);
+    expect(plainUserData.fn[0]).toMatch(/^[a-f0-9]{64}(\.[a-zA-Z0-9_-]+)?$/);
+    expect(plainUserData.client_ip_address).toBeUndefined();
+    expect(JSON.stringify(plainUserData)).not.toContain('081299990000');
+    expect(JSON.stringify(plainUserData)).not.toContain('Siti');
   });
 });

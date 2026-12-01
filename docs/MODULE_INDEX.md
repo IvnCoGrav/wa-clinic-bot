@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **54 modul**.
+Total kapabilitas terdaftar: **56 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -17,7 +17,9 @@ Total kapabilitas terdaftar: **54 modul**.
 | `analytics.daily_baseline` | **Perhitungan kurva baseline multi-bulan & profil kepadatan harian (domain murni)**<br>Perhitungan statistik baseline multi-bulan (weekday atau kalender moving average), komparasi bulan lalu, dan profil distribusi hari-sepekan (Senin–Minggu) serta per-tanggal (1–31) untuk analitik tren tanpa I/O. | [`src/domain/daily-baseline.ts`](../src/domain/daily-baseline.ts) | `buildDailyBaseline`, `computeCumulativeAndForecast`, `daysInMonth`, `wibDateParts`, `AnalyticsProfiles`, `WeekdayProfileItem`, `DayOfMonthProfileItem` | [`daily-baseline.test.ts`](../tests/unit/daily-baseline.test.ts) |
 | `analytics.financial_targets` | **Resolusi target finansial bulanan per-tenant**<br>Resolver target omset dan booking bulanan tenant-aware dari Tenant.settings dengan cache 5 menit dan fallback aman. | [`src/config/financial-targets.ts`](../src/config/financial-targets.ts) | `getFinancialTargets`, `clearFinancialTargetsCache`, `DEFAULT_FINANCIAL_TARGETS` | [`financial-targets-config.test.ts`](../tests/unit/financial-targets-config.test.ts) |
 | `analytics.revenue_contract` | **Kontrak kanonis revenue dan analitik dashboard**<br>Definisi tipe RevenueBasis, RevenueStatusFilter, RevenueQuery, RevenueAmounts, RevenueBasisMeta, dan helper filter status serta metadata basis analitik. | [`src/domain/analytics-contract.ts`](../src/domain/analytics-contract.ts) | `RevenueBasis`, `RevenueStatusFilter`, `RevenueQuery`, `RevenueAmounts`, `RevenueBasisMeta`, `DEFAULT_REVENUE_QUERY`, `isRevenueStatusIncluded`, `describeRevenueBasis`, `buildRevenueBasisMeta` | [`analytics-contract.test.ts`](../tests/unit/analytics-contract.test.ts) |
+| `capi.event_id` | **Kontrak kanonis event_id server Meta CAPI**<br>Satu rumus event_id untuk pengiriman CAPI dan preview antrean admin: deterministik Purchase, trackingCode murni untuk event browser, CTWA, dan bucket per jam untuk event organik (bukan created_at). | [`src/services/capi-event-id.ts`](../src/services/capi-event-id.ts) | `buildServerEventId` | [`capi-event-id-contract.test.ts`](../tests/unit/capi-event-id-contract.test.ts) |
 | `capi.pure_helpers` | **Helper murni Meta Conversions API**<br>Transformasi deterministik nilai CAPI, format _fbc, hash SHA-256, decrypt token, kanonikalisasi landing URL, ekstraksi nominal template, dan event_id Purchase — tanpa I/O. | [`src/services/capi.helpers.ts`](../src/services/capi.helpers.ts) | `maskName`, `parseCapiValue`, `formatMetaFbc`, `sha256Hash`, `decryptCapiToken`, `resolveCanonicalLandingUrl`, `extractValueByFormat`, `normalizeCapiMatchingGeo`, `buildDeterministicPurchaseEventId`, `buildLegacyPurchaseEventId` | [`capi-value-guard.test.ts`](../tests/unit/capi-value-guard.test.ts) |
+| `capi.user_data_contract` | **Kontrak sanitasi user_data Meta CAPI**<br>Sanitasi per-field customUserData untuk Meta CAPI: wajib hash SHA-256 + E.164 untuk field PII, tolak IP privat & external_id sintetis, validasi WABA tenant, dan drop key tak dikenal. | [`src/services/capi-user-data-contract.ts`](../src/services/capi-user-data-contract.ts) | `sanitizeCustomUserData` | [`capi-user-data-contract.test.ts`](../tests/unit/capi-user-data-contract.test.ts) |
 | `data.spreadsheet_escape` | **Netralisasi formula spreadsheet**<br>Encoder sel CSV/Google Sheets yang menetralkan awalan formula (= + - @ TAB CR) untuk mencegah formula injection. | [`src/utils/spreadsheet-escape.ts`](../src/utils/spreadsheet-escape.ts) | `neutralizeFormula`, `escapeCsvCell`, `escapeSheetCell` | [`spreadsheet-escape.test.ts`](../tests/unit/spreadsheet-escape.test.ts) |
 | `date.parse_indonesian` | **Parser tanggal bahasa Indonesia**<br>Parsing ekspresi tanggal bahasa alami Indonesia (hari, nama bulan teks/angka, relatif) menjadi objek Date standar. | [`src/utils/indonesian-date-parser.ts`](../src/utils/indonesian-date-parser.ts) | `parseIndonesianDate`, `parseHistoricalIndonesianDate`, `applyBookingTimeToDate` | [`indonesian-date-parser.test.ts`](../tests/unit/v3/indonesian-date-parser.test.ts) |
 | `followup.holiday_scheduling` | **Kontrak & resolusi Mode Libur Follow-Up**<br>Parser konfigurasi libur tenant, resolver state (active/exit_pending/manual_expired), clamp jadwal ke hari buka pertama, dan epoch skema repeat 25/50/75 hari yang non-retroaktif. | [`src/config/followup-scheduling.ts`](../src/config/followup-scheduling.ts) | `parseFollowUpHolidayConfig`, `parseFollowUpHolidayInput`, `resolveFollowUpHolidayState`, `clampScheduledAtToPostHoliday`, `countWibDaysBetween`, `isRepeatSchemeEligible`, `NEXT_TREATMENT_SCHEME_EPOCH` | [`followup-holiday-state.test.ts`](../tests/unit/followup-holiday-state.test.ts) |
@@ -122,6 +124,15 @@ Total kapabilitas terdaftar: **54 modul**.
 - **File yang Diizinkan:** `src/domain/analytics-contract.ts`, `src/services/revenue-analytics.service.ts`
 - **File Test:** [`tests/unit/analytics-contract.test.ts`](../tests/unit/analytics-contract.test.ts)
 
+### `capi.event_id` — Kontrak kanonis event_id server Meta CAPI
+
+- **Deskripsi:** Satu rumus event_id untuk pengiriman CAPI dan preview antrean admin: deterministik Purchase, trackingCode murni untuk event browser, CTWA, dan bucket per jam untuk event organik (bukan created_at).
+- **File Kanonis:** [`src/services/capi-event-id.ts`](../src/services/capi-event-id.ts)
+- **Ekspor Kanonis:** `buildServerEventId`
+- **Simbol Terlarang di Luar Kanonis:** `buildServerEventId`
+- **File yang Diizinkan:** `src/services/capi-event-id.ts`
+- **File Test:** [`tests/unit/capi-event-id-contract.test.ts`](../tests/unit/capi-event-id-contract.test.ts)
+
 ### `capi.pure_helpers` — Helper murni Meta Conversions API
 
 - **Deskripsi:** Transformasi deterministik nilai CAPI, format _fbc, hash SHA-256, decrypt token, kanonikalisasi landing URL, ekstraksi nominal template, dan event_id Purchase — tanpa I/O.
@@ -130,6 +141,15 @@ Total kapabilitas terdaftar: **54 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `maskName`, `parseCapiValue`, `formatMetaFbc`, `sha256Hash`, `decryptCapiToken`, `resolveCanonicalLandingUrl`, `extractValueByFormat`, `normalizeCapiMatchingGeo`, `buildDeterministicPurchaseEventId`, `buildLegacyPurchaseEventId`
 - **File yang Diizinkan:** `src/services/capi.helpers.ts`
 - **File Test:** [`tests/unit/capi-value-guard.test.ts`](../tests/unit/capi-value-guard.test.ts)
+
+### `capi.user_data_contract` — Kontrak sanitasi user_data Meta CAPI
+
+- **Deskripsi:** Sanitasi per-field customUserData untuk Meta CAPI: wajib hash SHA-256 + E.164 untuk field PII, tolak IP privat & external_id sintetis, validasi WABA tenant, dan drop key tak dikenal.
+- **File Kanonis:** [`src/services/capi-user-data-contract.ts`](../src/services/capi-user-data-contract.ts)
+- **Ekspor Kanonis:** `sanitizeCustomUserData`
+- **Simbol Terlarang di Luar Kanonis:** `sanitizeCustomUserData`
+- **File yang Diizinkan:** `src/services/capi-user-data-contract.ts`
+- **File Test:** [`tests/unit/capi-user-data-contract.test.ts`](../tests/unit/capi-user-data-contract.test.ts)
 
 ### `data.spreadsheet_escape` — Netralisasi formula spreadsheet
 

@@ -9,6 +9,19 @@ import { trustLandingUrlForCapi } from '../utils/landing-url';
 export const memoryAdClicks = new Map<string, any>();
 
 /**
+ * Kunci komposit tenant + trackingCode. trackingCode bisa bertabrakan antar-tenant
+ * (keyspace pendek), sehingga lookup tanpa tenant berpotensi bocor lintas tenant.
+ */
+export function memoryClickKey(tenantId: string | undefined, code: string): string {
+  return `${tenantId || 'default-tenant'}:${code}`;
+}
+
+export function getMemoryAdClick(tenantId: string | undefined, code: string): any {
+  // Fallback kunci lama (tanpa tenant) untuk data in-memory sebelum perubahan ini.
+  return memoryAdClicks.get(memoryClickKey(tenantId, code)) ?? memoryAdClicks.get(code);
+}
+
+/**
  * SEC-AUDIT-15: cache singkat host landing terdaftar (60 dtk) agar guard origin
  * tidak menghantam DB setiap request. Sumber data = `Tenant.landing_domain`
  * (dikelola admin via settings) — bukan hardcode domain di kode.
@@ -397,7 +410,7 @@ export async function trackingRoutes(fastify: FastifyInstance) {
           customerId: null,
           createdAt: new Date(),
         };
-        memoryAdClicks.set(trackingCode, clickRecord);
+        memoryAdClicks.set(memoryClickKey(tenant_id, trackingCode), clickRecord);
         return reply.status(200).send({ trackingCode });
       }
     }

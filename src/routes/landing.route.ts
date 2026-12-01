@@ -423,7 +423,6 @@ async function resolveExternalTrackerPixel(rawTenant?: string): Promise<string> 
   const hint = typeof rawTenant === 'string' && rawTenant.trim() ? rawTenant.trim() : null;
   const isDefaultRequest = !hint;
 
-  let dbReachable = true;
   let pixel: string | null = null;
   try {
     const { prisma } = await import('../db/client');
@@ -433,12 +432,13 @@ async function resolveExternalTrackerPixel(rawTenant?: string): Promise<string> 
     });
     pixel = tenant?.meta_pixel_id ?? null;
   } catch {
-    dbReachable = false;
+    // DB offline → pixel null; fallback env hanya untuk default-tenant di bawah.
   }
 
   if (isValidPixel(pixel)) return pixel;
-  // Tenant non-default tanpa pixel: JANGAN pinjam pixel env milik default-tenant.
-  if (dbReachable && !isDefaultRequest) return '';
+  // Tenant non-default tanpa pixel: JANGAN pinjam pixel env milik default-tenant,
+  // bahkan ketika DB sedang tidak bisa diakses.
+  if (!isDefaultRequest) return '';
   // Tanpa hint / DB offline: fallback env hanya untuk default-tenant (perilaku lama).
   const envPixel = process.env.FB_PIXEL_ID;
   return isValidPixel(envPixel) ? envPixel : '';
@@ -587,7 +587,7 @@ export async function landingRoutes(fastify: FastifyInstance) {
         : String(request.headers['x-internal-traffic'] || '') === '1';
     
     try {
-      const { generateTrackingCode, memoryAdClicks, isBotOrCrawler } = await import('./tracking.route');
+      const { generateTrackingCode, memoryAdClicks, memoryClickKey, isBotOrCrawler } = await import('./tracking.route');
       const isBot = !isTest && isBotOrCrawler(ua);
 
       if (!isBot) {
@@ -663,7 +663,7 @@ export async function landingRoutes(fastify: FastifyInstance) {
         try {
           const { trackingCode: tc, record } = await generateTrackingCode(clickData);
           trackingCode = tc;
-          memoryAdClicks.set(trackingCode, record);
+          memoryAdClicks.set(memoryClickKey(clickData.tenant_id, trackingCode), record);
         } catch (dbErr: any) {
           // DB offline fallback ke in-memory store
           const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -680,7 +680,7 @@ export async function landingRoutes(fastify: FastifyInstance) {
             createdAt: new Date(),
           };
           trackingCode = tc;
-          memoryAdClicks.set(trackingCode, clickRecord);
+          memoryAdClicks.set(memoryClickKey(clickData.tenant_id, trackingCode), clickRecord);
         }
 
         // Fase 3b (issue #136): fallback PageView — klik CTA tanpa beacon tercatat

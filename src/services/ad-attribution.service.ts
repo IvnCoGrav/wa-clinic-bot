@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { prisma } from '../db/client';
-import { memoryAdClicks } from '../routes/tracking.route';
+import { memoryAdClicks, getMemoryAdClick } from '../routes/tracking.route';
 import { capiService, getTenantCapiFormats, maskPhone } from './capi.service';
 import { ctwaTextCatcherService } from './ctwa-text-catcher.service';
 import { escapeRegex } from '../utils/regex-escape';
@@ -154,7 +154,7 @@ export async function matchAdClickAndFireContact(
   if (!matched && bracketMatch && trackingCode) {
     // Memory cache fallback (for unit tests / in-memory mode)
     if (memoryAdClicks && typeof memoryAdClicks.get === 'function') {
-      const memClick = memoryAdClicks.get(trackingCode);
+      const memClick = getMemoryAdClick(tenantId, trackingCode);
       const isExpired = memClick?.createdAt && (Date.now() - new Date(memClick.createdAt).getTime()) > 7 * 24 * 60 * 60 * 1000;
       if (memClick && !isExpired) {
         if (memClick.tenant_id && memClick.tenant_id !== tenantId) {
@@ -442,11 +442,12 @@ export async function matchAdClickAndFireContact(
 
   if (isNewTouchpoint && phoneKey) {
     const now = Date.now();
+    const cooldownKey = `${tenantId || 'default-tenant'}:${phoneKey}`;
     pruneCooldownMap(contactBurstLock, 10_000);
     pruneCooldownMap(contactCooldown24h, 24 * 60 * 60 * 1000);
 
-    const lastBurst = contactBurstLock.get(phoneKey);
-    const last24h = contactCooldown24h.get(phoneKey);
+    const lastBurst = contactBurstLock.get(cooldownKey);
+    const last24h = contactCooldown24h.get(cooldownKey);
 
     const isBursting = lastBurst && now - lastBurst < 10_000;
     const isIn24hCooldown = last24h && now - last24h < 24 * 60 * 60 * 1000;
@@ -456,9 +457,9 @@ export async function matchAdClickAndFireContact(
     } else if (isIn24hCooldown && !isNewlyLinked) {
       console.log(`[CAPI GUARD] Skipped Contact event for ${maskPhone(phoneKey)}: 24h cooldown active.`);
     } else {
-      contactBurstLock.set(phoneKey, now);
+      contactBurstLock.set(cooldownKey, now);
       if (isNewlyLinked) {
-        contactCooldown24h.set(phoneKey, now);
+        contactCooldown24h.set(cooldownKey, now);
       }
 
       try {

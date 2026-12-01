@@ -95,6 +95,7 @@ export const SUPER_ADMIN_RESTRICTED_SUBPATHS: readonly RestrictedSubpathRule[] =
   { method: 'POST', pattern: '/api/admin/reservation/:id/approve-purchase' },
   { method: 'POST', pattern: '/api/admin/reservation/:id/reject-purchase' },
   { method: 'POST', pattern: '/api/admin/reservation/:id/unreject-purchase' },
+  { method: 'POST', pattern: '/api/admin/customers/:id/send-event' },
   { method: 'POST', pattern: '/api/admin/live-chat/sync-full' },
 ];
 

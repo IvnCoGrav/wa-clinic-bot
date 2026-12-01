@@ -1053,6 +1053,38 @@
       "test": "tests/unit/financial-targets-config.test.ts"
     },
     {
+      "id": "capi.event_id",
+      "title": "Kontrak kanonis event_id server Meta CAPI",
+      "description": "Satu rumus event_id untuk pengiriman CAPI dan preview antrean admin: deterministik Purchase, trackingCode murni untuk event browser, CTWA, dan bucket per jam untuk event organik (bukan created_at).",
+      "canonical": "src/services/capi-event-id.ts",
+      "exports": [
+        "buildServerEventId"
+      ],
+      "forbiddenDeclarations": [
+        "buildServerEventId"
+      ],
+      "allowedFiles": [
+        "src/services/capi-event-id.ts"
+      ],
+      "test": "tests/unit/capi-event-id-contract.test.ts"
+    },
+    {
+      "id": "capi.user_data_contract",
+      "title": "Kontrak sanitasi user_data Meta CAPI",
+      "description": "Sanitasi per-field customUserData untuk Meta CAPI: wajib hash SHA-256 + E.164 untuk field PII, tolak IP privat & external_id sintetis, validasi WABA tenant, dan drop key tak dikenal.",
+      "canonical": "src/services/capi-user-data-contract.ts",
+      "exports": [
+        "sanitizeCustomUserData"
+      ],
+      "forbiddenDeclarations": [
+        "sanitizeCustomUserData"
+      ],
+      "allowedFiles": [
+        "src/services/capi-user-data-contract.ts"
+      ],
+      "test": "tests/unit/capi-user-data-contract.test.ts"
+    },
+    {
       "id": "infra.sse_lifecycle",
       "title": "Lifecycle koneksi Server-Sent Events (SSE)",
       "description": "Seam tunggal pembuatan fungsi cleanup SSE yang idempoten: menghentikan heartbeat, melepas subscription hub, dan menutup socket hanya bila belum ditutup klien. Dipakai endpoint SSE admin Live Chat, staff Live Chat, dan Copilot.",

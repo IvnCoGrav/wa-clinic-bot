@@ -5,7 +5,9 @@
  */
 export function trustLandingUrlForCapi(candidate: unknown, tenantDomain: unknown): string {
   const domain = typeof tenantDomain === 'string' ? tenantDomain.trim() : '';
-  const raw = typeof candidate === 'string' ? candidate.trim() : '';
+  const rawCandidate = typeof candidate === 'string' ? candidate.trim() : '';
+  const raw = rawCandidate.replace(/\{\{[^{}]*\}\}/g, '').replace(/\{[^{}]*\}/g, '');
+  if (raw && /^https?:\/\/[^/]+\/https?:\/\//i.test(raw)) return '';
   if (!domain) return raw;
   try {
     const allowed = new URL(domain.startsWith('http') ? domain : `https://${domain}`);

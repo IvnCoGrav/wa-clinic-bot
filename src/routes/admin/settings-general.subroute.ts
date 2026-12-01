@@ -3,6 +3,7 @@ import { prisma } from '../../db/client';
 import { auditService } from '../../services/audit.service';
 import { requireTenantId, resolveTenantId, updateTenantSettingsSafely } from './settings-helpers';
 import { parseMetaPixelId, parseWhatsappNumber } from '../../utils/landing-fields';
+import { DEFAULT_TENANT_ID } from '../../config/tenant';
 
 let cachedWahaHealth = { status: 'WORKING', lastChecked: 0 };
 
@@ -715,7 +716,12 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
 
     const metaPixelId = tenant?.meta_pixel_id || null;
     const hasCapiAccessToken = !!tenant?.meta_capi_access_token;
-    const source = metaPixelId || hasCapiAccessToken ? 'db' : envPixel && envToken ? 'env' : 'none';
+    // Satu pintu: non-default tenant TIDAK pernah dilaporkan memakai env default-tenant.
+    // Nilai dibaca dari baris tenant yang sudah diambil — tanpa query DB kedua.
+    const source: 'db' | 'env' | 'none' =
+      metaPixelId || hasCapiAccessToken
+        ? 'db'
+        : (tenantId === DEFAULT_TENANT_ID && envPixel && envToken ? 'env' : 'none');
 
     return reply.status(200).send({
       success: true,

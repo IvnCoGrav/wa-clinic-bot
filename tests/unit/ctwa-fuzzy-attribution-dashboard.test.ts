@@ -167,7 +167,9 @@ describe('CTWA Fuzzy Attribution & Badging (Frontend Parity)', () => {
       expect(payload.user_data.client_ip_address).toBeUndefined();
       expect(payload.user_data.client_user_agent).toBeUndefined();
       expect(payload.user_data.fbp).toBeUndefined();
-      expect(payload.user_data.fbc).toContain('promo_lp_1');
+      // trackingCode BUKAN fbclid: frontend tidak boleh mensintesis _fbc darinya
+      // (paritas dengan backend `formatMetaFbc`).
+      expect(payload.user_data.fbc).toBeUndefined();
     });
   });
 });

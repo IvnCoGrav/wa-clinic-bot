@@ -9,6 +9,8 @@ import { hasBypassLabel, checkCustomerBypass } from '../utils/customer-bypass';
 import { prisma } from '../db/client';
 import { maskPhoneWithTenantSuffix } from '../utils/pii-masker';
 import { normalizePhoneToE164 } from '../utils/phone-normalizer';
+import { sanitizeCustomUserData } from './capi-user-data-contract';
+import { buildServerEventId } from './capi-event-id';
 import {
   DEFAULT_CAPI_MATCHING_GEO,
   buildDeterministicPurchaseEventId,
@@ -170,6 +172,18 @@ export async function resolveTenantCapiCredentials(tenantId?: string): Promise<T
 }
 
 /**
+ * Status kredensial CAPI untuk endpoint read/config.
+ * SATU pintu: hanya default-tenant yang boleh melaporkan fallback env.
+ */
+export async function getTenantCapiConfigStatus(tenantId?: string): Promise<{
+  pixelId?: string;
+  source: 'db' | 'env' | 'none';
+}> {
+  const { pixelId, source } = await resolveTenantCapiCredentials(tenantId);
+  return { pixelId, source };
+}
+
+/**
  * Format kata kunci funnel CAPI per tenant (format_checkout / format_purchase).
  * Tenant-aware: dibaca dari kolom tenant DB, fallback ke nilai default bila
  * tenant tidak punya config / DB offline (konsisten dengan pola credentials CAPI).
@@ -276,12 +290,32 @@ async function resolveNewVsRepeatContext(params: {
   if (!customerId) return { priorCount: 0, isRepeat: false, orderNumber: 1 };
   try {
     const { prisma } = await import('../db/client');
+
+    // Paket berseri dibuat SEKALIGUS (Sesi 1..N, status confirmed). Tanpa filter,
+    // Sesi 2..N milik paket yang sama akan dihitung sebagai transaksi terdahulu
+    // sehingga pasien BARU salah diklasifikasikan sebagai repeat.
+    let target: { series_id: string | null; created_at: Date } | null = null;
+    if (reservationId) {
+      try {
+        target = await prisma.reservation.findUnique({
+          where: { id: reservationId },
+          select: { series_id: true, created_at: true },
+        });
+      } catch {
+        target = null;
+      }
+    }
+
     const priorCount = await prisma.reservation.count({
       where: {
         customer_id: customerId,
         ...(tenantId ? { tenant_id: tenantId } : {}),
         status: { in: ['confirmed', 'en_route', 'completed'] },
         ...(reservationId ? { id: { not: reservationId } } : {}),
+        // Satu paket berseri = satu unit komersial (anchor Sesi 1).
+        OR: [{ series_id: null }, { session_number: 1 }],
+        // Jangan hitung sesi lain dari paket yang sedang dikirim.
+        ...(target?.series_id ? { NOT: { series_id: target.series_id } } : {}),
       },
     });
     return {
@@ -452,6 +486,9 @@ export class CapiService {
     // 1b. Centralized Event Cooldown Guard (Anti-Burst & Idempotency)
     //     Fase 1.1: Memisahkan cooldown organik vs berbayar agar chat organik tidak memblokir iklan berbayar
     const phoneKey = (customer?.phone || '').replace(/\D/g, '');
+    // Cooldown WAJIB di-scope per tenant: nomor yang sama di tenant berbeda
+    // tidak boleh saling memblokir event.
+    const cooldownKey = `${tenantId || 'default-tenant'}:${phoneKey}`;
     const isPaidTouch = Boolean(
       customData?.isPaidTouch ||
       adClick?.ctwa_clid ||
@@ -464,27 +501,27 @@ export class CapiService {
       const now = Date.now();
       if (eventName === 'Contact') {
         if (isPaidTouch) {
-          const lastPaid = this.paidContactCooldown.get(phoneKey);
+          const lastPaid = this.paidContactCooldown.get(cooldownKey);
           if (lastPaid && now - lastPaid.timestamp < 24 * 60 * 60 * 1000 && (!campaignKey || lastPaid.campaignKey === campaignKey)) {
             console.log(`[CAPI GUARD] Skipped Contact event for ${maskPhoneWithTenantSuffix(phoneKey)}: Centralized 24h paid cooldown active.`);
             return { success: false, message: 'Skipped: Paid Contact event 24h cooldown active' };
           }
-          this.paidContactCooldown.set(phoneKey, { timestamp: now, campaignKey });
+          this.paidContactCooldown.set(cooldownKey, { timestamp: now, campaignKey });
         } else {
-          const lastOrganic = this.organicContactCooldown.get(phoneKey);
+          const lastOrganic = this.organicContactCooldown.get(cooldownKey);
           if (lastOrganic && now - lastOrganic < 24 * 60 * 60 * 1000) {
             console.log(`[CAPI GUARD] Skipped Contact event for ${maskPhoneWithTenantSuffix(phoneKey)}: Centralized 24h organic cooldown active.`);
             return { success: false, message: 'Skipped: Organic Contact event 24h cooldown active' };
           }
-          this.organicContactCooldown.set(phoneKey, now);
+          this.organicContactCooldown.set(cooldownKey, now);
         }
       } else if (eventName === 'InitiateCheckout') {
-        const lastSent = this.checkoutCooldown.get(phoneKey);
+        const lastSent = this.checkoutCooldown.get(cooldownKey);
         if (lastSent && now - lastSent < 60 * 60 * 1000) {
           console.log(`[CAPI GUARD] Skipped InitiateCheckout event for ${maskPhoneWithTenantSuffix(phoneKey)}: Centralized 1h cooldown active.`);
           return { success: false, message: 'Skipped: InitiateCheckout event 1h cooldown active' };
         }
-        this.checkoutCooldown.set(phoneKey, now);
+        this.checkoutCooldown.set(cooldownKey, now);
       }
     }
 
@@ -894,106 +931,52 @@ export class CapiService {
       if (useBusinessMessaging) {
         eventData.messaging_channel = 'whatsapp';
       }
-      if (customEventId) {
-        eventData.event_id = customEventId;
-      } else if (eventId) {
-        eventData.event_id = eventId;
-      } else if (eventName === 'Purchase') {
-        // Kontrak baru: satu kunci bisnis imutabel satu event_id.
-        if (reservationId) {
-          eventData.event_id = buildDeterministicPurchaseEventId(tenantId, reservationId);
+      // Kontrak event_id tunggal (dipakai juga oleh preview antrean admin).
+      let purchaseAnchorSec: number | undefined;
+      if (eventName === 'Purchase' && !reservationId) {
+        if (typeof eventTime === 'number') {
+          purchaseAnchorSec = eventTime;
         } else {
-          // Tanpa reservasi (trigger manual dsb.): id mengikat pada anchor WAKTU
-          // KONVERSI (eventTime / adClick.createdAt / customer.created_at), BUKAN
-          // tanggal pengiriman (Date.now) agar retry & resend tidak membuat id baru.
-          let anchorSec: number | undefined;
-          if (typeof eventTime === 'number') {
-            anchorSec = eventTime;
-          } else {
-            const anchorRaw = effectiveAdClick?.createdAt || fullCustomer?.created_at || customer?.created_at;
-            if (anchorRaw) {
-              try {
-                const ts = new Date(anchorRaw as any).getTime();
-                if (!Number.isNaN(ts)) anchorSec = Math.floor(ts / 1000);
-              } catch {}
-            }
+          const anchorRaw = effectiveAdClick?.createdAt || fullCustomer?.created_at || customer?.created_at;
+          if (anchorRaw) {
+            try {
+              const ts = new Date(anchorRaw as any).getTime();
+              if (!Number.isNaN(ts)) purchaseAnchorSec = Math.floor(ts / 1000);
+            } catch {}
           }
-          eventData.event_id = `${effectiveAdClick?.trackingCode || 'org'}_pur_${customer.id}_${anchorSec ?? originalEventTime}`;
         }
-      } else if (eventName === 'PageView') {
-        // PageView: pertahankan eventID browser murni untuk deduplikasi Pixel ↔ CAPI
-        eventData.event_id = effectiveAdClick?.trackingCode || `pv_${customer.id}_${Math.floor(Date.now() / 1000)}`;
-      } else if (effectiveAdClick?.trackingCode) {
-        // P0-3 (A-004): Meta deduplikasi memakai pasangan (event_name, event_id).
-        // Event yang memiliki browser Pixel counterpart di landing (/cta, go.html) WAJIB memakai
-        // trackingCode murni agar browser↔server terdedup (tidak terhitung ganda).
-        // Suffix hanya untuk event server-only tanpa counterpart browser.
-        const BROWSER_DEDUP_EVENTS = new Set([
-          'AddToCart',
-          'Lead',
-          'InitiateCheckout',
-          'Contact',
-          'ViewContent',
-          'CompleteRegistration',
-          'Search',
-          'StartTrial',
-          'Subscribe',
-          'CustomizeProduct',
-        ]);
-        if (BROWSER_DEDUP_EVENTS.has(eventName)) {
-          eventData.event_id = effectiveAdClick.trackingCode;
-        } else {
-          const suffix = `_${eventName.toLowerCase()}`;
-          eventData.event_id = effectiveAdClick.trackingCode.endsWith(suffix)
-            ? effectiveAdClick.trackingCode
-            : `${effectiveAdClick.trackingCode}${suffix}`;
-        }
-      } else if (effectiveAdClick?.ctwa_clid) {
-        // ID stabil satu perjalanan untuk CTWA native tanpa promo code (server-only, tanpa browser pixel)
-        const suffix = `_${eventName.toLowerCase()}`;
-        eventData.event_id = `ctwa_${effectiveAdClick.ctwa_clid.slice(0, 20)}_${customer.id}${suffix}`;
-      } else {
-        eventData.event_id = `org_${customer.id}_${eventName.toLowerCase()}_${Math.floor(Date.now() / 1000)}`;
       }
-      // Merge customUserData dari editan admin modal JSON (prioritas admin)
-      // Guard A-005: Normalisasi & hash nilai jika admin mengirim format pseudo-string "sha256(value)"
+      const mqlTriggeredAt = (fullCustomer as any)?.mql_triggered_at;
+      let leadAnchorSec: number | undefined;
+      if (mqlTriggeredAt) {
+        try {
+          const ts = new Date(mqlTriggeredAt).getTime();
+          if (!Number.isNaN(ts)) leadAnchorSec = Math.floor(ts / 1000);
+        } catch {}
+      }
+
+      eventData.event_id = buildServerEventId({
+        eventName,
+        tenantId,
+        customerId: customer?.id,
+        trackingCode: effectiveAdClick?.trackingCode,
+        ctwaClid: effectiveAdClick?.ctwa_clid,
+        reservationId,
+        eventTimeSec: typeof eventTime === 'number' ? eventTime : undefined,
+        anchorSec: purchaseAnchorSec ?? (eventName === 'Purchase' ? originalEventTime : undefined),
+        leadAnchorSec,
+        customEventId,
+        explicitEventId: eventId,
+      });
+      // Merge customUserData dari editan admin modal JSON lewat kontrak kanonis tunggal
       if (customUserData && typeof customUserData === 'object') {
-        const sanitizedUserData: Record<string, any> = {};
-        for (const [k, v] of Object.entries(customUserData)) {
-          if (typeof v === 'string') {
-            const m = v.match(/^sha256\((.*)\)$/i);
-            if (m) {
-              const inner = m[1].trim();
-              if (/^[a-f0-9]{64}$/i.test(inner)) {
-                sanitizedUserData[k] = [inner.toLowerCase()];
-              } else {
-                const mappedType = k === 'ph' ? PII_DATA_TYPE.PHONE
-                  : k === 'fn' ? PII_DATA_TYPE.FIRST_NAME
-                  : k === 'ln' ? PII_DATA_TYPE.LAST_NAME
-                  : k === 'ct' ? PII_DATA_TYPE.CITY
-                  : k === 'st' ? PII_DATA_TYPE.STATE
-                  : k === 'zp' ? PII_DATA_TYPE.ZIP_CODE
-                  : k === 'country' ? PII_DATA_TYPE.COUNTRY
-                  : k === 'ge' ? PII_DATA_TYPE.GENDER
-                  : k === 'external_id' ? PII_DATA_TYPE.EXTERNAL_ID
-                  : null;
-                if (mappedType) {
-                  const hashed = builder.getNormalizedAndHashedPII(inner, mappedType);
-                  sanitizedUserData[k] = hashed ? [hashed] : undefined;
-                } else {
-                  sanitizedUserData[k] = [crypto.createHash('sha256').update(inner).digest('hex')];
-                }
-              }
-            } else if (/^[a-f0-9]{64}$/i.test(v)) {
-              sanitizedUserData[k] = [v.toLowerCase()];
-            } else {
-              sanitizedUserData[k] = v;
-            }
-          } else {
-            sanitizedUserData[k] = v;
-          }
+        const { userData: sanitized, dropped } = sanitizeCustomUserData(customUserData, builder, {
+          tenantWabaId: wabaBusinessAccountId || undefined,
+        });
+        if (dropped.length) {
+          console.warn(`[CAPI USER_DATA] ${dropped.length} field diabaikan: ${dropped.join(', ')}`);
         }
-        Object.assign(userData, sanitizedUserData);
+        Object.assign(userData, sanitized);
       }
 
       const parsedVal = parseCapiValue(value, customData?.allowZero === true);
@@ -1100,6 +1083,16 @@ export class CapiService {
         'rawPayload',
         'reason',
         'adminSender',
+        'triggered_by_admin',
+        'manual_trigger',
+        'fuzzyCampaign',
+        'ctwaClid',
+        'trackingCode',
+        'isPaidTouch',
+        'mql_threshold',
+        'triggered_reason',
+        'reservationId',
+        'purchaseOccurredAt',
       ];
       if (eventData.custom_data) {
         for (const field of internalFieldsToStrip) {
@@ -1264,6 +1257,8 @@ export class CapiService {
     success: boolean;
     status: number | null;
     message: string;
+    eventsReceived?: number;
+    deliveryConfirmed?: boolean;
     metaErrorCode?: number;
     metaErrorSubcode?: number;
     responseBody?: any;
@@ -1328,10 +1323,19 @@ export class CapiService {
     // 3. Kirim LANGSUNG (tanpa breaker) agar error asli Meta terbaca
     try {
       const response = await axios.post(url, payload, { timeout: 10000 });
+      const eventsReceived = Number(response.data?.events_received ?? 0);
+      const deliveryConfirmed = eventsReceived > 0;
+      const isTestMode = Boolean(trimmedTestCode);
       return {
-        success: true,
+        success: true as const,
         status: response.status,
-        message: `Event test '${eventName}' diterima Meta (HTTP ${response.status}). Kredensial valid.`,
+        eventsReceived,
+        deliveryConfirmed,
+        message: deliveryConfirmed
+          ? `Event test '${eventName}' diterima Meta (HTTP ${response.status}). Kredensial valid.`
+          : `Kredensial valid (HTTP ${response.status}), tetapi events_received=0${isTestMode
+              ? ' — wajar untuk mode Test Events; verifikasi di Events Manager.'
+              : ' — periksa Pixel ID/token.'}`,
         responseBody: response.data,
         pixelIdConfigured,
         tokenConfigured,

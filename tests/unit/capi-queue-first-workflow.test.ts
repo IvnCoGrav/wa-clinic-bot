@@ -364,8 +364,9 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
       ])
     );
     expect(capturedWhere.status?.notIn).toEqual(expect.arrayContaining(['hold', 'rejected', 'cancelled']));
-    // Di default, statusFilter tidak menyaring ignored_outlier
-    expect(capturedWhere.purchase_review_status).toBeUndefined();
+    // Di default, statusFilter tidak menyaring ignored_outlier; hanya sesi
+    // paket berseri (not_applicable) yang dikecualikan secara eksplisit.
+    expect(capturedWhere.purchase_review_status).toEqual({ not: 'not_applicable' });
 
     // Request dengan status=ignored_outlier eksplisit
     await app.inject({

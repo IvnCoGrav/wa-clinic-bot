@@ -5,14 +5,13 @@ import {
   getManualSendHistory,
   getMetaPerformanceSettings,
   getPageViewSummary,
-  getTenantForCapiHealth,
   listAdClicks,
   saveMetaPerformanceSettings,
 } from '../../services/meta-attribution.service';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { tenantOf, resolveSessionTenantId } from './route-helpers';
 import { auditService } from '../../services/audit.service';
-import { capiService, capiBreaker } from '../../services/capi.service';
+import { capiService, capiBreaker, getTenantCapiConfigStatus } from '../../services/capi.service';
 import { memoryAdClicks } from '../tracking.route';
 import { responseCacheService } from '../../services/response-cache.service';
 import {
@@ -373,14 +372,11 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
         note: coverageNote,
       };
 
-      // Kesehatan CAPI (tenant-aware + env fallback), token TIDAK pernah dibocorkan
-      const tenant: any = await getTenantForCapiHealth(tenantId);
-      const envPixel = process.env.FB_PIXEL_ID;
-      const envToken = process.env.FB_CAPI_ACCESS_TOKEN;
-      const hasDbConfig = Boolean(tenant?.meta_pixel_id || tenant?.meta_capi_access_token);
-      const source = hasDbConfig ? 'db' : envPixel && envToken ? 'env' : 'none';
-      const pixelIdConfigured = Boolean(tenant?.meta_pixel_id || envPixel);
-      const tokenConfigured = Boolean(tenant?.meta_capi_access_token || envToken);
+      // Kesehatan CAPI (tenant-aware, fail-closed), token TIDAK pernah dibocorkan.
+      const capiStatus = await getTenantCapiConfigStatus(tenantId);
+      const source = capiStatus.source;
+      const pixelIdConfigured = Boolean(capiStatus.pixelId);
+      const tokenConfigured = source !== 'none';
 
       return reply.status(200).send({
         success: true,
@@ -632,7 +628,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
       }
 
       try {
-        const tenantId = tenantOf(request);
+        // Cfg-012: jangan shadow tenant sesi dengan resolusi kedua yang melempar 401.
         // Cari customer di DB jika ada untuk ambil PII & adClick
         const customer = await findCustomerByPhoneSuffix(cleanPhone, tenantId);
 
@@ -666,7 +662,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
           },
         });
 
-        const tenantMetaPixelId = (await getTenantForCapiHealth(tenantId))?.meta_pixel_id || process.env.FB_PIXEL_ID || null;
+        const tenantMetaPixelId = (await getTenantCapiConfigStatus(tenantId)).pixelId || null;
         const fullAuditPayload = {
           eventName,
           status: result.success ? 'SUCCESS' : 'FAILED',
@@ -719,15 +715,21 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
           timestamp: new Date().toISOString(),
         };
 
+        const { sanitizeAuditPayload } = await import('../../services/audit-payload-sanitizer');
         await auditService.logAdminAction({
           apiKey: (request as any).adminKeyUsed || 'admin-dashboard',
           adminIdentity: (request as any).adminIdentity || 'Admin CS',
           action: 'MANUAL_SEND_META_EVENT',
           targetId: effectiveCustomer.id,
-          payload: fullAuditPayload,
+          payload: sanitizeAuditPayload('MANUAL_SEND_META_EVENT', fullAuditPayload),
           ipAddress: request.ip,
           tenantId,
         });
+
+        const responsePayload = {
+          ...fullAuditPayload,
+          sender: { ...fullAuditPayload.sender, apiKey: undefined },
+        };
 
         return reply.status(200).send({
           success: result.success,
@@ -737,7 +739,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
             ? `Event ${eventName} berhasil dikirim ke Meta CAPI.`
             : (result.message || 'Gagal mengirim event'),
           skipped: (result as any).skipped === true,
-          data: fullAuditPayload,
+          data: responsePayload,
         });
       } catch (err: any) {
         return reply.status(500).send({ success: false, error: err.message });
@@ -799,7 +801,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
   fastify.get('/api/admin/debug/meta-manual-history', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const tenantId = tenantOf(request);
-      const tenantMetaPixelId = (await getTenantForCapiHealth(tenantId))?.meta_pixel_id || process.env.FB_PIXEL_ID || null;
+      const tenantMetaPixelId = (await getTenantCapiConfigStatus(tenantId)).pixelId || null;
       const { logs, customers, reservations } = await getManualSendHistory(tenantId);
 
       const customerMap = new Map(customers.map((c: any) => [c.id, c]));
@@ -822,7 +824,8 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
         const name = parsedPayload.customer?.name || parsedPayload.name || effectiveCust?.name || (phone !== '-' ? 'Pelanggan WhatsApp' : '-');
         const treatment = parsedPayload.conversionData?.treatment || parsedPayload.treatment || matchedRes?.treatment_detail || null;
         const eventName = parsedPayload.eventName || (log.action === 'APPROVE_PURCHASE_EVENT' ? 'Purchase' : 'Contact');
-        const value = parsedPayload.conversionData?.value ?? parsedPayload.value ?? matchedRes?.total_price ?? null;
+        const value = parsedPayload.conversionData?.value ?? parsedPayload.value
+          ?? matchedRes?.purchase_value ?? matchedRes?.purchase_event_value ?? null;
         const currency = parsedPayload.conversionData?.currency || parsedPayload.currency || 'IDR';
         const status = parsedPayload.status || (parsedPayload.success === false ? 'FAILED' : 'SUCCESS');
 

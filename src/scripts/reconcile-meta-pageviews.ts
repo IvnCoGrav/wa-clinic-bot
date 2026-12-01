@@ -20,6 +20,7 @@
  */
 import { prisma } from '../db/client';
 import { resolveTenantCapiCredentials } from '../services/capi.service';
+import { GRAPH_API_BASE_URL, GRAPH_API_VERSION } from '../integrations/whatsapp/graph.constants';
 import { reconcileMetaPageViews, MetaInsightRow } from '../services/meta-ads-insights.service';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { parseCliArgs, getArgBoolean } from './lib/parse-args';
@@ -49,9 +50,18 @@ function loadParams(): CliOptions {
 
 async function fetchMetaInsights(accessToken: string, adAccountId: string, start: string, end: string): Promise<any[]> {
   const fields = 'date,campaign_name,landing_page_views';
-  const url = `https://graph.facebook.com/v19.0/${adAccountId}/insights?fields=${fields}&time_range={'since':'${start}','until':'${end}'}&level=ad&limit=1000&access_token=${accessToken}`;
+  const timeRange = JSON.stringify({ since: start, until: end });
+  const params = new URLSearchParams({
+    fields,
+    time_range: timeRange,
+    level: 'ad',
+    limit: '1000',
+  });
+  const url = `${GRAPH_API_BASE_URL}/${GRAPH_API_VERSION}/${adAccountId}/insights?${params.toString()}`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(`Meta API error ${res.status}: ${err.error?.message || 'Unknown error'}`);

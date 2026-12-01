@@ -9,14 +9,27 @@ Status di bawah diverifikasi terakhir 2026-08-16.
 
 - **Sumber kebenaran kredensial CAPI = database per-tenant** (kolom `tenants.meta_pixel_id`
   dan `tenants.meta_capi_access_token`), diisi lewat Admin Dashboard.
-- **Fallback env** `FB_PIXEL_ID` / `FB_CAPI_ACCESS_TOKEN` di `.env` dipakai HANYA jika
-  kolom DB kosong.
+- **Fallback env** `FB_PIXEL_ID` / `FB_CAPI_ACCESS_TOKEN` di `.env` dipakai HANYA untuk
+  `default-tenant`. Tenant non-default tanpa kredensial DB **fail-closed** (tidak pernah
+  meminjam akun iklan pemilik bot), termasuk saat endpoint `GET /api/admin/capi-config`
+  melaporkan status.
 - Access token disimpan **terenkripsi AES-256-GCM** di DB dengan kunci
   `WABA_TOKEN_ENCRYPTION_KEY` (`src/utils/encryption.ts`). Kunci HARUS 32-byte
   (64 karakter hex). Tanpa kunci yang valid, app **gagal boot** (`getKey()` throw).
 - Event yang dikirim ke Meta: `Contact` (first contact), `Lead` (MQL),
-  `InitiateCheckout` (form reservasi dikirim), `Purchase` (deteksi pembayaran),
-  dengan `event_id = adClick.trackingCode` (dedup 7 hari via `purchase_event_sent_at`).
+  `InitiateCheckout` (form reservasi dikirim), `Purchase` (deteksi pembayaran).
+- **Kontrak `event_id` kanonis** (`src/services/capi-event-id.ts`): `Purchase` dengan
+  reservasi = `pur_{tenantId}_{reservationId}` (idempoten retry/resend); event dengan
+  counterpart browser memakai `trackingCode` murni; CTWA memakai `ctwa_...`; event
+  organik memakai bucket **per jam** (bukan `customer.created_at`, agar konversi
+  berulang tidak saling men-dedup). Preview JSON di dashboard memakai
+  `effective_event_id` dari backend, bukan menghitung ulang.
+- **Kontrak `user_data` kanonis** (`src/services/capi-user-data-contract.ts`): field PII
+  dari modal admin wajib di-hash server-side (array SHA-256), `client_ip_address` wajib
+  IP publik, `external_id` sintetis (`pv_`/`temp_`/`synthetic_`) dibuang, dan key tak
+  dikenal diabaikan. `fbp`/`fbc`/`ctwa_clid` tetap mentah.
+- **Graph API** disatukan ke `v26.0` (`src/integrations/whatsapp/graph.constants.ts`);
+  makro iklan `{{...}}` dan skema URL bersarang ditolak sebelum `event_source_url` dikirim.
 
 ## Status Server Saat Ini (verified 2026-08-16)
 
