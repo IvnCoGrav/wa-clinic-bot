@@ -179,12 +179,12 @@ export class WahaMonitorService {
 
         const [lastInbound, lastOutbound] = await Promise.all([
           (prisma as any).message.findFirst({
-            where: { tenantId, direction: 'INBOUND' },
+            where: { tenant_id: tenantId, direction: 'INBOUND' },
             orderBy: { createdAt: 'desc' },
             select: { createdAt: true },
           }),
           (prisma as any).message.findFirst({
-            where: { tenantId, direction: 'OUTBOUND' },
+            where: { tenant_id: tenantId, direction: 'OUTBOUND' },
             orderBy: { createdAt: 'desc' },
             select: { createdAt: true },
           }),
@@ -226,7 +226,10 @@ export class WahaMonitorService {
       }
     } catch (err: any) {
       // DB offline / tenant belum tersedia: jangan gagalkan monitor status utama.
-      console.warn('[WAHA MONITOR] Inbound-silence check dilewati:', err?.message || err);
+      console.warn(
+        '[WAHA MONITOR] Inbound-silence check dilewati:',
+        err?.message || err?.code || String(err)
+      );
     }
   }
 
