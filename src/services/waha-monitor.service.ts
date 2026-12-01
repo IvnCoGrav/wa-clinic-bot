@@ -180,20 +180,20 @@ export class WahaMonitorService {
         const [lastInbound, lastOutbound] = await Promise.all([
           (prisma as any).message.findFirst({
             where: { tenant_id: tenantId, direction: 'INBOUND' },
-            orderBy: { createdAt: 'desc' },
-            select: { createdAt: true },
+            orderBy: { created_at: 'desc' },
+            select: { created_at: true },
           }),
           (prisma as any).message.findFirst({
             where: { tenant_id: tenantId, direction: 'OUTBOUND' },
-            orderBy: { createdAt: 'desc' },
-            select: { createdAt: true },
+            orderBy: { created_at: 'desc' },
+            select: { created_at: true },
           }),
         ]);
 
         const decision = evaluateInboundSilence({
           nowMs: now,
-          lastInboundAtMs: lastInbound?.createdAt ? new Date(lastInbound.createdAt).getTime() : null,
-          lastOutboundAtMs: lastOutbound?.createdAt ? new Date(lastOutbound.createdAt).getTime() : null,
+          lastInboundAtMs: lastInbound?.created_at ? new Date(lastInbound.created_at).getTime() : null,
+          lastOutboundAtMs: lastOutbound?.created_at ? new Date(lastOutbound.created_at).getTime() : null,
           sessionStatus: currentStatus,
           thresholdMinutes,
           operationalHours: settings.operationalHours ?? null,

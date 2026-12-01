@@ -37,15 +37,18 @@ describe('WAHA monitor — alarm inbound-silence (regresi kontrak Prisma)', () =
     const findFirst = vi.mocked((prisma as any).message.findFirst);
     findFirst.mockReset();
     // panggilan 1 = inbound terakhir (2 jam lalu), panggilan 2 = outbound terakhir (5 menit lalu)
-    findFirst.mockResolvedValueOnce({ createdAt: new Date(now - 120 * MINUTE) });
-    findFirst.mockResolvedValueOnce({ createdAt: new Date(now - 5 * MINUTE) });
+    findFirst.mockResolvedValueOnce({ created_at: new Date(now - 120 * MINUTE) });
+    findFirst.mockResolvedValueOnce({ created_at: new Date(now - 5 * MINUTE) });
 
     await monitor.checkStatus();
 
     expect(findFirst).toHaveBeenCalled();
-    const firstWhere = findFirst.mock.calls[0][0].where;
-    expect(firstWhere).toHaveProperty('tenant_id', 'default-tenant');
-    expect(firstWhere).not.toHaveProperty('tenantId');
+    const firstArgs = findFirst.mock.calls[0][0];
+    expect(firstArgs.where).toHaveProperty('tenant_id', 'default-tenant');
+    expect(firstArgs.where).not.toHaveProperty('tenantId');
+    // Model Message memakai field snake_case; kunci ini pernah salah dan mematikan alarm.
+    expect(firstArgs.orderBy).toEqual({ created_at: 'desc' });
+    expect(firstArgs.select).toEqual({ created_at: true });
 
     expect(alertService.notifyAlert).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'WAHA_INBOUND_SILENCE' })
@@ -61,8 +64,8 @@ describe('WAHA monitor — alarm inbound-silence (regresi kontrak Prisma)', () =
     ]);
     const findFirst = vi.mocked((prisma as any).message.findFirst);
     findFirst.mockReset();
-    findFirst.mockResolvedValueOnce({ createdAt: new Date(now - 5 * MINUTE) });
-    findFirst.mockResolvedValueOnce({ createdAt: new Date(now - 2 * MINUTE) });
+    findFirst.mockResolvedValueOnce({ created_at: new Date(now - 5 * MINUTE) });
+    findFirst.mockResolvedValueOnce({ created_at: new Date(now - 2 * MINUTE) });
 
     await monitor.checkStatus();
     expect(alertService.notifyAlert).not.toHaveBeenCalledWith(
