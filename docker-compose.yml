@@ -105,7 +105,10 @@ services:
     environment:
       - TZ=Asia/Jakarta
       - NODE_ENV=production
-      - NODE_OPTIONS=--max-old-space-size=512
+      # Insiden 2026-12-01 (worker OOM): batas cgroup 512M dengan heap V8 512M
+      # menyisakan NOL ruang untuk memori non-heap (Buffer gzip/enkripsi, stack,
+      # kode). Heap dibatasi ~62% cgroup agar OOM-kill tidak terjadi saat backup.
+      - NODE_OPTIONS=--max-old-space-size=640
       - SEPARATE_WORKER=true
       # Insiden 2026-11-13: worker hanya produsen cron, BUKAN konsumen chat.
       # App tetap konsumen walau SEPARATE_WORKER=true (flag dipisah).
@@ -126,7 +129,7 @@ services:
       resources:
         limits:
           cpus: '1.0'
-          memory: 512M
+          memory: 1024M
     networks:
       - default
       - hermes-net
@@ -212,6 +215,14 @@ services:
       # default 180s menjadi 24 jam, agar proxy /api/files masih bisa mengambil
       # audio/video bila arsip backend belum sempat (defense-in-depth).
       - WHATSAPP_FILES_LIFETIME=86400
+      # Insiden 2026-12-01 (sesi WAHA FAILED): tanpa nilai ini, NOWEB memakai
+      # WhatsApp Web version yang BAKED di image dan tidak pernah mengejar versi
+      # baru (tidak ada auto-fetch bila variabel kosong). Pin versi eksak, dengan
+      # FORCE default FALSE: WAHA hanya memakai nilai ini bila lebih tinggi dari
+      # built-in, sehingga FORCE=true berisiko men-DOWNGRADE WhatsApp Web.
+      # Solusi jangka panjang: upgrade WAHA ke >= 2026.8.1 lalu pakai `auto-web`.
+      - WAHA_NOWEB_WA_VERSION=${WAHA_NOWEB_WA_VERSION:-2.3000.1056616254}
+      - WAHA_NOWEB_WA_VERSION_FORCE=${WAHA_NOWEB_WA_VERSION_FORCE:-false}
       - WAHA_WEBHOOKS=[{"url":"http://host.docker.internal:3000/webhook","events":["message","message.any","session.status"]}]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -220,9 +231,6 @@ services:
         limits:
           cpus: '1.5'
           memory: 1024M
-      # Secara default, override WA_VERSION dimatikan agar engine (Baileys) dapat melakukan auto-fetch
-      # versi terbaru dari WhatsApp Web saat sesi dimulai. Aktifkan kembali HANYA jika auto-fetch rusak.
-      # - WAHA_NOWEB_WA_VERSION=2.3000.1044619432
 
 
 volumes:

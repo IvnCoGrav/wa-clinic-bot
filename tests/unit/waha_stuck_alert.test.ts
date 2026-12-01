@@ -156,4 +156,83 @@ describe('WAHA Session Stuck Starting Alert Unit Tests', () => {
     // Harus memicu resumeQueue
     expect(mockQueueService.resumeQueue).toHaveBeenCalledTimes(1);
   });
+
+  it('7. STARTING -> FAILED memicu alert WAHA_SESSION_FAILED tepat 1x selama tetap FAILED', async () => {
+    process.env.WAHA_FAILED_ALERT_REPEAT_MINUTES = '30';
+    const originalNow = Date.now;
+    try {
+      getStatusSpy.mockResolvedValue('STARTING');
+      await monitor.checkStatus();
+      expect(monitor.getStartingTimestamp()).toBeGreaterThan(0);
+
+      getStatusSpy.mockResolvedValue('FAILED');
+      const failedAt = originalNow();
+      global.Date.now = vi.fn().mockReturnValue(failedAt);
+      await monitor.checkStatus();
+
+      expect(mockAlertService.notifyAlert).toHaveBeenCalledTimes(1);
+      expect(mockAlertService.notifyAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: AlertType.WAHA_SESSION_FAILED,
+          severity: AlertSeverity.CRITICAL,
+        })
+      );
+      expect(monitor.getIsFailedAlertActive()).toBe(true);
+      // Timer STARTING WAJIB bersih agar percobaan sesi berikutnya tidak
+      // langsung dianggap "stuck 5 menit".
+      expect(monitor.getStartingTimestamp()).toBeNull();
+
+      // Masih FAILED dalam jendela pengulangan → tidak spam.
+      global.Date.now = vi.fn().mockReturnValue(failedAt + 5 * 60 * 1000);
+      await monitor.checkStatus();
+      await monitor.checkStatus();
+      expect(mockAlertService.notifyAlert).toHaveBeenCalledTimes(1);
+
+      // Lewat jendela pengulangan → alert diulang agar operator tidak lupa.
+      global.Date.now = vi.fn().mockReturnValue(failedAt + 31 * 60 * 1000);
+      await monitor.checkStatus();
+      expect(mockAlertService.notifyAlert).toHaveBeenCalledTimes(2);
+    } finally {
+      global.Date.now = originalNow;
+      delete process.env.WAHA_FAILED_ALERT_REPEAT_MINUTES;
+    }
+  });
+
+  it('8. Pulih ke WORKING lalu FAILED lagi → alert FAILED dikirim ulang', async () => {
+    getStatusSpy.mockResolvedValue('FAILED');
+    await monitor.checkStatus();
+    expect(mockAlertService.notifyAlert).toHaveBeenCalledTimes(1);
+    expect(monitor.getIsFailedAlertActive()).toBe(true);
+
+    getStatusSpy.mockResolvedValue('WORKING');
+    await monitor.checkStatus();
+    expect(monitor.getIsFailedAlertActive()).toBe(false);
+
+    getStatusSpy.mockResolvedValue('FAILED');
+    await monitor.checkStatus();
+    const failedAlerts = mockAlertService.notifyAlert.mock.calls.filter(
+      (call: any[]) => call[0]?.type === AlertType.WAHA_SESSION_FAILED
+    );
+    expect(failedAlerts).toHaveLength(2);
+  });
+
+  it('9. STOPPED juga memicu alert WAHA_SESSION_FAILED', async () => {
+    getStatusSpy.mockResolvedValue('STOPPED');
+    await monitor.checkStatus();
+    expect(mockAlertService.notifyAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ type: AlertType.WAHA_SESSION_FAILED })
+    );
+  });
+
+  it('10. FAILED tidak lagi memicu alert stuck STARTING', async () => {
+    getStatusSpy.mockResolvedValue('STARTING');
+    await monitor.checkStatus();
+    getStatusSpy.mockResolvedValue('FAILED');
+    await monitor.checkStatus();
+    const stuckAlerts = mockAlertService.notifyAlert.mock.calls.filter(
+      (call: any[]) => call[0]?.type === AlertType.WAHA_SESSION_STUCK_STARTING
+    );
+    expect(stuckAlerts).toHaveLength(0);
+    expect(monitor.getIsStuckAlertActive()).toBe(false);
+  });
 });

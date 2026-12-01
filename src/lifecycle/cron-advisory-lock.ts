@@ -16,9 +16,41 @@ import { trackInterval, clearIntervalTracked } from './interval-registry';
  */
 export class CronAdvisoryLock {
   private static readonly LOCK_ID = 8820261108n;
+  private static readonly HEARTBEAT_FAILURE_LIMIT = 3;
   private readonly holderId: string = `worker_${Date.now()}_${Math.random().toString(36).substring(7)}`;
   private isHeld = false;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private heartbeatFailures = 0;
+  private leaseBacked = false;
+  private lossListeners = new Set<() => void>();
+
+  /**
+   * Daftarkan listener saat lease HILANG (diambil proses lain / heartbeat gagal
+   * beruntun). Pemanggil (background-crons) wajib menghentikan cron lokal agar
+   * tidak terjadi eksekusi ganda bersama leader baru.
+   */
+  public onLeaseLost(listener: () => void): () => void {
+    this.lossListeners.add(listener);
+    return () => this.lossListeners.delete(listener);
+  }
+
+  private markLeaseLost(reason: string): void {
+    if (!this.isHeld) return;
+    this.isHeld = false;
+    this.leaseBacked = false;
+    if (this.heartbeatTimer) {
+      clearIntervalTracked(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    console.warn(`[CRON LEASE LOST] ${reason}`);
+    for (const listener of Array.from(this.lossListeners)) {
+      try {
+        listener();
+      } catch (err: any) {
+        console.error('[CRON LEASE LOST] Listener gagal:', err?.message || err);
+      }
+    }
+  }
 
   /**
    * Coba mengambil lock/lease dari PostgreSQL.
@@ -40,7 +72,9 @@ export class CronAdvisoryLock {
         WHERE cron_leases.expires_at < ${now} OR cron_leases.holder_id = ${this.holderId}
       `;
       this.isHeld = claimed > 0;
+      this.leaseBacked = this.isHeld;
       if (this.isHeld) {
+        this.heartbeatFailures = 0;
         this.startHeartbeat();
       }
       return this.isHeld;
@@ -51,6 +85,7 @@ export class CronAdvisoryLock {
           SELECT pg_try_advisory_lock(${CronAdvisoryLock.LOCK_ID}) as locked
         `;
         this.isHeld = Boolean(result?.[0]?.locked);
+        this.leaseBacked = false;
         return this.isHeld;
       } catch (err: any) {
         console.warn('[CRON ADVISORY LOCK] Gagal mengecek lock ke DB:', err?.message);
@@ -77,13 +112,33 @@ export class CronAdvisoryLock {
       try {
         const now = new Date();
         const expiresAt = new Date(now.getTime() + 60_000);
-        await prisma.$executeRaw`
+        const affected = await prisma.$executeRaw`
           UPDATE cron_leases
           SET expires_at = ${expiresAt}
           WHERE job_name = 'cron_runner' AND holder_id = ${this.holderId}
         `;
+        this.heartbeatFailures = 0;
+        // 0 baris = lease sudah bukan milik proses ini (diambil proses lain).
+        if (typeof affected === 'number' && affected === 0) {
+          this.markLeaseLost('Baris lease tidak lagi dipegang proses ini (diambil proses lain).');
+        }
       } catch (err: any) {
-        console.warn('[CRON LEASE HEARTBEAT WARN]', err?.message);
+        this.heartbeatFailures += 1;
+        console.warn(
+          `[CRON LEASE HEARTBEAT WARN] (${this.heartbeatFailures}x)`,
+          err?.message
+        );
+        // Fail-closed: di produksi, heartbeat yang gagal beruntun berarti kita
+        // tidak bisa membuktikan kepemilikan lease → berhenti jadi leader.
+        if (
+          this.leaseBacked &&
+          this.heartbeatFailures >= CronAdvisoryLock.HEARTBEAT_FAILURE_LIMIT &&
+          process.env.NODE_ENV === 'production'
+        ) {
+          this.markLeaseLost(
+            `Heartbeat lease gagal ${this.heartbeatFailures}x beruntun; kepemilikan tidak dapat dibuktikan.`
+          );
+        }
       }
     }, 20_000);
     if (this.heartbeatTimer.unref) this.heartbeatTimer.unref();
@@ -116,6 +171,7 @@ export class CronAdvisoryLock {
     }
 
     this.isHeld = false;
+    this.leaseBacked = false;
     console.log('[CRON ADVISORY LOCK] Lock/lease berhasil dilepas.');
   }
 }

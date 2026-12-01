@@ -12,6 +12,9 @@ export class WahaMonitorService {
   private queueService: QueueService;
   private isStuckAlertActive: boolean = false;
   private consecutiveFailures: number = 0;
+  /** Alert FAILED/STOPPED: sekali saat transisi + pengulangan berkala selama masih mati. */
+  private isFailedAlertActive: boolean = false;
+  private lastFailedAlertAt: number | null = null;
 
   private constructor(alertService?: AlertService, queueService?: QueueService) {
     this.alertService = alertService || new AlertService();
@@ -48,10 +51,11 @@ export class WahaMonitorService {
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
-    }
-    this.startingTimestamp = null;
+    }    this.startingTimestamp = null;
     this.lastKnownStatus = null;
     this.isStuckAlertActive = false;
+    this.isFailedAlertActive = false;
+    this.lastFailedAlertAt = null;
     this.consecutiveFailures = 0;
   }
 
@@ -78,6 +82,10 @@ export class WahaMonitorService {
     return this.isStuckAlertActive;
   }
 
+  public getIsFailedAlertActive(): boolean {
+    return this.isFailedAlertActive;
+  }
+
   /**
    * Inti dari logika pengecekan status
    */
@@ -90,6 +98,52 @@ export class WahaMonitorService {
       console.error('[WAHA MONITOR] Failed to retrieve status:', err.message);
       await this.evaluateStatusChange('DISCONNECTED');
       return 'DISCONNECTED';
+    }
+  }
+
+  /** Interval pengulangan alert selama sesi tetap FAILED/STOPPED (default 30 menit). */
+  private getFailedAlertRepeatMs(): number {
+    const parsed = parseInt(process.env.WAHA_FAILED_ALERT_REPEAT_MINUTES || '', 10);
+    const minutes = Number.isFinite(parsed) && parsed > 0 ? parsed : 30;
+    return minutes * 60 * 1000;
+  }
+
+  /**
+   * Sesi berhenti total (FAILED/STOPPED). Insiden 2026-12-01: status FAILED
+   * tidak pernah di-alert sama sekali (hanya STARTING yang dipantau), sehingga
+   * operator baru tahu dari laporan customer.
+   */
+  private async notifySessionFailed(currentStatus: string): Promise<void> {
+    const now = Date.now();
+    const repeatMs = this.getFailedAlertRepeatMs();
+    const shouldNotify =
+      !this.isFailedAlertActive ||
+      this.lastFailedAlertAt === null ||
+      now - this.lastFailedAlertAt >= repeatMs;
+    if (!shouldNotify) return;
+
+    this.isFailedAlertActive = true;
+    this.lastFailedAlertAt = now;
+
+    const sessionName = process.env.WAHA_SESSION || 'default';
+    try {
+      await this.alertService.notifyAlert({
+        type: AlertType.WAHA_SESSION_FAILED,
+        severity: AlertSeverity.CRITICAL,
+        message:
+          `🚨 WAHA session '${sessionName}' berstatus ${currentStatus} — sesi berhenti total, ` +
+          `WhatsApp tidak dapat mengirim/menerima pesan. Langkah periksa: (1) dashboard WAHA untuk detail error, ` +
+          `(2) versi WhatsApp Web NOWEB (WAHA_NOWEB_WA_VERSION / WAHA_NOWEB_WA_VERSION_FORCE), ` +
+          `(3) restart sesi manual dari dashboard bila QR/auth masih valid.`,
+        metadata: {
+          sessionName,
+          status: currentStatus,
+          waVersion: process.env.WAHA_NOWEB_WA_VERSION || null,
+          waVersionForce: process.env.WAHA_NOWEB_WA_VERSION_FORCE || null,
+        },
+      });
+    } catch (err: any) {
+      console.error('[WAHA MONITOR] Gagal mengirim alert WAHA_SESSION_FAILED:', err?.message || err);
     }
   }
 
@@ -118,7 +172,17 @@ export class WahaMonitorService {
       if (currentStatus === 'WORKING' || currentStatus === 'SCAN_QR_CODE') {
         this.startingTimestamp = null;
         this.isStuckAlertActive = false;
+        this.isFailedAlertActive = false;
+        this.lastFailedAlertAt = null;
       }
+    }
+
+    // 1b. Sesi berhenti total (FAILED/STOPPED/DISCONNECTED lama). Timer STARTING
+    // dan flag stuck WAJIB di-reset agar percobaan sesi berikutnya bersih.
+    if (currentStatus === 'FAILED' || currentStatus === 'STOPPED') {
+      this.startingTimestamp = null;
+      this.isStuckAlertActive = false;
+      await this.notifySessionFailed(currentStatus);
     }
 
     // 2. Deteksi transisi untuk pause/resume queue (WAHA_DISCONNECTED)

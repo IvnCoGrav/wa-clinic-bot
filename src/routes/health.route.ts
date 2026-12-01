@@ -152,35 +152,53 @@ export async function healthRoutes(fastify: FastifyInstance) {
 
     let healthy = isHealthy;
 
-    // K-005: status cron bersifat informasional di readiness — kegagalan cron
+    // K-005: status cron bersifat informasional di readiness — kegagalan job
     // TIDAK boleh memicu restart container (cascade), tetapi wajib terlihat.
+    //
+    // Insiden 2026-12-01: sebelumnya DEGRADED job langsung membuat 503. Akibatnya
+    // satu heartbeat "in-flight" yang tertinggal pasca-crash memblokir readiness
+    // berjam-jam meski semua sistem lain sehat. Sekarang readiness hanya
+    // bergantung pada ADA/TIDAKNYA leader cron yang hidup (denyut
+    // `__cron_runner__`); status job individual tetap diekspos di
+    // /api/admin/health dan memicu alert.
     let cronHealth: any = 'UNKNOWN';
+    let cronLiveness: any = 'UNKNOWN';
     try {
-      const { getCronHealthSnapshotAsync } = await import('../lifecycle/cron-health');
+      const { getCronHealthSnapshotAsync, getCronRunnerLivenessAsync } = await import(
+        '../lifecycle/cron-health'
+      );
       const snapshot = await getCronHealthSnapshotAsync();
       cronHealth = {
         status: snapshot.status,
         alertThreshold: snapshot.alertThreshold,
         failingJobs: snapshot.failingJobs,
       };
-      // Cron DEGRADED/NO_JOBS harus terlihat sebagai NOT_READY. NO_JOBS hanya
-      // dianggap sehat bila proses ini memang tidak menjalankan cron (mode app).
+      const liveness = await getCronRunnerLivenessAsync();
+      cronLiveness = { leader: liveness.leader, reason: liveness.reason, lastHeartbeatAt: liveness.lastHeartbeatAt };
     } catch (err: any) {
       cronHealth = `UNKNOWN: ${err?.message || 'gagal membaca status cron'}`;
+      cronLiveness = 'UNKNOWN';
     }
 
-    if (cronHealth?.status === 'DEGRADED') {
-      healthy = false;
-    }
-    if (process.env.SEPARATE_WORKER === 'true' && cronHealth?.status === 'NO_JOBS') {
-      // Mode worker terpisah: app tidak mendaftarkan cron; NO_JOBS berarti
-      // heartbeat worker tidak terlihat (mati/standby) → jangan lapor READY.
-      healthy = false;
+    if (process.env.SEPARATE_WORKER === 'true') {
+      if (cronLiveness?.leader === false) {
+        // Worker hidup tapi tidak ada leader cron (standby/zombie) atau leader
+        // sudah basi → cron benar-benar mati.
+        healthy = false;
+      } else if (cronLiveness?.leader === null) {
+        // Delegate tidak mendukung pemeriksaan liveness → jatuh ke aturan lama.
+        if (cronHealth?.status === 'NO_JOBS' || cronHealth?.status === 'DEGRADED') {
+          healthy = false;
+        }
+      }
     }
 
     // Observabilitas internal (log), BUKAN respons publik.
     if (!healthy) {
-      console.warn('[READY CHECK] NOT_READY', JSON.stringify({ checks, cron: cronHealth }));
+      console.warn(
+        '[READY CHECK] NOT_READY',
+        JSON.stringify({ checks, cron: cronHealth, cronLeader: cronLiveness })
+      );
     }
 
     const statusCode = healthy ? 200 : 503;

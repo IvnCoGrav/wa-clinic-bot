@@ -66,8 +66,12 @@ describe('Backup Restore Drill Automation (Task 3.6)', () => {
     const decompressedJson = zlib.gunzipSync(decryptedBuffer).toString('utf-8');
     const parsed = JSON.parse(decompressedJson);
 
-    expect(parsed.meta.schemaVersion).toBe('2.0');
-    expect(parsed.meta.format).toBe('JSON_GZIP_ENCRYPTED_V1');
+    // V2 (insiden worker OOM 2026-12-01): JSON kompak + tabel diserialisasi
+    // per-satuan. Field versi WAJIB ikut berubah agar format bisa dideteksi.
+    expect(parsed.meta.schemaVersion).toBe('2.1');
+    expect(parsed.meta.format).toBe('JSON_GZIP_ENCRYPTED_V2');
+    expect(parsed.meta.compactJson).toBe(true);
+    expect(decompressedJson).not.toContain('\n  "');
     expect(parsed.meta.tableCounts.customers).toBe(1);
     expect(parsed.meta.tableCounts.children).toBe(1);
     expect(parsed.meta.tableCounts.services).toBe(1);

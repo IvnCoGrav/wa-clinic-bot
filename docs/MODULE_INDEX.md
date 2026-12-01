@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **53 modul**.
+Total kapabilitas terdaftar: **54 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -23,6 +23,7 @@ Total kapabilitas terdaftar: **53 modul**.
 | `followup.holiday_scheduling` | **Kontrak & resolusi Mode Libur Follow-Up**<br>Parser konfigurasi libur tenant, resolver state (active/exit_pending/manual_expired), clamp jadwal ke hari buka pertama, dan epoch skema repeat 25/50/75 hari yang non-retroaktif. | [`src/config/followup-scheduling.ts`](../src/config/followup-scheduling.ts) | `parseFollowUpHolidayConfig`, `parseFollowUpHolidayInput`, `resolveFollowUpHolidayState`, `clampScheduledAtToPostHoliday`, `countWibDaysBetween`, `isRepeatSchemeEligible`, `NEXT_TREATMENT_SCHEME_EPOCH` | [`followup-holiday-state.test.ts`](../tests/unit/followup-holiday-state.test.ts) |
 | `followup.schedule_allocator` | **Alokator slot follow-up beban-aware**<br>Membagi antrean follow-up ke slot jam kerja WIB secara deterministik, menghormati beban existing per hari, dan mengisi celah slot kosong untuk mencegah blasting. | [`src/services/followup-schedule-allocator.ts`](../src/services/followup-schedule-allocator.ts) | `allocateFollowUpSlots`, `loadFollowUpDailyLoad`, `loadFollowUpDailyLoadDetailed`, `getWibMinutes` | [`followup-schedule-allocator.test.ts`](../tests/unit/followup-schedule-allocator.test.ts) |
 | `gesture.swipe` | **Fisika & klasifikasi gestur swipe kanonis**<br>Redaman eksponensial, dominansi sumbu, arah swipe, dan pemetaan kelas slide tab — murni tanpa DOM. | [`packages/admin-dashboard/src/utils/swipeGesture.ts`](../packages/admin-dashboard/src/utils/swipeGesture.ts) | `SWIPE_RATIO`, `EDGE_RATIO`, `TAB_SWIPE_MIN_PX`, `EDGE_OPEN_MIN_PX`, `EDGE_ZONE_PX`, `SWIPE_MAX_DURATION_MS`, `applyRubberBand`, `isDominantHorizontal`, `resolveSwipeDirection`, `slideClassFor` | [`swipe-gesture.test.ts`](../tests/unit/swipe-gesture.test.ts) |
+| `infra.sse_lifecycle` | **Lifecycle koneksi Server-Sent Events (SSE)**<br>Seam tunggal pembuatan fungsi cleanup SSE yang idempoten: menghentikan heartbeat, melepas subscription hub, dan menutup socket hanya bila belum ditutup klien. Dipakai endpoint SSE admin Live Chat, staff Live Chat, dan Copilot. | [`src/utils/sse-lifecycle.ts`](../src/utils/sse-lifecycle.ts) | `createSseCleanup` | [`sse-lifecycle.test.ts`](../tests/unit/sse-lifecycle.test.ts) |
 | `json.extract` | **Ekstraksi JSON dari output AI**<br>Mengekstrak blok JSON seimbang dari respons teks LLM yang mengandung markdown atau teks pelengkap. | [`src/utils/json-extract.ts`](../src/utils/json-extract.ts) | `extractBalancedJson`, `extractJsonContent`, `repairTruncatedJson` | [`json-extract.test.ts`](../tests/unit/json-extract.test.ts) |
 | `landing.field_contract` | **Kontrak field landing**<br>Validasi dan sanitasi metaPixelId/whatsappNumber pada batas tulis dan render landing agar tidak masuk ke konteks script sebagai nilai bebas. | [`src/utils/landing-fields.ts`](../src/utils/landing-fields.ts) | `parseMetaPixelId`, `parseWhatsappNumber`, `sanitizePixelForRender`, `sanitizePhoneForRender` | [`landing-fields.test.ts`](../tests/unit/landing-fields.test.ts) |
 | `livechat.serialize` | **Proyeksi DTO LiveChat**<br>Memetakan baris percakapan/kustomer/reservasi menjadi DTO LiveChat (badge reservasi, sumber lokasi, awaiting-reply) tanpa akses DB. | [`src/services/live-chat.serializer.ts`](../src/services/live-chat.serializer.ts) | `serializeLiveChatConversation` | [`livechat-payload-completeness.test.ts`](../tests/unit/livechat-payload-completeness.test.ts) |
@@ -174,6 +175,15 @@ Total kapabilitas terdaftar: **53 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `applyRubberBand`, `isDominantHorizontal`, `resolveSwipeDirection`, `slideClassFor`
 - **File yang Diizinkan:** `packages/admin-dashboard/src/utils/swipeGesture.ts`
 - **File Test:** [`tests/unit/swipe-gesture.test.ts`](../tests/unit/swipe-gesture.test.ts)
+
+### `infra.sse_lifecycle` — Lifecycle koneksi Server-Sent Events (SSE)
+
+- **Deskripsi:** Seam tunggal pembuatan fungsi cleanup SSE yang idempoten: menghentikan heartbeat, melepas subscription hub, dan menutup socket hanya bila belum ditutup klien. Dipakai endpoint SSE admin Live Chat, staff Live Chat, dan Copilot.
+- **File Kanonis:** [`src/utils/sse-lifecycle.ts`](../src/utils/sse-lifecycle.ts)
+- **Ekspor Kanonis:** `createSseCleanup`
+- **Simbol Terlarang di Luar Kanonis:** `createSseCleanup`
+- **File yang Diizinkan:** `src/utils/sse-lifecycle.ts`
+- **File Test:** [`tests/unit/sse-lifecycle.test.ts`](../tests/unit/sse-lifecycle.test.ts)
 
 ### `json.extract` — Ekstraksi JSON dari output AI
 

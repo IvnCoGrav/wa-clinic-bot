@@ -46,37 +46,85 @@ const registry = new Map<string, CronJobHealth>();
 const DEFAULT_FAILURE_ALERT_THRESHOLD = 3;
 const HEARTBEAT_INSTANCE_ID = `${process.pid}`;
 
-/** Tulis heartbeat ke DB agar proses app bisa membaca status cron worker (G8). */
+/**
+ * Baris virtual di `cron_job_heartbeats` yang menandakan "ada leader cron hidup".
+ * Ditulis oleh leader setiap `CRON_RUNNER_HEARTBEAT_MS`. Dipakai `/ready` agar
+ * container worker yang hidup tapi TIDAK memegang lease (standby/zombie) tidak
+ * pernah dilaporkan READY — insiden 2026-12-01.
+ */
+export const RUNNER_HEARTBEAT_JOB = '__cron_runner__';
+
+/** Antrean tulis per job agar upsert start/success tidak commit tidak berurutan. */
+const heartbeatChains = new Map<string, Promise<void>>();
+
+/**
+ * Tulis heartbeat ke DB agar proses app bisa membaca status cron worker (G8).
+ *
+ * FONDASIONAL (insiden 2026-12-01): sebelumnya setiap pemanggilan menembak
+ * `upsert` fire-and-forget. Dua upsert (start lalu success) bisa commit tidak
+ * berurutan pada connection pool > 1 sehingga baris berakhir
+ * `last_status = NULL` + `last_finished_at < last_started_at` → job dianggap
+ * "stuck" selamanya TANPA proses pernah crash. Sekarang:
+ * 1. Tulis diantrekan per job (serial, urutan terjamin dalam satu proses).
+ * 2. Guard monotonik: baris yang lebih baru (proses lain) tidak ditimpa.
+ */
 function persistHeartbeat(job: CronJobHealth): void {
-  import('../db/client')
-    .then(({ prisma }) => {
-      const delegate = (prisma as any).cronJobHeartbeat;
-      if (!delegate?.upsert) return;
-      return delegate.upsert({
-        where: { job_name: job.name },
-        update: {
-          instance_id: HEARTBEAT_INSTANCE_ID,
-          last_started_at: job.lastStartedAt ? new Date(job.lastStartedAt) : null,
-          last_finished_at: job.lastFinishedAt ? new Date(job.lastFinishedAt) : null,
-          last_status: job.lastStatus,
-          last_error: job.lastError,
-          consecutive_failures: job.consecutiveFailures,
-        },
-        create: {
-          job_name: job.name,
-          instance_id: HEARTBEAT_INSTANCE_ID,
-          last_started_at: job.lastStartedAt ? new Date(job.lastStartedAt) : null,
-          last_finished_at: job.lastFinishedAt ? new Date(job.lastFinishedAt) : null,
-          last_status: job.lastStatus,
-          last_error: job.lastError,
-          consecutive_failures: job.consecutiveFailures,
-        },
-      });
-    })
+  const snapshot: CronJobHealth = { ...job };
+  const previous = heartbeatChains.get(job.name) ?? Promise.resolve();
+  const next = previous
+    .then(() => writeHeartbeat(snapshot))
     .catch(() => {
       // DB offline: registry in-memory tetap menjadi sumber untuk proses ini.
     });
+  heartbeatChains.set(job.name, next);
 }
+
+async function writeHeartbeat(job: CronJobHealth): Promise<void> {
+  const { prisma } = await import('../db/client');
+  const delegate = (prisma as any).cronJobHeartbeat;
+  if (!delegate) return;
+
+  const data = {
+    instance_id: HEARTBEAT_INSTANCE_ID,
+    last_started_at: job.lastStartedAt ? new Date(job.lastStartedAt) : null,
+    last_finished_at: job.lastFinishedAt ? new Date(job.lastFinishedAt) : null,
+    last_status: job.lastStatus,
+    last_error: job.lastError,
+    consecutive_failures: job.consecutiveFailures,
+  };
+
+  // Tanpa info waktu mulai tidak ada dasar perbandingan → upsert biasa.
+  if (!data.last_started_at || typeof delegate.updateMany !== 'function' || typeof delegate.create !== 'function') {
+    if (typeof delegate.upsert !== 'function') return;
+    await delegate.upsert({
+      where: { job_name: job.name },
+      update: data,
+      create: { job_name: job.name, ...data },
+    });
+    return;
+  }
+
+  const updated = await delegate.updateMany({
+    where: {
+      job_name: job.name,
+      OR: [
+        { last_started_at: null },
+        { last_started_at: { lte: data.last_started_at } },
+      ],
+    },
+    data,
+  });
+  if (updated && Number(updated.count) > 0) return;
+
+  // Baris belum ada → buat. Bila ternyata sudah ada (baris lebih baru / balapan),
+  // create gagal P2002 dan sengaja diabaikan: data lama yang lebih baru menang.
+  try {
+    await delegate.create({ data: { job_name: job.name, ...data } });
+  } catch {
+    // row sudah ada dan lebih baru — jangan ditimpa
+  }
+}
+
 
 function ensureJob(name: string): CronJobHealth {
   let job = registry.get(name);
@@ -195,6 +243,7 @@ export async function getCronHealthSnapshotAsync(): Promise<CronHealthSnapshot> 
         const staleMs = Math.max(60_000, parseInt(process.env.CRON_HEARTBEAT_STUCK_MS || '900000', 10));
         const now = Date.now();
         const jobs: CronJobHealth[] = rows
+          .filter((row) => String(row.job_name) !== RUNNER_HEARTBEAT_JOB)
           .map((row) => ({
             name: String(row.job_name),
             lastStartedAt: row.last_started_at ? new Date(row.last_started_at).toISOString() : null,
@@ -237,7 +286,116 @@ export async function getCronHealthSnapshotAsync(): Promise<CronHealthSnapshot> 
 /** Helper untuk test/restart — mengosongkan registry. */
 export function resetCronHealth(): void {
   registry.clear();
+  heartbeatChains.clear();
 }
+
+/**
+ * Denyut "leader cron hidup". Ditulis leader setiap `CRON_RUNNER_HEARTBEAT_MS`
+ * (default 30 dtk) ke baris virtual `__cron_runner__`. Bukan job bisnis: tidak
+ * masuk registry in-memory dan diabaikan oleh snapshot job.
+ */
+export function recordCronRunnerHeartbeat(): void {
+  const nowIso = new Date().toISOString();
+  persistHeartbeat({
+    name: RUNNER_HEARTBEAT_JOB,
+    lastStartedAt: nowIso,
+    lastFinishedAt: nowIso,
+    lastDurationMs: 0,
+    lastStatus: 'SUCCESS',
+    consecutiveFailures: 0,
+    totalRuns: 0,
+    totalFailures: 0,
+    skippedRuns: 0,
+    lastError: null,
+  });
+}
+
+export interface CronRunnerLiveness {
+  /** true = leader hidup; false = leader hilang/basi; null = tidak bisa diperiksa. */
+  leader: boolean | null;
+  reason: string;
+  lastHeartbeatAt: string | null;
+}
+
+/** Ambang basi denyut leader (default 120 dtk; wajib > interval denyut 30 dtk). */
+function getCronRunnerStaleMs(): number {
+  const parsed = parseInt(process.env.CRON_RUNNER_STALE_MS || '', 10);
+  return Number.isFinite(parsed) && parsed >= 15_000 ? parsed : 120_000;
+}
+
+/**
+ * Cek apakah ada leader cron yang benar-benar hidup (bukan sekadar "baris job
+ * terakhir SUCCESS"). Menutup celah zombie standby: worker hidup tanpa lease
+ * tidak menulis denyut → liveness basi → `/ready` NOT_READY.
+ *
+ * `leader: null` dipakai bila delegate tidak mendukung pemeriksaan; pemanggil
+ * WAJIB jatuh ke aturan lama agar tidak menghasilkan 503 palsu.
+ */
+export async function getCronRunnerLivenessAsync(): Promise<CronRunnerLiveness> {
+  try {
+    const { prisma } = await import('../db/client');
+    const delegate = (prisma as any).cronJobHeartbeat;
+    if (!delegate?.findUnique) {
+      return { leader: null, reason: 'LIVENESS_UNSUPPORTED', lastHeartbeatAt: null };
+    }
+    const row = await delegate.findUnique({ where: { job_name: RUNNER_HEARTBEAT_JOB } });
+    const at = row?.last_finished_at || row?.last_started_at;
+    if (!at) {
+      return { leader: null, reason: 'NO_LEADER_HEARTBEAT', lastHeartbeatAt: null };
+    }
+    const lastHeartbeatAt = new Date(at).toISOString();
+    const age = Date.now() - Date.parse(lastHeartbeatAt);
+    const staleMs = getCronRunnerStaleMs();
+    return {
+      leader: age <= staleMs,
+      reason: age <= staleMs ? 'LEADER_ALIVE' : 'LEADER_HEARTBEAT_STALE',
+      lastHeartbeatAt,
+    };
+  } catch (err: any) {
+    console.warn('[CRON HEALTH] Gagal memeriksa liveness leader:', err?.message || err);
+    return { leader: null, reason: 'LIVENESS_UNAVAILABLE', lastHeartbeatAt: null };
+  }
+}
+
+/**
+ * Rekonsiliasi baris heartbeat "in-flight" milik proses sebelumnya.
+ *
+ * Insiden 2026-12-01: worker mati di tengah job → baris tertinggal dengan
+ * `last_started_at` terisi dan `last_finished_at` lebih tua/NULL. Deteksi
+ * "stuck" di `getCronHealthSnapshotAsync` berbasis `started > finished`, jadi
+ * baris tersebut membuat `/ready` DEGRADED sampai jadwal berikutnya (bisa
+ * berjam-jam). Rekonsiliasi WAJIB menulis `last_finished_at` — bukan hanya
+ * `last_status` — agar kondisi "stuck" benar-benar hilang, sementara kegagalan
+ * tetap tercatat eksplisit di `last_error`.
+ *
+ * Dipanggil SEKALI saat leader baru aktif, sebelum cron lokal didaftarkan.
+ */
+export async function reconcileStaleHeartbeatsOnLeaderBoot(): Promise<number> {
+  try {
+    const { prisma } = await import('../db/client');
+    const delegate = (prisma as any).cronJobHeartbeat;
+    if (!delegate?.updateMany) return 0;
+    const result = await delegate.updateMany({
+      where: {
+        job_name: { not: RUNNER_HEARTBEAT_JOB },
+        last_status: null,
+        last_started_at: { not: null },
+      },
+      data: {
+        last_status: 'FAILED',
+        last_finished_at: new Date(),
+        last_error:
+          'Interrupted by previous worker restart/crash (direkonsiliasi saat leader cron baru aktif)',
+        consecutive_failures: { increment: 1 },
+      },
+    });
+    return Number(result?.count || 0);
+  } catch (err: any) {
+    console.warn('[CRON HEALTH] Rekonsiliasi heartbeat gagal:', err?.message || err);
+    return 0;
+  }
+}
+
 
 /**
  * Mengirim alert bila kegagalan beruntun melewati ambang. Aman dipanggil pada

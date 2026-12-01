@@ -1051,6 +1051,22 @@
         "src/config/financial-targets.ts"
       ],
       "test": "tests/unit/financial-targets-config.test.ts"
+    },
+    {
+      "id": "infra.sse_lifecycle",
+      "title": "Lifecycle koneksi Server-Sent Events (SSE)",
+      "description": "Seam tunggal pembuatan fungsi cleanup SSE yang idempoten: menghentikan heartbeat, melepas subscription hub, dan menutup socket hanya bila belum ditutup klien. Dipakai endpoint SSE admin Live Chat, staff Live Chat, dan Copilot.",
+      "canonical": "src/utils/sse-lifecycle.ts",
+      "exports": [
+        "createSseCleanup"
+      ],
+      "forbiddenDeclarations": [
+        "createSseCleanup"
+      ],
+      "allowedFiles": [
+        "src/utils/sse-lifecycle.ts"
+      ],
+      "test": "tests/unit/sse-lifecycle.test.ts"
     }
   ]
 }

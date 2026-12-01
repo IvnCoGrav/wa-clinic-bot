@@ -10,17 +10,9 @@ import { messageService } from '../../services/message.service';
 import { staffDepartureWatchdogService } from '../../services/staff-departure-watchdog.service';
 import { responseCacheService } from '../../services/response-cache.service';
 import { ConversationState } from '@prisma/client';
-import { createMonotonicSseSequencer } from '../../utils/sse-sequence';
-import { sanitizeStaffHubPayload } from '../../utils/pii-masker';
 import { encodeMessageCursor } from '../../utils/message-cursor';
 import { resolveSessionTenantId } from './route-helpers';
-
-/**
- * Fase 0.4: penomoran event SSE monotonik proses-wide (bukan acak). Klien admin
- * memakai id ini untuk mendeteksi gap saat tab tidur lalu bangun; bila gap
- * terdeteksi klien merekonsiliasi via loadChats/loadThread (lihat LiveChatMonitor).
- */
-const liveChatSseSeq = createMonotonicSseSequencer();
+import { registerLiveChatEventsRoute } from './livechat-events.route';
 
 /**
  * AUDIT FASE 2 (T-01): verifikasi kebenaran status baca SEBELUM menyiarkan
@@ -913,74 +905,11 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
   fastify.get('/api/admin/conversations/:id/pinned-message', getPinnedHandler);
 
   /**
-   * GET /api/admin/live-chat/events
-   * Server-Sent Events: stream real-time Live Chat (message.created & conversation.updated).
+   * GET /api/admin/live-chat/events — lihat `livechat-events.route.ts`
+   * (dipisah agar berkas ini tetap < 1500 baris; lifecycle SSE kanonis ada di
+   * `src/utils/sse-lifecycle.ts`). A-004: hanya klien menutup koneksi, bukan error.
    */
-  fastify.get('/api/admin/live-chat/events', async (request: FastifyRequest, reply: FastifyReply) => {
-    const tenantId = (request as any).adminSession?.tenant_id || resolveSessionTenantId(request);
-
-    reply.hijack();
-
-    reply.raw.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform, no-store',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    reply.raw.write('retry: 3000\n\n');
-
-    let closed = false;
-    let unsubscribe: (() => void) | null = null;
-
-    // Event staf (GPS/nama+alamat pasien) hanya untuk peran operasional.
-    const STAFF_OPS_EVENTS = new Set(['staff.telemetry_updated', 'staff.task_assigned', 'staff.delay_alert']);
-    const role = String((request as any).staffRole || '').toUpperCase();
-    const canSeeStaffOps = !role || role === 'SUPER_ADMIN' || role === 'SPV_CS';
-    const seesFullPhone = !role || role === 'SUPER_ADMIN' || role === 'SPV_CS' || role === 'ADMIN_CS';
-
-    const sendEvent = (event: any) => {
-      if (closed) return;
-      if (STAFF_OPS_EVENTS.has(event.type) && !canSeeStaffOps) return;
-      try {
-        const eventId = liveChatSseSeq.next();
-        let payload = event.payload || {};
-        if (event.type === 'message.created' || event.type === 'message.updated' || event.type === 'message.status_updated') {
-          payload = sanitizeStaffHubPayload(payload, event.type, { maskPhone: !seesFullPhone });
-        }
-        const data = JSON.stringify(payload);
-        reply.raw.write(`id: ${eventId}\nevent: ${event.type}\ndata: ${data}\n\n`);
-      } catch (err: any) {
-        console.error('[LIVE CHAT SSE] Failed to serialize event:', err.message);
-      }
-    };
-
-    const heartbeat = setInterval(() => {
-      if (closed) return;
-      try {
-        reply.raw.write('event: ping\ndata: {}\n\n');
-      } catch (err) {
-        cleanup();
-      }
-    }, 10000);
-    if ((heartbeat as any).unref) (heartbeat as any).unref();
-
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(heartbeat);
-      if (unsubscribe) unsubscribe();
-    };
-    request.raw.once('close', cleanup);
-    reply.raw.once('close', cleanup);
-
-    try {
-      unsubscribe = await getLiveChatHub().subscribe(tenantId, sendEvent);
-      if (closed) cleanup();
-    } catch (err: any) {
-      console.error('[LIVE CHAT SSE] Subscribe hub gagal:', err.message);
-      cleanup();
-    }
-  });
+  registerLiveChatEventsRoute(fastify);
 
   /**
    * PATCH /api/admin/live-chat/conversations/:id/release

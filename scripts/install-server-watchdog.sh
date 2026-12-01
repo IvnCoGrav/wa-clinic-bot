@@ -80,7 +80,12 @@ echo "=== 2. Tulis $OUT_FILE (chmod 600) ==="
 chmod 600 "$OUT_FILE"
 
 echo "=== 3. Pasang cron */2 menit (idempoten) ==="
-CRON_LINE="*/2 * * * * $APP_DIR/scripts/server-watchdog.sh >> /var/tmp/wa-clinic-bot-watchdog/cron.log 2>&1"
+# /var/tmp dibersihkan saat reboot (systemd-tmpfiles). Redireksi `>> cron.log`
+# dibuka oleh /bin/sh SEBELUM skrip berjalan — bila direktori belum ada, cron
+# gagal total dan watchdog tidak pernah jalan. Karena itu mkdir -p diulang di
+# awal baris cron, bukan hanya di dalam server-watchdog.sh.
+mkdir -p /var/tmp/wa-clinic-bot-watchdog
+CRON_LINE="*/2 * * * * mkdir -p /var/tmp/wa-clinic-bot-watchdog && $APP_DIR/scripts/server-watchdog.sh >> /var/tmp/wa-clinic-bot-watchdog/cron.log 2>&1"
 ( crontab -l 2>/dev/null | grep -v "server-watchdog.sh" ; echo "$CRON_LINE" ) | crontab -
 crontab -l | grep "server-watchdog.sh"
 

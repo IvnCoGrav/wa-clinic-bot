@@ -233,6 +233,9 @@ export async function copilotAdminRoutes(fastify: FastifyInstance) {
   fastify.post(
     '/api/admin/copilot/stream',
     // Sama seperti /chat: kuota per principal, bukan bucket API-key bersama.
+    // A-004: koneksi SSE yang ditutup klien (tombol Batal / tab ditutup) bukan
+    // kegagalan server — matikan access/error log per-request untuk route ini.
+    { logLevel: 'silent' },
     async (
       request: FastifyRequest<{
         Body: {

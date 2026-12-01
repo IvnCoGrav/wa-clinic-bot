@@ -4,7 +4,27 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-01 - Fix: Ketahanan Cron Leader, Readiness, Alert WAHA & Backup V2 (Insiden Live 2026-12-01)
+
+- **Konteks:** Pasca-insiden live server (commit `a3073247`) ditemukan enam akar masalah: (A-001) sesi WAHA `FAILED` tanpa alert, (A-002) worker OOM lalu container "Up" tetapi seluruh cron mati (zombie standby) sehingga `/ready` 503 berjam-jam, (A-003) cron watchdog tidak pernah berjalan, (A-004) log `premature close` dari SSE, (A-005) utilisasi kode tracking, (A-006) disk 85%.
+- **Akar Masalah Fondasional:**
+  1. `startBackgroundCrons()` hanya mencoba lease cron SEKALI saat boot; lease 60 dtk membuat worker yang restart <60 dtk selalu kalah dan tidak pernah mencoba lagi.
+  2. `/ready` menganggap job "stuck" bila `last_started_at > last_finished_at`; satu baris heartbeat *in-flight* pasca-crash menjaga status DEGRADED sampai jadwal berikutnya. Rekonsiliasi yang hanya menulis `last_status` tidak memperbaikinya.
+  3. Upsert heartbeat fire-and-forget (start vs success) dapat commit tidak berurutan pada pool > 1 koneksi → baris "stuck" permanen tanpa crash.
+  4. `NODE_OPTIONS=--max-old-space-size=512` dengan limit cgroup `512M` menyisakan nol ruang memori non-heap.
+  5. Dump backup programatik memuat 12 tabel sekaligus + `JSON.stringify(..., null, 2)` dua kali + `Buffer.from` + `gzipSync`.
+  6. Redireksi cron membuka `cron.log` sebelum direktori state dibuat; monitor WAHA hanya memantau `STARTING`; tiga endpoint SSE mencatat penutupan klien sebagai error.
+- **Perbaikan:**
+  - **Leader cron self-healing** (`src/lifecycle/background-crons.ts`): retry standby tiap 20 dtk (`CRON_LOCK_RETRY_MS`), registrasi idempoten, alert `CRON_LEADER_STANDBY` bila standby >5 menit, dan gerbang kepemimpinan pada `createExclusiveCronTask` yang menghentikan cron saat lease hilang (anti eksekusi ganda). `CronAdvisoryLock.onLeaseLost()` mendeteksi lease diambil proses lain (UPDATE 0 baris) atau heartbeat gagal 3x (produksi).
+  - **Heartbeat & readiness** (`src/lifecycle/cron-health.ts`, `src/routes/health.route.ts`): denyut leader virtual `__cron_runner__` (30 dtk) + `getCronRunnerLivenessAsync()`; `/ready` hanya NOT_READY bila leader mati/basi; rekonsiliasi in-flight saat leader boot menulis `last_finished_at`; tulis heartbeat diantrekan per job + guard monotonik `updateMany`.
+  - **Alert WAHA** (`waha-monitor.service.ts`, `alert.service.ts`): `WAHA_SESSION_FAILED` untuk FAILED/STOPPED (transisi + pengulangan tiap 30 menit) dan reset timer STARTING.
+  - **Backup V2** (`backup.service.ts`): serialisasi per tabel (kompak), hash SHA-256 inkremental, gzip streaming, format `JSON_GZIP_ENCRYPTED_V2` (`compactJson: true`); restore tetap menerima V1 pretty-print.
+  - **Deploy/config**: worker `memory: 1024M` + heap 640; pin `WAHA_NOWEB_WA_VERSION` dengan `WAHA_NOWEB_WA_VERSION_FORCE` default `false` (FORCE=true berisiko downgrade); `mkdir -p ... &&` pada baris cron watchdog; SSE `logLevel: 'silent'` + seam kanonis `src/utils/sse-lifecycle.ts` (`createSseCleanup`) dan handler admin dipindah ke `src/routes/admin/livechat-events.route.ts`.
+- **Verifikasi:** `npm run typecheck` 0 error; `npm run build` sukses; `check:reuse` 189 baseline / 0 baru; `check:architecture` 58 baseline / 0 baru; `docker compose config --no-interpolate` exit 0. Test baru: `cron-leadership-selfheal` (3), `cron-heartbeat-reconcile` (7), `sse-lifecycle` (3), `backup-format-v1-v2` (3); perluasan `waha_stuck_alert` (4 kasus), `readiness-probe` (2 kasus), `backup-restore-drill` (format V2). Full suite `npm test`: **8.782 lulus / 1 gagal** dari 8.811 (1.121 file lulus). Satu-satunya kegagalan **terbukti environmental, bukan regresi**: `tests/unit/reuse-gate.test.ts` #10 mengukur durasi gate < 60 dtk sedangkan gate butuh ~96–112 dtk di mesin ini (dibuktikan dengan mengukur `node scripts/reuse/check-reuse.mjs` langsung: 112 dtk, dan gate sendiri 189/189 tanpa pelanggaran baru). Flake `media-watermark-autoprune` (Known Issue #381) tidak muncul pada run ini dan lulus 15/15 saat diisolasi.
+- **Belum dieksekusi (menunggu keputusan owner):** pemangkasan `/opt/backups/hermes` (milik layanan Hermes, bukan bot ini), upgrade WAHA ≥2026.8.1 + `auto-web`, auto-restart sesi WAHA, dan deploy ke live server. Detail: `docs/KNOWN_ISSUES.md` #382.
+
 #### 2026-11-29 - Feat: Peningkatan Visualisasi Baseline Overview, Switcher Metrik & Profil Kepadatan Harian (#382)
+
 
 - **Konteks:** Menjawab laporan pengguna bahwa garis rata-rata 6 bulan (*baseline*) pada grafik harian Overview tampak mendatar sehingga sulit melihat dinamika hari ramai dan sepi.
 - **Akar Masalah & Diagnostik Server (Fase 0, read-only, jendela 2026-05-01 s/d 2026-10-31 WIB):**

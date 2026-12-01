@@ -1,20 +1,59 @@
-import { trackInterval, trackTimeout } from './interval-registry';
+import { trackInterval, trackTimeout, clearIntervalTracked, clearTimeoutTracked } from './interval-registry';
 import {
   notifyCronFailureIfNeeded,
   recordCronFailure,
+  recordCronRunnerHeartbeat,
   recordCronSkip,
   recordCronStart,
   recordCronSuccess,
+  reconcileStaleHeartbeatsOnLeaderBoot,
 } from './cron-health';
 
 const inFlightCronTasks = new Set<string>();
 const inFlightCronPromises = new Set<Promise<void>>();
 
 /**
+ * Gerbang kepemimpinan cron tingkat modul.
+ * Default `true` = perilaku lama (app monolith / unit test memanggil
+ * createExclusiveCronTask langsung tanpa lock).
+ */
+let cronLeadershipActive = true;
+let cronWorkersRegistered = false;let standbyRetryTimer: NodeJS.Timeout | null = null;
+let standbyAlertTimer: NodeJS.Timeout | null = null;
+let leaseLossBound = false;
+let runnerHeartbeatTimer: NodeJS.Timeout | null = null;
+let runnerHeartbeatMs = 30_000;
+
+/** Kontrak minimal lock yang dibutuhkan (memungkinkan injeksi pada unit test). */
+export interface CronLockLike {
+  tryAcquireLock(): Promise<boolean>;
+  isLeader?(): boolean;
+  onLeaseLost?(listener: () => void): unknown;
+}
+
+export function isCronLeadershipActive(): boolean {
+  return cronLeadershipActive;
+}
+
+/** Helper test: kembalikan state modul ke kondisi awal. */
+export function resetCronLeadershipForTest(): void {
+  cronLeadershipActive = true;
+  cronWorkersRegistered = false;
+  leaseLossBound = false;
+  runnerHeartbeatMs = 30_000;
+  registrationFn = () => registerCronWorkers();
+  clearStandbyTimers();
+  stopRunnerHeartbeat();
+}
+
+/**
  * Membungkus task cron agar tidak berjalan tumpang tindih jika putaran sebelumnya belum selesai (Ar-007).
+ * Gerbang kepemimpinan: saat lease hilang, seluruh cron berhenti mengeksekusi
+ * (mencegah eksekusi ganda bersama leader baru) tanpa membongkar timer.
  */
 export function createExclusiveCronTask(name: string, fn: () => Promise<void> | void): () => Promise<void> {
   return async () => {
+    if (!cronLeadershipActive) return;
     if (inFlightCronTasks.has(name)) {
       recordCronSkip(name);
       console.warn(`[CRON MUTEX] Task '${name}' masih berjalan dari putaran sebelumnya. Melewatkan putaran ini.`);
@@ -75,27 +114,175 @@ export function trackIntervalStaggered(fn: () => Promise<void>, intervalMs: numb
   return starter;
 }
 
+export interface StartBackgroundCronsOptions {
+  /** Interval percobaan ulang saat standby (default env `CRON_LOCK_RETRY_MS` / 20 dtk). */
+  retryIntervalMs?: number;
+  /** Injeksi lock pada unit test. */
+  lock?: CronLockLike;
+  /** Injeksi registrasi cron pada unit test (default `registerCronWorkers`). */
+  registerWorkers?: () => void;
+  /** Interval denyut liveness leader (default env `CRON_RUNNER_HEARTBEAT_MS` / 30 dtk). */
+  runnerHeartbeatMs?: number;
+}
+
+let registrationFn: () => void = () => registerCronWorkers();
+
+export function isCronWorkersRegistered(): boolean {
+  return cronWorkersRegistered;
+}
+
+function resolveRetryIntervalMs(override?: number): number {
+  if (override && Number.isFinite(override) && override > 0) return override;
+  const parsed = parseInt(process.env.CRON_LOCK_RETRY_MS || '', 10);
+  return Number.isFinite(parsed) && parsed >= 1_000 ? parsed : 20_000;
+}
+
+function resolveRunnerHeartbeatMs(override?: number): number {
+  if (override && Number.isFinite(override) && override >= 5_000) return override;
+  const parsed = parseInt(process.env.CRON_RUNNER_HEARTBEAT_MS || '', 10);
+  return Number.isFinite(parsed) && parsed >= 5_000 ? parsed : 30_000;
+}
+
+function resolveStandbyAlertMs(): number {
+  const parsed = parseInt(process.env.CRON_STANDBY_ALERT_MS || '', 10);
+  return Number.isFinite(parsed) && parsed >= 10_000 ? parsed : 300_000;
+}
+
+function clearStandbyTimers(): void {
+  clearIntervalTracked(standbyRetryTimer);
+  standbyRetryTimer = null;
+  clearTimeoutTracked(standbyAlertTimer);
+  standbyAlertTimer = null;
+}
+
+/** Hentikan denyut leader (dipakai saat lease hilang agar /ready tidak hijau palsu). */
+function stopRunnerHeartbeat(): void {
+  clearIntervalTracked(runnerHeartbeatTimer);
+  runnerHeartbeatTimer = null;
+}
+
+function startRunnerHeartbeatIfNeeded(): void {
+  if (runnerHeartbeatTimer) return;
+  recordCronRunnerHeartbeat();
+  runnerHeartbeatTimer = trackInterval(() => recordCronRunnerHeartbeat(), runnerHeartbeatMs);
+  if ((runnerHeartbeatTimer as any).unref) (runnerHeartbeatTimer as any).unref();
+}
+
+/** Leader aktif: jalankan heartbeat liveness, rekonsiliasi, lalu daftarkan cron. */
+async function activateLeadership(reason: 'BOOT' | 'TAKEOVER'): Promise<void> {
+  cronLeadershipActive = true;
+  clearStandbyTimers();
+
+  if (cronWorkersRegistered) {
+    startRunnerHeartbeatIfNeeded();
+    console.log(`[CRON RUNNER] Lease diperoleh kembali (${reason}); cron lokal diaktifkan kembali.`);
+    return;
+  }
+
+  cronWorkersRegistered = true;
+
+  const reconciled = await reconcileStaleHeartbeatsOnLeaderBoot();
+  if (reconciled > 0) {
+    console.warn(
+      `[CRON RUNNER] ${reconciled} heartbeat job in-flight dari proses sebelumnya direkonsiliasi ke FAILED (tidak lagi memblokir readiness).`
+    );
+  }
+
+  startRunnerHeartbeatIfNeeded();
+
+  registrationFn();
+}
+
+/** Standby: coba ambil alih lease secara berkala + alert bila terlalu lama. */
+function enterStandby(lock: CronLockLike, retryIntervalMs: number): void {
+  cronLeadershipActive = false;
+  stopRunnerHeartbeat();
+  clearStandbyTimers();
+  console.log(
+    `🛡️ [CRON RUNNER] Standby mode: proses lain memegang lease. Mencoba ulang setiap ${Math.round(retryIntervalMs / 1000)} dtk.`
+  );
+
+  standbyRetryTimer = trackInterval(async () => {
+    if (cronLeadershipActive) return;
+    try {
+      const acquired = await lock.tryAcquireLock();
+      if (!acquired) return;
+      console.log(
+        '[CRON RUNNER] Berhasil mengambil alih lease setelah standby — mendaftarkan cron lokal.'
+      );
+      await activateLeadership('TAKEOVER');
+    } catch (err: any) {
+      console.warn('[CRON RUNNER] Percobaan ulang lease gagal:', err?.message || err);
+    }
+  }, retryIntervalMs);
+
+  standbyAlertTimer = trackTimeout(async () => {
+    if (cronLeadershipActive) return;
+    try {
+      const { alertService, AlertType, AlertSeverity } = await import('../services/alert.service');
+      await alertService.notifyAlert({
+        type: AlertType.CRON_LEADER_STANDBY,
+        severity: AlertSeverity.CRITICAL,
+        message:
+          'Worker hidup tetapi TIDAK memegang lease cron (standby) lebih dari batas waktu. ' +
+          'Seluruh cron/sweep berhenti berjalan. Periksa container worker lain atau baris cron_leases.',
+        metadata: { standbyAlertMs: resolveStandbyAlertMs() },
+      });
+    } catch (err: any) {
+      console.error('[CRON RUNNER] Gagal mengirim alert standby:', err?.message || err);
+    }
+  }, resolveStandbyAlertMs());
+}
+
+/** Saat lease hilang (diambil proses lain / heartbeat gagal), berhenti jadi leader. */
+function bindLeaseLoss(lock: CronLockLike, retryIntervalMs: number): void {
+  if (leaseLossBound || typeof lock.onLeaseLost !== 'function') return;
+  leaseLossBound = true;
+  lock.onLeaseLost(() => {
+    console.warn(
+      '[CRON RUNNER] Lease cron hilang — eksekusi cron lokal DIHENTIKAN agar tidak terjadi eksekusi ganda.'
+    );
+    enterStandby(lock, retryIntervalMs);
+  });
+}
+
 /**
  * Registrasi terpusat seluruh background cron, worker & sweeps operasional klinik.
  * Dipanggil oleh:
  * 1. src/app.ts (mode monolith / SEPARATE_WORKER !== 'true')
  * 2. src/worker.ts (mode separated worker / SEPARATE_WORKER === 'true')
+ *
+ * FONDASIONAL (insiden 2026-12-01): sebelumnya lease hanya dicoba SEKALI saat
+ * boot. Container worker yang restart <60 dtk (lease lama masih aktif) masuk
+ * standby dan TIDAK PERNAH mencoba lagi → zombie: container "Up", cron mati.
+ * Sekarang standby di-retry berkala sampai lease kedaluwarsa dan berhasil
+ * diambil alih.
  */
-export function startBackgroundCrons(): void {
-  // Task 5.4.1 / K-001: PostgreSQL Advisory Lock untuk Cron Leader
-  import('./cron-advisory-lock').then(async ({ cronAdvisoryLock }) => {
-    const isLeader = await cronAdvisoryLock.tryAcquireLock();
-    if (!isLeader) {
-      console.log('🛡️ [CRON RUNNER] Standby mode: proses lain memegang advisory lock. Lewati registrasi cron lokal.');
-      return;
-    }
-    registerCronWorkers();
-  }).catch((err) => {
-    console.warn('[CRON LOCK WARN] Gagal inisiasi lock:', err?.message);
-    if (process.env.NODE_ENV !== 'production') {
-      registerCronWorkers();
-    }
-  });
+export function startBackgroundCrons(options: StartBackgroundCronsOptions = {}): void {
+  const retryIntervalMs = resolveRetryIntervalMs(options.retryIntervalMs);
+  runnerHeartbeatMs = resolveRunnerHeartbeatMs(options.runnerHeartbeatMs);
+  if (options.registerWorkers) registrationFn = options.registerWorkers;
+  const lockPromise: Promise<CronLockLike> = options.lock
+    ? Promise.resolve(options.lock)
+    : import('./cron-advisory-lock').then(({ cronAdvisoryLock }) => cronAdvisoryLock as unknown as CronLockLike);
+
+  lockPromise
+    .then(async (lock) => {
+      bindLeaseLoss(lock, retryIntervalMs);
+      const isLeader = await lock.tryAcquireLock();
+      if (!isLeader) {
+        enterStandby(lock, retryIntervalMs);
+        return;
+      }
+      await activateLeadership('BOOT');
+    })
+    .catch((err) => {
+      console.warn('[CRON LOCK WARN] Gagal inisiasi lock:', err?.message);
+      if (process.env.NODE_ENV !== 'production') {
+        cronLeadershipActive = true;
+        registerCronWorkers();
+      }
+    });
 }
 
 export function registerCronWorkers(): void {
