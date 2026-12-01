@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { formatWhatsAppIdentity } from '../../utils/whatsappIdentity';
 import {
   MessageSquare,
   AlertTriangle,
@@ -680,7 +681,7 @@ export const LiveChatThreadList: React.FC<LiveChatThreadListProps> = ({
                           )}
                           <span className="truncate">{chatName}</span>
                           <span className="text-[10px] text-ink-2 font-normal flex-shrink-0">
-                            ({chat.customerPhone || 'Unknown'})
+                            ({formatWhatsAppIdentity(chat.customerPhone)})
                           </span>
                         </h4>
 

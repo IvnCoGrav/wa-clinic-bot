@@ -4,6 +4,17 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-01 - Fix: Label Kontak LID di LiveChat & Perbaikan Test Time-Bomb
+
+- **Konteks:** menindaklanjuti 48 chat LID berisi pesan yang dipertahankan dari insiden #383. Nomor LID (14–16 digit, bukan nomor HP) sebelumnya tampil mentah di LiveChat sehingga terlihat seperti nomor rusak.
+- **Perbaikan:**
+  1. Helper murni `packages/admin-dashboard/src/utils/whatsappIdentity.ts` (`isLikelyLidPhone`, `formatWhatsAppIdentity`) → chat LID ditampilkan sebagai `Kontak LID • <6 digit terakhir>`; nomor HP normal tidak berubah.
+  2. Dipakai di daftar thread, header percakapan, context menu pesan, dan subtitle modal customer LiveChat.
+  3. Test `tests/unit/dashboard-whatsapp-identity.test.ts` (6 kasus: 62 valid, LID 14/15/16 digit, suffix `@lid`, fallback).
+- **Perbaikan test time-bomb:** `tests/unit/reservation-series-address.test.ts` memakai tanggal fixture tetap `2026-12-01T09:00Z` yang sudah lewat → `PAST_SESSION_DATE`. Diganti tanggal relatif (H+1/H+2) agar tidak kedaluwarsa.
+- **Runbook:** `docs/plans/PLAN_UPGRADE_WAHA_2026-12-01.md` (staging 24 jam, 2-step, backup volume, rollback).
+- **Verifikasi:** dashboard `npm run build` sukses; 9 test terarah hijau.
+
 #### 2026-12-01 - Fix: Ketahanan Sinkronisasi WAHA — Anti Customer LID Palsu, Guard Chat Kosong, Alarm Inbound-Silence & Toleransi Drift LiveChat
 
 - **Konteks (insiden live 2026-12-01):** sesi WAHA `WORKING` dan outbound tetap jalan, tetapi **inbound berhenti pukul 13:23 WIB** tanpa notifikasi. Pemicu berlapis: `WAHA_NOWEB_WA_VERSION_FORCE=true` (versi WA Web lama) → disconnect 07:18 & stuck `STARTING`, lalu burst `Bad MAC`/`No matching sessions` pukul 13:20 merusak kunci Signal perangkat. Restart sesi & recreate container tidak menyembuhkan; **re-pair QR** (identitas + kunci baru) memulihkan inbound. Setelah itu `sync-full` mengimpor 959/961 chat (371 pesan), tetapi memunculkan efek samping data.

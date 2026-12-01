@@ -14,7 +14,7 @@ tidak disalahartikan sebagai bug dari perubahan terbaru.
   4. Tidak ada alarm inbound-silence saat sesi `WORKING`; `sync-health` memakai kesetaraan persis `last_message_at` vs `MAX(created_at)` sehingga drift detik menandai tidak sehat.
 - **Perbaikan (source):** `src/domain/waha-chat-identity.ts` (LID tak terpetakan = skip), guard chat tanpa pesan valid di dua jalur sync, `src/domain/waha-inbound-silence.ts` + `WAHA_INBOUND_SILENCE` (tenant-aware, default 60 menit, hanya saat jam operasional & outbound aktif), setelan `Tenant.settings.wahaMonitor.inboundSilenceMinutes`, toleransi drift 60 detik.
 - **Tindakan data:** 190 customer/conversation kosong dihapus dengan backup `_backup_lid_junk_customers_20261201` & `_backup_lid_junk_conversations_20261201`; 48 LID berisi 51 pesan dipertahankan (tidak ada mapping PN).
-- **Sisa pekerjaan:** (a) deploy kode + verifikasi alarm, (b) label UI untuk chat LID agar tidak tampil seperti nomor rusak, (c) upgrade WAHA ≥2026.8.1 + `auto-web` (staging) agar tidak mem-pin versi manual, (d) alarm decrypt-burst belum bisa dideteksi dari app (hanya inbound-silence).
+- **Sisa pekerjaan:** (a) deploy kode + verifikasi alarm, (b) upgrade WAHA ≥2026.8.1 + `auto-web` (staging) agar tidak mem-pin versi manual (runbook: `docs/plans/PLAN_UPGRADE_WAHA_2026-12-01.md`), (c) alarm decrypt-burst belum bisa dideteksi dari app (hanya inbound-silence). Label UI chat LID sudah dikerjakan (`utils/whatsappIdentity.ts`).
 - **Bukti:** `logs/waha-forensic-2026-12-01.log`, `docs/plans/PLAN_PEMULIHAN_WAHA_LIVECHAT_2026-12-01.md`, test `tests/unit/waha-chat-identity.test.ts`, `tests/unit/waha-inbound-silence.test.ts`, `tests/unit/waha-monitor-settings.test.ts`.
 
 

@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { formatWhatsAppIdentity } from '../../utils/whatsappIdentity';
 import {
   MessageSquare,
   AlertTriangle,
@@ -366,7 +367,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                           </h3>
                           <div className="flex items-center space-x-1.5 mt-1 flex-wrap gap-y-1">
                             <p className="text-[11px] text-ink-2 font-mono leading-none">
-                              {selectedChat.customerPhone || 'Unknown'}
+                              {formatWhatsAppIdentity(selectedChat.customerPhone)}
                             </p>
 
                             <StaffOwnershipBadge ownership={selectedChat.staffOwnership} />
