@@ -5,8 +5,11 @@
 > Dilarang menyerap seluruh file sejarah 1,1 MB ke context window LLM.
 > Regenerate ulang index setiap entri baru: `node scripts/make-changelog-index.mjs --write`.
 
-Total entri terindeks: 719
+Total entri terindeks: 722
 
+- 2026-12-02 | Fix: Upgrade WAHA NOWEB ke `2026.11.1` + `auto-web` (Atasi Loop `Stream Errored (ack)` #23
+- 2026-12-01 | Fix: Label Kontak LID di LiveChat & Perbaikan Test Time-Bomb
+- 2026-12-01 | Fix: Ketahanan Sinkronisasi WAHA — Anti Customer LID Palsu, Guard Chat Kosong, Alarm Inbou
 - 2026-12-01 | Fix: Integritas Timestamp Catch-Up WAHA/WABA, Monotonisitas Urutan LiveChat & Skrip Backfi
 - 2026-12-01 | Fix: Ketahanan Cron Leader, Readiness, Alert WAHA & Backup V2 (Insiden Live 2026-12-01)
 - 2026-11-29 | Feat: Peningkatan Visualisasi Baseline Overview, Switcher Metrik & Profil Kepadatan Harian

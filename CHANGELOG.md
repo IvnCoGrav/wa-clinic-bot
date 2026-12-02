@@ -4,6 +4,16 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-02 - Fix: Upgrade WAHA NOWEB ke `2026.11.1` + `auto-web` (Atasi Loop `Stream Errored (ack)` #2346 & Inbound Mati)
+
+- **Konteks:** Insiden `WAHA_INBOUND_SILENCE` kembali berulang pada 2026-12-02 (inbound berhenti sejak ±10:24 WIB hingga 18:38 WIB / 472+ menit sunyi, `presence: "offline"`, pesan uji `6288235780925` masuk di WhatsApp Web tetapi tidak masuk WAHA/LiveChat, sedangkan outbound normal).
+- **Akar masalah:** Bug upstream `devlikeapro/waha#2346` / `WhiskeySockets/Baileys#2858` pada image `noweb-2026.7.2`: WhatsApp mulai menggulirkan top-level `<status>` stanza per akun yang tidak memiliki handler `ack` di Baileys lama → server WhatsApp menahan antrean inbound dan memutus koneksi tepat setiap 50 menit (`Error: Stream Errored (ack)` pada `ack class="status"`), membuat sesi tetap `WORKING` namun tuli inbound meski baru re-pair QR.
+- **Perbaikan:**
+  1. Upgrade image WAHA di `docker-compose.yml` dari `devlikeapro/waha:noweb-2026.7.2` ke `devlikeapro/waha:noweb-2026.11.1@sha256:64aa714ae0c25441e2e94f2bcc91ad2174656c5598d7861be4052c9fe5b53022` (rilis resmi 2026-12-02 yang menutup `#2346` dengan handler `CB:status` & proto `2.3000.1056179073`).
+  2. Mengaktifkan `WAHA_NOWEB_WA_VERSION=auto-web` (`WAHA_NOWEB_WA_VERSION_FORCE=false`) di `docker-compose.yml` dan `.env` live server (efektif fetch versi `2.3000.1056908692`).
+  3. Update test guard `tests/unit/f7-image-digest-pinning.test.ts` agar memvalidasi tag `noweb-2026.11.1` beserta digest sha256.
+- **Verifikasi Live Server (2026-12-02 ~18:38 WIB):** Backup `.env` & volume `waha_sessions` (9,2 MB) + prune 7,97 GB Docker build cache (disk `/` 96% → 90%); recreate **hanya container `waha`** tanpa scan ulang QR → `status: WORKING`, `presence: online`, **95 pesan inbound** tertunda (10:25–18:22 WIB, termasuk pesan uji `6288235780925`) langsung masuk LiveChat dengan timestamp asli (`drift_over_60s = 0`). Test lokal `tests/unit/f7-image-digest-pinning.test.ts` lulus (6/6).
+
 #### 2026-12-01 - Fix: Label Kontak LID di LiveChat & Perbaikan Test Time-Bomb
 
 - **Konteks:** menindaklanjuti 48 chat LID berisi pesan yang dipertahankan dari insiden #383. Nomor LID (14–16 digit, bukan nomor HP) sebelumnya tampil mentah di LiveChat sehingga terlihat seperti nomor rusak.
