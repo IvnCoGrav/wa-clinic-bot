@@ -233,3 +233,128 @@ export function buildStaffTimelineGroups(params: {
 
   return groups;
 }
+
+export interface DayGridEvent {
+  id: string;
+  staffId: string | null;
+  staffName: string;
+  customerName: string;
+  treatmentLabel: string;
+  status: string;
+  startMin: number;
+  endMin: number;
+  startLabel: string;
+  endLabel: string;
+  laneIndex: number;
+  laneCount: number;
+  raw: TimelineReservationInput;
+}
+
+/**
+ * Susun event untuk tampilan jadwal harian vertikal (dengan pembagian kolom
+ * side-by-side otomatis bila ada jadwal yang bertumpuk waktunya).
+ */
+export function buildDayGridEvents(params: {
+  reservations: TimelineReservationInput[];
+  staffList: TimelineStaffInput[];
+  dateKey: string;
+  gridStartHour?: number;
+  gridEndHour?: number;
+}): DayGridEvent[] {
+  const {
+    reservations,
+    staffList,
+    dateKey,
+    gridStartHour = 6,
+    gridEndHour = 22,
+  } = params;
+
+  const gridStartMin = gridStartHour * 60;
+  const gridEndMin = gridEndHour * 60;
+
+  const staffNameMap = new Map<string, string>();
+  for (const s of staffList) staffNameMap.set(s.id, s.name);
+
+  const rawEvents: Array<Omit<DayGridEvent, 'laneIndex' | 'laneCount'>> = [];
+
+  for (const res of reservations) {
+    if (!res.booking_date) continue;
+    const status = String(res.status || '').toLowerCase();
+    if (IGNORED_STATUSES.has(status)) continue;
+    if (getWibDateKey(res.booking_date) !== dateKey) continue;
+
+    const { hours, minutes } = getWibHoursAndMinutes(res.booking_date);
+    const startMin = hours * 60 + minutes;
+    const durationMin = resolveReservationDuration(res);
+    const endMin = startMin + durationMin;
+
+    const clampedStart = Math.max(gridStartMin, startMin);
+    const clampedEnd = Math.min(gridEndMin, Math.max(clampedStart + 15, endMin));
+    if (clampedEnd <= gridStartMin || clampedStart >= gridEndMin) continue;
+
+    const staffId = res.assigned_staff_id || res.assigned_staff?.id || null;
+    const staffName =
+      res.assigned_staff?.name ||
+      (staffId ? staffNameMap.get(staffId) : null) ||
+      'Belum Assign';
+
+    const rawCustomerName = res.customer?.name || res.customer_name || 'Pasien';
+    const treatmentLabel =
+      cleanTreatmentDetailForDisplay(res.treatment_detail, res.category) ||
+      res.treatment_detail ||
+      'Treatment';
+
+    rawEvents.push({
+      id: res.id,
+      staffId,
+      staffName,
+      customerName: rawCustomerName.trim(),
+      treatmentLabel,
+      status,
+      startMin: clampedStart,
+      endMin: clampedEnd,
+      startLabel: formatMinutesLabel(startMin),
+      endLabel: formatMinutesLabel(endMin),
+      raw: res,
+    });
+  }
+
+  rawEvents.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+
+  // Kelompokkan cluster tumpang-tindih agar tiap cluster punya `laneCount` sendiri
+  const result: DayGridEvent[] = [];
+  let cluster: Array<Omit<DayGridEvent, 'laneIndex' | 'laneCount'>> = [];
+  let clusterMaxEnd = -1;
+
+  const flushCluster = () => {
+    if (cluster.length === 0) return;
+    const laneEnds: number[] = [];
+    const assigned = cluster.map((ev) => {
+      let lane = laneEnds.findIndex((end) => end <= ev.startMin);
+      if (lane === -1) {
+        lane = laneEnds.length;
+        laneEnds.push(ev.endMin);
+      } else {
+        laneEnds[lane] = ev.endMin;
+      }
+      return { ...ev, laneIndex: lane };
+    });
+    const laneCount = Math.max(1, laneEnds.length);
+    for (const item of assigned) {
+      result.push({ ...item, laneCount });
+    }
+    cluster = [];
+    clusterMaxEnd = -1;
+  };
+
+  for (const ev of rawEvents) {
+    if (cluster.length > 0 && ev.startMin >= clusterMaxEnd) {
+      flushCluster();
+    }
+    cluster.push(ev);
+    clusterMaxEnd = Math.max(clusterMaxEnd, ev.endMin);
+  }
+  flushCluster();
+
+  return result;
+}

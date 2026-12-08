@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildStaffTimelineGroups } from '../../packages/admin-dashboard/src/utils/staffTimeline';
+import { buildStaffTimelineGroups, buildDayGridEvents } from '../../packages/admin-dashboard/src/utils/staffTimeline';
 
 describe('buildStaffTimelineGroups', () => {
   const staffList = [
@@ -157,5 +157,68 @@ describe('buildStaffTimelineGroups', () => {
     expect(unassigned).toBeDefined();
     expect(unassigned.items).toHaveLength(1);
     expect(unassigned.items[0].id).toBe('res-unassigned');
+  });
+});
+
+describe('buildDayGridEvents', () => {
+  const staffList = [
+    { id: 'staff-1', name: 'Bidan Ayu' },
+    { id: 'staff-2', name: 'Bidan Sari' },
+  ];
+
+  it('membagi lane side-by-side untuk jadwal bersamaan dan full-width untuk jadwal tunggal', () => {
+    const events = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations: [
+        {
+          id: 'e1',
+          booking_date: '2026-12-08T09:00:00+07:00',
+          status: 'confirmed',
+          assigned_staff_id: 'staff-1',
+          duration_minutes: 60,
+          treatment_detail: 'Pijat Bayi',
+          customer: { name: 'Bunda A' },
+        },
+        {
+          id: 'e2',
+          booking_date: '2026-12-08T09:30:00+07:00',
+          status: 'en_route',
+          assigned_staff_id: 'staff-2',
+          duration_minutes: 60,
+          treatment_detail: 'Laktasi',
+          customer: { name: 'Bunda B' },
+        },
+        {
+          id: 'e3',
+          booking_date: '2026-12-08T13:00:00+07:00',
+          status: 'confirmed',
+          assigned_staff_id: 'staff-1',
+          duration_minutes: 60,
+          treatment_detail: 'Solo',
+          customer: { name: 'Bunda C' },
+        },
+        {
+          id: 'e-cancel',
+          booking_date: '2026-12-08T09:00:00+07:00',
+          status: 'cancelled',
+          assigned_staff_id: 'staff-1',
+          duration_minutes: 60,
+          treatment_detail: 'Batal',
+        },
+      ],
+    });
+
+    expect(events).toHaveLength(3);
+    const e1 = events.find((e) => e.id === 'e1')!;
+    const e2 = events.find((e) => e.id === 'e2')!;
+    const e3 = events.find((e) => e.id === 'e3')!;
+
+    expect(e1.laneCount).toBe(2);
+    expect(e2.laneCount).toBe(2);
+    expect(e1.laneIndex).not.toBe(e2.laneIndex);
+
+    expect(e3.laneCount).toBe(1);
+    expect(e3.laneIndex).toBe(0);
   });
 });
