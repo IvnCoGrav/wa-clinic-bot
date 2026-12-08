@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Calendar, MessageSquare, PanelRightClose, User, type LucideIcon } from 'lucide-react';
 import { EmptyState } from '../ui/StateViews';
 import { CustomerAvatar } from '../common/CustomerAvatar';
@@ -41,6 +41,7 @@ export interface LiveChatRightSidebarProps {
   onViewProofModal: (r: any) => void;
   onRefreshFollowUp: () => Promise<void>;
   staffList: TimelineStaffInput[];
+  timelineRefreshKey?: number;
   // Radar OTW Bidan (tampil saat ada perjalanan aktif)
   dispatchTrip: DispatchTripData | null;
   dispatchLoading: boolean;
@@ -71,6 +72,7 @@ export const LiveChatRightSidebar: React.FC<LiveChatRightSidebarProps> = ({
   onViewProofModal,
   onRefreshFollowUp,
   staffList,
+  timelineRefreshKey = 0,
   dispatchTrip,
   dispatchLoading,
   dispatchLocationSource,
@@ -85,6 +87,16 @@ export const LiveChatRightSidebar: React.FC<LiveChatRightSidebarProps> = ({
     !['completed', 'cancelled', 'rejected'].includes(String(dispatchTrip.status || ''));
 
   const activeTabDef = SIDEBAR_TABS.find((t) => t.id === activeTab) || SIDEBAR_TABS[0];
+
+  // Keep-alive Tab Timeline: sekali dibuka, tetap ter-mount agar pindah tab instan 0ms
+  const [hasOpenedTimeline, setHasOpenedTimeline] = useState<boolean>(
+    () => isOpen && activeTab === 'timeline'
+  );
+  useEffect(() => {
+    if (isOpen && activeTab === 'timeline') {
+      setHasOpenedTimeline(true);
+    }
+  }, [isOpen, activeTab]);
 
   const handleRailClick = (tabId: RightSidebarTab) => {
     if (!isOpen) {
@@ -142,57 +154,57 @@ export const LiveChatRightSidebar: React.FC<LiveChatRightSidebarProps> = ({
             </div>
           )}
 
-          {/* Body Tool Aktif */}
-          {activeTab === 'customer' ? (
-            <div className="flex-1 overflow-y-auto min-h-0">
-              {selectedChat ? (
-                <>
-                  <div className="px-3 pt-3 pb-2 border-b border-divider flex items-center gap-2.5">
-                    <CustomerAvatar
-                      src={customerDetailData?.profile_picture_url || selectedChat.customerProfilePictureUrl}
-                      name={customerDetailData?.name || selectedChat.customerName}
-                      phone={customerDetailData?.phone || selectedChat.customerPhone}
-                      size="md"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-ink truncate">
-                        {customerDetailData?.name || selectedChat.customerName || 'Customer'}
-                      </p>
-                      <p className="text-[11px] text-ink-3 font-mono truncate">
-                        {formatWhatsAppIdentity(customerDetailData?.phone || selectedChat.customerPhone, '-')}
-                      </p>
-                    </div>
+          {/* Body Tool Aktif (keep-alive untuk Timeline setelah pertama dibuka) */}
+          <div className={activeTab === 'customer' ? 'flex-1 overflow-y-auto min-h-0' : 'hidden'}>
+            {selectedChat ? (
+              <>
+                <div className="px-3 pt-3 pb-2 border-b border-divider flex items-center gap-2.5">
+                  <CustomerAvatar
+                    src={customerDetailData?.profile_picture_url || selectedChat.customerProfilePictureUrl}
+                    name={customerDetailData?.name || selectedChat.customerName}
+                    phone={customerDetailData?.phone || selectedChat.customerPhone}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-ink truncate">
+                      {customerDetailData?.name || selectedChat.customerName || 'Customer'}
+                    </p>
+                    <p className="text-[11px] text-ink-3 font-mono truncate">
+                      {formatWhatsAppIdentity(customerDetailData?.phone || selectedChat.customerPhone, '-')}
+                    </p>
                   </div>
-                  <CustomerDetailPanel
-                    compact
-                    showInlineActions
-                    customerDetailData={customerDetailData}
-                    selectedChat={selectedChat}
-                    customerDetailLoading={customerDetailLoading}
-                    savedAddressCount={savedAddressCount}
-                    onOpenAddressBook={onOpenAddressBook}
-                    onEditProfile={onEditProfile}
-                    onSelectReservation={onSelectReservation}
-                    onViewProofModal={onViewProofModal}
-                    onRefreshFollowUp={onRefreshFollowUp}
-                  />
-                </>
-              ) : (
-                <div className="p-4">
-                  <EmptyState
-                    icon={<MessageSquare size={22} />}
-                    title="Belum ada chat dipilih"
-                    description="Pilih percakapan di daftar kiri untuk melihat detail customer aktif."
-                  />
                 </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex-1 min-h-0 flex flex-col">
+                <CustomerDetailPanel
+                  compact
+                  showInlineActions
+                  customerDetailData={customerDetailData}
+                  selectedChat={selectedChat}
+                  customerDetailLoading={customerDetailLoading}
+                  savedAddressCount={savedAddressCount}
+                  onOpenAddressBook={onOpenAddressBook}
+                  onEditProfile={onEditProfile}
+                  onSelectReservation={onSelectReservation}
+                  onViewProofModal={onViewProofModal}
+                  onRefreshFollowUp={onRefreshFollowUp}
+                />
+              </>
+            ) : (
+              <div className="p-4">
+                <EmptyState
+                  icon={<MessageSquare size={22} />}
+                  title="Belum ada chat dipilih"
+                  description="Pilih percakapan di daftar kiri untuk melihat detail customer aktif."
+                />
+              </div>
+            )}
+          </div>
+          {hasOpenedTimeline && (
+            <div className={activeTab === 'timeline' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
               <LiveChatStaffTimelineTab
                 isActive={isOpen && activeTab === 'timeline'}
                 staffList={staffList}
                 onSelectReservation={onSelectReservation}
+                refreshKey={timelineRefreshKey}
               />
             </div>
           )}

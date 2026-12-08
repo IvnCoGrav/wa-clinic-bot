@@ -70,6 +70,18 @@ export const LiveChatMonitor: React.FC = () => {
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 1024px)').matches : true
   );
+  const [isXlDesktop, setIsXlDesktop] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 1280px)').matches : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const onChange = (e: MediaQueryListEvent) => setIsXlDesktop(e.matches);
+    setIsXlDesktop(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   // Desktop Right Sidebar (Customer Detail & Timeline Bidan)
   const [rightSidebarOpen, setRightSidebarOpen] = useState<boolean>(() => {
@@ -363,6 +375,7 @@ export const LiveChatMonitor: React.FC = () => {
     dispatchReservationId,
     loadDispatchTrip,
     dispatchLocationSource,
+    timelineRefreshKey,
   } = reservations;
 
   // Auto-sync detail customer saat sidebar kanan desktop terbuka pada tab Customer
@@ -1121,7 +1134,15 @@ export const LiveChatMonitor: React.FC = () => {
             handleDeepSearchInHistory={handleDeepSearchInHistory}
             highlightedMsgId={highlightedMsgId}
             handleBackToList={handleBackToList}
-            handleOpenCustomerDetail={handleOpenCustomerDetail}
+            handleOpenCustomerDetail={(chat) => {
+              if (isXlDesktop) {
+                handleChangeRightSidebarTab('customer');
+                setRightSidebarOpen(true);
+                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch {}
+                return;
+              }
+              void handleOpenCustomerDetail(chat);
+            }}
             handleToggleLabel={handleToggleLabel}
             allLabels={allLabels}
             togglingLabelId={togglingLabelId}
@@ -1182,7 +1203,15 @@ export const LiveChatMonitor: React.FC = () => {
             handleImageFile={handleImageFile}
             handleRemoveSelectedImage={handleRemoveSelectedImage}
             handleGenerateAiDraft={handleGenerateAiDraft}
-            setShowDailyScheduleModal={setShowDailyScheduleModal}
+            setShowDailyScheduleModal={(show) => {
+              if (isXlDesktop && show) {
+                handleChangeRightSidebarTab('timeline');
+                setRightSidebarOpen(true);
+                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch {}
+                return;
+              }
+              setShowDailyScheduleModal(show);
+            }}
             handleGenerateActiveReservationInvoice={handleGenerateActiveReservationInvoice}
             scrollToBottom={scrollToBottom}
           />
@@ -1205,12 +1234,10 @@ export const LiveChatMonitor: React.FC = () => {
             onSelectReservation={(r) => handleOpenReservationDetail(r.id)}
             onViewProofModal={(r) => setProofModalReservation(r)}
             onRefreshFollowUp={async () => {
-              const cid = customerDetailData?.id || selectedChat?.customerId;
-              if (!cid) return;
-              const res = await apiRequest(`/api/admin/customers/${cid}`);
-              if (res?.data) setCustomerDetailData(res.data);
+              if (selectedChat) await loadCustomerDetail(selectedChat);
             }}
             staffList={reservationStaffList}
+            timelineRefreshKey={timelineRefreshKey}
             dispatchTrip={dispatchTrip}
             dispatchLoading={dispatchLoading}
             dispatchLocationSource={dispatchLocationSource}

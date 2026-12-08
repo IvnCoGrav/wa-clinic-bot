@@ -26,6 +26,8 @@ export interface LiveChatStaffTimelineTabProps {
   onSelectReservation: (res: any) => void;
   /** Aktifkan fetch hanya saat tab Timeline terbuka (lazy-load). */
   isActive: boolean;
+  /** Pemicu background refresh otomatis saat ada event reservasi baru/diubah (SSE/lokal). */
+  refreshKey?: number;
 }
 
 const HOUR_HEIGHT = 52; // px per jam (padat namun terbaca di sidebar 320px)
@@ -45,6 +47,7 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
   staffList,
   onSelectReservation,
   isActive,
+  refreshKey = 0,
 }) => {
   const todayKey = getTodayWibDateKey();
   const [dateKey, setDateKey] = useState<string>(todayKey);
@@ -93,8 +96,8 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
   }, [hasLoadedSettings]);
 
   const loadReservations = useCallback(
-    async (targetDate: string, signal?: AbortSignal) => {
-      setLoading(true);
+    async (targetDate: string, signal?: AbortSignal, silent = false) => {
+      if (!silent) setLoading(true);
       setError(null);
       try {
         const res: any = await apiRequest(
@@ -105,22 +108,27 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
         setReservations(Array.isArray(list) ? list : []);
       } catch (err: any) {
         if (signal?.aborted) return;
-        setError(err?.message || 'Gagal memuat jadwal bidan.');
-        setReservations([]);
+        if (!silent) {
+          setError(err?.message || 'Gagal memuat jadwal bidan.');
+          setReservations([]);
+        }
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal?.aborted && !silent) setLoading(false);
       }
     },
     []
   );
 
+  const prevDateRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isActive) return;
     const controller = new AbortController();
+    const isSameDateSilent = prevDateRef.current === dateKey && reservations.length > 0;
+    prevDateRef.current = dateKey;
     void loadOperationalHours();
-    void loadReservations(dateKey, controller.signal);
+    void loadReservations(dateKey, controller.signal, isSameDateSilent);
     return () => controller.abort();
-  }, [isActive, dateKey, loadOperationalHours, loadReservations]);
+  }, [isActive, dateKey, refreshKey, loadOperationalHours, loadReservations]);
 
   // Auto-scroll ke garis waktu sekarang saat tab aktif & melihat hari ini
   useEffect(() => {

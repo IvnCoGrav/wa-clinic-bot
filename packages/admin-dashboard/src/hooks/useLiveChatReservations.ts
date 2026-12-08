@@ -75,6 +75,7 @@ export function useLiveChatReservations({
   const [customerDetailData, setCustomerDetailData] = useState<any>(null);
   const [addrBookCustomer, setAddrBookCustomer] = useState<{ id: string; name?: string } | null>(null);
   const [savedAddressCount, setSavedAddressCount] = useState<number>(0);
+  const [timelineRefreshKey, setTimelineRefreshKey] = useState<number>(0);
 
   // Cache address count bila customer aktif berganti (Fase 3, Micro-Task 3.1)
   useEffect(() => {
@@ -83,14 +84,21 @@ export function useLiveChatReservations({
       setSavedAddressCount(0);
       return;
     }
+    let cancelled = false;
     apiRequest<{ success: boolean; addresses: any[] }>(`/api/admin/customers/${cid}/addresses`)
       .then((res) => {
+        if (cancelled) return;
         if (res?.success && Array.isArray(res.addresses)) {
           setSavedAddressCount(res.addresses.length);
         }
       })
       // Gagal memuat alamat = anggap belum punya alamat tersimpan.
-      .catch(() => setSavedAddressCount(0));
+      .catch(() => {
+        if (!cancelled) setSavedAddressCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [customerDetailData?.id, selectedChat?.customerId]);
 
   const customerDetailRequestRef = useRef(0);
@@ -328,6 +336,7 @@ export function useLiveChatReservations({
   };
 
   const handleReservationUpdate = async (deletedReservationId?: string) => {
+    setTimelineRefreshKey((k) => k + 1);
     const targetChat = selectedChat;
     const targetCustomerId = targetChat?.customerId || null;
     if (targetCustomerId) {
@@ -731,5 +740,6 @@ export function useLiveChatReservations({
     dispatchReservationId,
     loadDispatchTrip,
     dispatchLocationSource,
+    timelineRefreshKey,
   };
 }
