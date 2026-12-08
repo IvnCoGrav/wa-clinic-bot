@@ -68,7 +68,7 @@ export class LiveChatService {
     mode: 'all' | 'real' | 'sandbox' = 'all',
     search?: string,
     label?: string,
-    filter: 'all' | 'unread' | 'reservation' = 'all',
+    filter: 'all' | 'unread' | 'reservation' | 'staff' = 'all',
     staffId?: string
   ): Promise<{ items: LiveChatConversationItem[]; hasMore: boolean; total: number }> {
     const { items: conversations, hasMore, total } = await conversationService.listConversations(tenantId, take, offset, mode, search, label as any, filter, staffId);
@@ -770,50 +770,54 @@ export class LiveChatService {
       } catch (_) {}
     }
 
-    // Background enrichment jika pesan admin mengandung jarak / ongkir / info lokasi
-    try {
-      const { humanBackgroundEnrichmentService } = await import('./human-background-enrichment.service');
-      humanBackgroundEnrichmentService.enrichFromAdminOutboundAsync(content, customer.id, tenantId);
-    } catch (_) {}
+    const isInternalStaffCustomer = Boolean((customer as any)?.is_internal_staff);
 
-    // Auto-capture reservasi & alamat jika pesan admin adalah rincian invoice/reservasi
-    try {
-      const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');
-      if (isReservationFormMessage(content, { tenantId })) {
-        const parseResult = parseReservationText(content);
-        if (parseResult.success && parseResult.reservation) {
-          const parsed = parseResult.reservation;
-          const { upsertReservationForm } = await import('./reservation-lifecycle.service');
-          await upsertReservationForm({
-            tenantId,
-            customerId: customer.id,
-            chatId: `${customer.phone}@c.us`,
-            treatmentCategory: parsed.treatmentCategory,
-            treatmentDetail: parsed.treatmentDetail,
-            bookingDate: parsed.bookingDate,
-            rawText: content,
-            purchaseValue: parsed.payment?.totalPrice || parsed.payment?.treatmentPrice || undefined,
-            babies: parsed.babies || [],
-            customerName: parsed.name,
-            kecamatan: parsed.kec,
-            kota: parsed.kota,
-            kelurahan: undefined,
-            address: parsed.address?.trim() || undefined,
-            source: 'ADMIN_OUTBOUND_AUTO_CAPTURE',
-          }).catch((err) => console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE UPSERT WARN]', err?.message || err));
+    // Background enrichment jika pesan admin mengandung jarak / ongkir / info lokasi (skip staf internal)
+    if (!isInternalStaffCustomer) {
+      try {
+        const { humanBackgroundEnrichmentService } = await import('./human-background-enrichment.service');
+        humanBackgroundEnrichmentService.enrichFromAdminOutboundAsync(content, customer.id, tenantId);
+      } catch (_) {}
 
-          if (parsed.address?.trim()) {
-            const { customerService } = await import('./customer.service');
-            await customerService.updateCustomer(customer.id, {
-              address: parsed.address.trim(),
-              kecamatan: parsed.kec?.trim() || undefined,
-              kota: parsed.kota?.trim() || undefined,
-            }, tenantId).catch(() => {});
+      // Auto-capture reservasi & alamat jika pesan admin adalah rincian invoice/reservasi
+      try {
+        const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');
+        if (isReservationFormMessage(content, { tenantId })) {
+          const parseResult = parseReservationText(content);
+          if (parseResult.success && parseResult.reservation) {
+            const parsed = parseResult.reservation;
+            const { upsertReservationForm } = await import('./reservation-lifecycle.service');
+            await upsertReservationForm({
+              tenantId,
+              customerId: customer.id,
+              chatId: `${customer.phone}@c.us`,
+              treatmentCategory: parsed.treatmentCategory,
+              treatmentDetail: parsed.treatmentDetail,
+              bookingDate: parsed.bookingDate,
+              rawText: content,
+              purchaseValue: parsed.payment?.totalPrice || parsed.payment?.treatmentPrice || undefined,
+              babies: parsed.babies || [],
+              customerName: parsed.name,
+              kecamatan: parsed.kec,
+              kota: parsed.kota,
+              kelurahan: undefined,
+              address: parsed.address?.trim() || undefined,
+              source: 'ADMIN_OUTBOUND_AUTO_CAPTURE',
+            }).catch((err) => console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE UPSERT WARN]', err?.message || err));
+
+            if (parsed.address?.trim()) {
+              const { customerService } = await import('./customer.service');
+              await customerService.updateCustomer(customer.id, {
+                address: parsed.address.trim(),
+                kecamatan: parsed.kec?.trim() || undefined,
+                kota: parsed.kota?.trim() || undefined,
+              }, tenantId).catch(() => {});
+            }
           }
         }
+      } catch (adminCaptureErr: any) {
+        console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE ERROR]', adminCaptureErr?.message || adminCaptureErr);
       }
-    } catch (adminCaptureErr: any) {
-      console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE ERROR]', adminCaptureErr?.message || adminCaptureErr);
     }
 
     // Auto-escalation: balasan admin menandakan percakapan ditangani manusia.
@@ -833,7 +837,8 @@ export class LiveChatService {
     }
 
     // CAPI InitiateCheckout: jika pesan admin adalah form reservasi (teks mengandung
-    // format_checkout tenant), anggap user memulai checkout → fire event (fire-and-forget).
+    // format_checkout tenant), anggap user memulai checkout → fire event (fire-and-forget; skip staf internal).
+    if (!isInternalStaffCustomer) {
     try {
       const { getTenantCapiFormats, fireCapiEvent } = await import('./capi.service');
       const formats = await getTenantCapiFormats(tenantId);
@@ -856,6 +861,7 @@ export class LiveChatService {
       }
     } catch (capiErr) {
       console.warn('[CAPI] InitiateCheckout (admin form) skipped:', (capiErr as Error).message);
+    }
     }
 
     // Fase 1.2: catat clientTempId SUKSES → retry berikutnya (timeout sinyal) mengembalikan

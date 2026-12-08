@@ -133,10 +133,14 @@ export function classifyStaleInbound(input: StaleInboundInput): StaleInboundDeci
   return { stale: true, action: 'log_only', reason: 'stale', ageSeconds };
 }
 
-/** Cek bypass murni dari objek customer (flag kolom atau relasi label). */
+/** Cek bypass murni dari objek customer (staf internal, flag kolom, atau relasi label). */
 export function hasInboundBypassFlag(customer: unknown): boolean {
   if (!customer) return false;
-  return (customer as any).is_admin_labeled === true || hasBypassLabel(customer);
+  return (
+    (customer as any).is_internal_staff === true ||
+    (customer as any).is_admin_labeled === true ||
+    hasBypassLabel(customer)
+  );
 }
 
 /**

@@ -62,7 +62,7 @@ export async function checkDailyInvariants(tenantId: string = DEFAULT_TENANT_ID)
            SELECT c.id, c.ltv_cache, COALESCE(SUM(r.purchase_value), 0)::int AS sum_val
            FROM customers c
            LEFT JOIN reservations r ON r.customer_id = c.id AND r.status NOT IN ('cancelled', 'rejected', 'hold')
-           WHERE c.tenant_id = $1 AND c.is_sandbox_test = false
+           WHERE c.tenant_id = $1 AND c.is_sandbox_test = false AND c.is_internal_staff = false AND c.is_internal_staff = false
            GROUP BY c.id, c.ltv_cache
            HAVING c.ltv_cache != COALESCE(SUM(r.purchase_value), 0)
          ) t`,
@@ -121,7 +121,7 @@ export async function autoRepairLtvDrift(tenantId: string = DEFAULT_TENANT_ID): 
     `SELECT c.id, c.phone, COALESCE(c.name, 'Tanpa Nama') AS name, c.ltv_cache, COALESCE(SUM(r.purchase_value), 0)::int AS sum_val
      FROM customers c
      LEFT JOIN reservations r ON r.customer_id = c.id AND r.status NOT IN ('cancelled', 'rejected', 'hold')
-     WHERE c.tenant_id = $1 AND c.is_sandbox_test = false
+     WHERE c.tenant_id = $1 AND c.is_sandbox_test = false AND c.is_internal_staff = false
      GROUP BY c.id, c.phone, c.name, c.ltv_cache
      HAVING c.ltv_cache != COALESCE(SUM(r.purchase_value), 0)`,
     tenantId

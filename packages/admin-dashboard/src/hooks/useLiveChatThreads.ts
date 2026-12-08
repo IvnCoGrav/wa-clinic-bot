@@ -90,7 +90,10 @@ export function useLiveChatThreads({
       const labelParam = labelFilterRef.current !== 'all' ? `&label=${encodeURIComponent(labelFilterRef.current)}` : '';
       const backendMode = sourceFilterRef.current === 'sandbox' ? 'sandbox' : 'real';
       const activeSource = sourceFilterRef.current;
-      const filterParam = activeSource === 'unread' || activeSource === 'reservation' ? `&filter=${activeSource}` : '';
+      const filterParam =
+        activeSource === 'unread' || activeSource === 'reservation' || activeSource === 'staff'
+          ? `&filter=${activeSource}`
+          : '';
       const staffParam =
         activeSource === 'reservation' && reservationStaffFilterRef.current !== 'all'
           ? `&staffId=${encodeURIComponent(reservationStaffFilterRef.current)}`
@@ -105,7 +108,7 @@ export function useLiveChatThreads({
       if (reset) {
         const isSearchActive = !!(search && search.trim());
         const rawActive = !isSearchActive ? chatsRef.current.find((c) => c.conversationId === selectedIdRef.current) : null;
-        const canPreserveActive = activeSource === 'all' || activeSource === 'sandbox';
+        const canPreserveActive = activeSource === 'all' || activeSource === 'sandbox' || activeSource === 'staff';
         const currentActive = rawActive && canPreserveActive && shouldPreserveActiveChat(rawActive, sourceFilterRef.current as any) ? rawActive : null;
         const finalData = (currentActive && !data.some((c: LiveChatItem) => c.conversationId === currentActive.conversationId))
           ? [currentActive, ...data]

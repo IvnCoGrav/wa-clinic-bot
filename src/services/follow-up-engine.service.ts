@@ -244,6 +244,7 @@ export class FollowUpEngineService {
             status: { in: ['PENDING', 'QUEUED'] },
             OR: [
               { customer: { is_admin_labeled: true } },
+              { customer: { is_internal_staff: true } },
               { customer: { is_sandbox_test: true } },
               { customer: { status: 'blocked' } },
               { customer: { labels: { some: { label: { name: { in: [...BYPASS_LABEL_PRISMA_IN] as unknown as string[] } } } } } },
@@ -351,7 +352,7 @@ export class FollowUpEngineService {
           continue;
         }
 
-        if (fu.customer && (fu.customer.is_admin_labeled || hasBypassLabel(fu.customer))) {
+        if (fu.customer && (fu.customer.is_internal_staff || fu.customer.is_admin_labeled || hasBypassLabel(fu.customer))) {
           console.log(`[FollowUp Worker] FollowUp #${fu.id} is SKIPPED (Bypass contact label).`);
           await prisma.followUp.update({
             where: { id: fu.id },

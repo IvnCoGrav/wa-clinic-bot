@@ -127,14 +127,66 @@ export class CustomerService {
     }
   }
 
+  private static staffPhoneCache = new Map<string, { phones: Set<string>; expiresAt: number }>();
+  private static readonly STAFF_PHONE_CACHE_TTL_MS = 60_000;
+
+  /** Invalidate cache nomor staf per tenant (dipanggil saat CRUD Staff). */
+  public invalidateStaffPhoneCache(tenantId?: string): void {
+    if (tenantId) {
+      CustomerService.staffPhoneCache.delete(tenantId);
+    } else {
+      CustomerService.staffPhoneCache.clear();
+    }
+  }
+
   /**
-   * Menandai seluruh record customer yang nomornya cocok dengan nomor staf
-   * (tenant yang sama) sebagai `is_internal_staff` (koordinasi internal, bukan pelanggan).
-   * Normalisasi digit reuse `normalizePhoneToE164` — tanpa regex hafalan baru.
-   * Idempoten & best-effort (dipanggil saat staf dibuat).
+   * Cek deterministik apakah nomor HP termasuk staf aktif di tenant (cache 60s).
+   * Fail-open saat DB offline (termasuk unit test offline `tests/setup.ts`).
    */
-  public async markInternalStaffCustomer(
+  public async isStaffPhoneInTenant(
     phone: string,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): Promise<boolean> {
+    if (!phone) return false;
+    try {
+      const { normalizePhoneToE164 } = await import('./capi.service');
+      const target = normalizePhoneToE164(phone);
+      if (!target) return false;
+
+      const now = Date.now();
+      const cached = CustomerService.staffPhoneCache.get(tenantId);
+      if (cached && cached.expiresAt > now) {
+        return cached.phones.has(target);
+      }
+
+      const staffRows = await prisma.staff.findMany({
+        where: { tenant_id: tenantId, active: true },
+        select: { phone: true },
+      });
+      if (!Array.isArray(staffRows)) return false;
+
+      const phoneSet = new Set<string>();
+      for (const row of staffRows) {
+        const norm = normalizePhoneToE164(row?.phone || '');
+        if (norm) phoneSet.add(norm);
+      }
+      CustomerService.staffPhoneCache.set(tenantId, {
+        phones: phoneSet,
+        expiresAt: now + CustomerService.STAFF_PHONE_CACHE_TTL_MS,
+      });
+      return phoneSet.has(target);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Set atau cabut flag `is_internal_staff` pada record customer yang nomornya
+   * cocok (normalisasi E.164). Idempoten & best-effort.
+   */
+  public async syncInternalStaffCustomerFlag(
+    phone: string,
+    isInternalStaff: boolean,
     tenantId: string = DEFAULT_TENANT_ID
   ): Promise<void> {
     try {
@@ -142,7 +194,6 @@ export class CustomerService {
       const target = normalizePhoneToE164(phone);
       if (!target) return;
       const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
-      // Cari kandidat lalu bandingkan bentuk ternormalisasi (karena DB menyimpan beragam format).
       const candidates: any[] = [];
       try {
         const byNorm = await prisma.customer.findMany({
@@ -155,11 +206,60 @@ export class CustomerService {
       }
       for (const c of candidates) {
         if (normalizePhoneToE164(c?.phone || '') !== target) continue;
-        if (c.is_internal_staff) continue;
-        await repo.update(c.id, { is_internal_staff: true } as any, tenantId);
+        if (Boolean(c.is_internal_staff) === isInternalStaff) continue;
+        await repo.update(c.id, { is_internal_staff: isInternalStaff } as any, tenantId);
       }
     } catch (err: any) {
-      console.warn('[CustomerService] markInternalStaffCustomer error:', err?.message);
+      console.warn('[CustomerService] syncInternalStaffCustomerFlag error:', err?.message);
+    }
+  }
+
+  /**
+   * Menandai seluruh record customer yang nomornya cocok dengan nomor staf
+   * (tenant yang sama) sebagai `is_internal_staff` (koordinasi internal, bukan pelanggan).
+   * Normalisasi digit reuse `normalizePhoneToE164` — tanpa regex hafalan baru.
+   * Idempoten & best-effort (dipanggil saat staf dibuat).
+   */
+  public async markInternalStaffCustomer(
+    phone: string,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): Promise<void> {
+    await this.syncInternalStaffCustomerFlag(phone, true, tenantId);
+  }
+
+  /**
+   * Backfill idempoten seluruh staf aktif pada tenant ke `Customer.is_internal_staff`.
+   */
+  public async reconcileAllStaffCustomerFlags(
+    tenantId: string = DEFAULT_TENANT_ID
+  ): Promise<number> {
+    try {
+      const { normalizePhoneToE164 } = await import('./capi.service');
+      const staffRows = await prisma.staff.findMany({
+        where: { tenant_id: tenantId, active: true },
+        select: { phone: true },
+      });
+      if (!Array.isArray(staffRows) || staffRows.length === 0) return 0;
+      const staffSet = new Set(
+        staffRows.map((s) => normalizePhoneToE164(s?.phone || '')).filter(Boolean)
+      );
+      if (staffSet.size === 0) return 0;
+
+      const customers = await prisma.customer.findMany({
+        where: { tenant_id: tenantId, is_internal_staff: false },
+        select: { id: true, phone: true },
+      });
+      let updated = 0;
+      const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
+      for (const c of customers) {
+        if (staffSet.has(normalizePhoneToE164(c?.phone || ''))) {
+          await repo.update(c.id, { is_internal_staff: true } as any, tenantId);
+          updated++;
+        }
+      }
+      return updated;
+    } catch {
+      return 0;
     }
   }
 
@@ -211,6 +311,7 @@ export class CustomerService {
     // TIDAK ADA lagi pembuatan objek mock diam-diam saat DB mati di produksi.
     const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
     const isSandbox = isDummyOrTestContact(phone, name);
+    const isStaffPhone = await this.isStaffPhoneInTenant(phone, tenantId);
     // Gerbang SEAM TULIS (fondasional): nama mentah dari buku telepon WAHA /
     // pushname / booking SELALU dibersihkan dari noise toponimi sebelum persist.
     const safeName = sanitizeCustomerNameForStorage(name);
@@ -244,6 +345,7 @@ export class CustomerService {
           name_source: initialSource,
           whatsapp_push_name: rawPushName,
           is_sandbox_test: isSandbox,
+          is_internal_staff: isStaffPhone,
         });
         isNewlyCreated = true;
       } catch (createErr: any) {
@@ -258,7 +360,7 @@ export class CustomerService {
 
       // skipFollowUpScheduling: true saat dipanggil dari migration service
       // agar legacy customer tidak mendapat follow-up NO_PURCHASE yang tidak relevan.
-      if (isNewlyCreated && customer && !options?.skipFollowUpScheduling && !isSandbox && !customer.is_admin_labeled && !hasBypassLabel(customer)) {
+      if (isNewlyCreated && customer && !options?.skipFollowUpScheduling && !isSandbox && !isStaffPhone && !customer.is_internal_staff && !customer.is_admin_labeled && !hasBypassLabel(customer)) {
         try {
           const { followUpService } = await import('./follow-up.service');
           await followUpService.createNoPurchaseFollowUps(customer.id, tenantId);
@@ -270,6 +372,11 @@ export class CustomerService {
       // Otomatis sinkronkan flag jika nomor/nama terdeteksi dummy
       try {
         customer = await repo.update(customer.id, { is_sandbox_test: true }, tenantId);
+      } catch (_) {}
+    } else if (!customer.is_internal_staff && isStaffPhone) {
+      // Otomatis sinkronkan flag jika nomor terdaftar sebagai staf aktif
+      try {
+        customer = await repo.update(customer.id, { is_internal_staff: true } as any, tenantId);
       } catch (_) {}
     }
 
@@ -2396,7 +2503,7 @@ export class CustomerService {
 
     try {
       // SEC-AUDIT-14: customer yang di-arsipkan via /reset tidak muncul di daftar.
-      const where: any = { tenant_id: tenantId, is_sandbox_test: false, deleted_at: null };
+      const where: any = { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, deleted_at: null };
       if (mqlOnly || segment === 'mql') {
         where.is_mql = true;
       }
@@ -2470,15 +2577,15 @@ export class CustomerService {
       if (!stats) {
         try {
           const [totalCustomersCount, totalPurchasersCount, totalMqlCount, totalRevAgg] = await Promise.all([
-            prisma.customer.count({ where: { tenant_id: tenantId, is_sandbox_test: false } }),
+            prisma.customer.count({ where: { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false } }),
             prisma.customer.count({
-              where: { tenant_id: tenantId, is_sandbox_test: false, reservations: { some: { status: { notIn: ['cancelled', 'rejected'] } } } },
+              where: { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, reservations: { some: { status: { notIn: ['cancelled', 'rejected'] } } } },
             }),
             prisma.customer.count({
-              where: { tenant_id: tenantId, is_sandbox_test: false, is_mql: true },
+              where: { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, is_mql: true },
             }),
             prisma.reservation.aggregate({
-              where: { tenant_id: tenantId, status: { notIn: ['cancelled', 'rejected'] }, customer: { is_sandbox_test: false } },
+              where: { tenant_id: tenantId, status: { notIn: ['cancelled', 'rejected'] }, customer: { is_sandbox_test: false, is_internal_staff: false } },
               _sum: { purchase_value: true },
             }),
           ]);
@@ -2682,15 +2789,15 @@ export class CustomerService {
 
     try {
       const [totalCustomersCount, totalPurchasersCount, totalMqlCount, totalRevAgg] = await Promise.all([
-        prisma.customer.count({ where: { tenant_id: tenantId, is_sandbox_test: false } }),
+        prisma.customer.count({ where: { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false } }),
         prisma.customer.count({
-          where: { tenant_id: tenantId, is_sandbox_test: false, reservations: { some: { status: { notIn: ['cancelled', 'rejected'] } } } },
+          where: { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, reservations: { some: { status: { notIn: ['cancelled', 'rejected'] } } } },
         }),
         prisma.customer.count({
-          where: { tenant_id: tenantId, is_sandbox_test: false, is_mql: true },
+          where: { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, is_mql: true },
         }),
         prisma.reservation.aggregate({
-          where: { tenant_id: tenantId, status: { notIn: ['cancelled', 'rejected'] }, customer: { is_sandbox_test: false } },
+          where: { tenant_id: tenantId, status: { notIn: ['cancelled', 'rejected'] }, customer: { is_sandbox_test: false, is_internal_staff: false } },
           _sum: { purchase_value: true },
         }),
       ]);

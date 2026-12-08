@@ -295,6 +295,7 @@ export const LiveChatThreadList: React.FC<LiveChatThreadListProps> = ({
                 { value: 'all', title: 'Semua Percakapan WhatsApp', icon: Layers },
                 { value: 'unread', title: 'Pesan Belum Dibaca (Unread)', icon: MessageSquareDot },
                 { value: 'reservation', title: 'Reservasi Aktif (Pending/Hold/Terjadwal)', icon: ShoppingBag },
+                { value: 'staff', title: 'Staf Internal (Koordinasi Tim)', icon: User },
                 { value: 'sandbox', title: 'QA Tester / Sandbox (Simulasi Lokal)', icon: FlaskConical },
               ].map((opt) => {
                 const Icon = opt.icon;
@@ -953,6 +954,16 @@ export const LiveChatThreadList: React.FC<LiveChatThreadListProps> = ({
                           className="inline-flex items-center p-1 rounded text-[9px] font-bold bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-ink-2 border border-purple-200 dark:border-divider"
                         >
                           <Archive size={8} />
+                        </span>
+                      )}
+
+                      {/* Internal Staff Badge */}
+                      {chat.isInternalStaff && (
+                        <span
+                          className="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-divider"
+                          title="Staf internal — fitur pasien dinonaktifkan"
+                        >
+                          Staf
                         </span>
                       )}
 

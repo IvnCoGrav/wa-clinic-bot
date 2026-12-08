@@ -49,6 +49,15 @@ export class ConversationStateMachine {
       };
     }
 
+    // --- GATE STAF INTERNAL: matikan AI, opt-out, dan background enrichment ---
+    if ((customer as any).is_internal_staff) {
+      console.log(`[STATE MACHINE BYPASS] Internal staff ${customer.phone} bypassed from bot/patient pipeline.`);
+      return {
+        nextState: conversation.current_state,
+        shouldSendReply: false,
+      };
+    }
+
     // Gate: Human Handling Active (CS Takeover)
     if (conversation.is_human_handling) {
       console.log(`[STATE MACHINE ABORT] Conversation ${conversation.id} for customer ${customer.phone} is in HUMAN_HANDLING mode. Skipping bot auto-reply.`);

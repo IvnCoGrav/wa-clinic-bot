@@ -162,6 +162,7 @@ export async function staffManagementAdminRoutes(fastify: FastifyInstance) {
         // Best-effort: kegagalan tidak menggagalkan pembuatan akun staf.
         try {
           const { customerService } = await import('../../services/customer.service');
+          customerService.invalidateStaffPhoneCache(tenantId);
           await customerService.markInternalStaffCustomer(newStaff.phone, tenantId);
         } catch (markErr: any) {
           console.warn('[ADMIN STAFF API] Gagal menandai staf internal:', markErr?.message);
@@ -284,6 +285,22 @@ export async function staffManagementAdminRoutes(fastify: FastifyInstance) {
           tenantId,
         });
 
+        try {
+          const { customerService } = await import('../../services/customer.service');
+          customerService.invalidateStaffPhoneCache(tenantId);
+          if (phone !== undefined || active !== undefined) {
+            const stillActiveOldPhone = await customerService.isStaffPhoneInTenant(existing.phone, tenantId);
+            if (!stillActiveOldPhone) {
+              await customerService.syncInternalStaffCustomerFlag(existing.phone, false, tenantId);
+            }
+            if (updatedStaff.active) {
+              await customerService.markInternalStaffCustomer(updatedStaff.phone, tenantId);
+            }
+          }
+        } catch (syncErr: any) {
+          console.warn('[ADMIN STAFF API] Gagal sinkronisasi staf internal saat update:', syncErr?.message);
+        }
+
         return reply.status(200).send({ success: true, data: updatedStaff });
       } catch (err: any) {
         console.error('[ADMIN STAFF API] Error updating staff:', err.message);
@@ -331,6 +348,17 @@ export async function staffManagementAdminRoutes(fastify: FastifyInstance) {
           ipAddress: request.ip,
           tenantId,
         });
+
+        try {
+          const { customerService } = await import('../../services/customer.service');
+          customerService.invalidateStaffPhoneCache(tenantId);
+          const stillActive = await customerService.isStaffPhoneInTenant(existing.phone, tenantId);
+          if (!stillActive) {
+            await customerService.syncInternalStaffCustomerFlag(existing.phone, false, tenantId);
+          }
+        } catch (syncErr: any) {
+          console.warn('[ADMIN STAFF API] Gagal mencabut flag staf internal saat delete:', syncErr?.message);
+        }
 
         return reply.status(200).send({
           success: true,

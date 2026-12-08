@@ -444,6 +444,9 @@ export async function attachFromInbound(params: {
   const { tenantId, phone, contactName, mediaUrl, buffer, mimeType, waMessageId } = params;
 
   try {
+    if (await customerService.isStaffPhoneInTenant(phone, tenantId)) {
+      return;
+    }
     // 1. Jalankan deteksi Vision di background
     const signal = await detectReceipt({ tenantId, buffer, mimeType });
 

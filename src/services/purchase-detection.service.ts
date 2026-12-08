@@ -69,7 +69,7 @@ export async function maybeFirePurchaseEvent(params: {
 }): Promise<boolean> {
   const { customer, conversation, text, tenantId } = params;
 
-  if (customer && (customer.is_admin_labeled || hasBypassLabel(customer))) {
+  if (customer && (customer.is_internal_staff || customer.is_sandbox_test || customer.is_admin_labeled || hasBypassLabel(customer))) {
     return false;
   }
 

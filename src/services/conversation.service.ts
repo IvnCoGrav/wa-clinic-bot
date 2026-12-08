@@ -87,6 +87,7 @@ export function buildConversationUpdatedPayload(conversation: any) {
     pinnedAt: conversation.pinned_at ?? null,
     isManualUnread: !!conversation.is_manual_unread,
     isSandboxTest: Boolean(conversation.customer?.is_sandbox_test),
+    isInternalStaff: Boolean(conversation.customer?.is_internal_staff),
     // Pulse alert SLA: status frustrasi disiarkan dalam SATU bentuk payload
     // standar agar frontend tidak perlu event/shape kedua.
     isFrustrated: !!conversation.is_frustrated,
@@ -257,7 +258,7 @@ export class ConversationService {
     mode: 'all' | 'real' | 'sandbox' = 'all',
     search?: string,
     label?: string,
-    filter: 'all' | 'unread' | 'reservation' = 'all',
+    filter: 'all' | 'unread' | 'reservation' | 'staff' = 'all',
     staffId?: string
   ): Promise<{ items: any[]; hasMore: boolean; total: number }> {
     try {
@@ -273,6 +274,9 @@ export class ConversationService {
         customerWhere.is_sandbox_test = true;
       } else if (mode === 'real' || (process.env.NODE_ENV === 'production' && mode === 'all')) {
         customerWhere.is_sandbox_test = false;
+      }
+      if (filter === 'staff') {
+        customerWhere.is_internal_staff = true;
       }
 
       // 2. Filter reservasi aktif — paritas semantik dengan LiveChatMonitor:
