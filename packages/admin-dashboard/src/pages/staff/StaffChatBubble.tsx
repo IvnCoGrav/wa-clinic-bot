@@ -85,7 +85,13 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
   const locData = extractLocation(msg);
   const audioData = extractAudio(msg);
   const audioUrl = audioData?.url || null;
-  const isRevoked = !!(msg.is_revoked || (msg as any).payload_raw?.is_revoked || (msg as any).isRevoked);
+  const isRevoked = !!(
+    msg.is_revoked ||
+    (msg as any).payload_raw?.is_revoked ||
+    (msg as any).isRevoked ||
+    msg.content === '🚫 Pesan ini telah dihapus' ||
+    msg.content === '🚫 Pesan ini telah ditarik'
+  );
   const isLocationMsg = !!locData;
   const isAudioMsg = !!audioUrl && !isRevoked;
   const isValidDate = !!msg.created_at && !isNaN(new Date(msg.created_at).getTime());
@@ -148,7 +154,7 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
         <div
           className={`relative group max-w-[85%] sm:max-w-[70%] p-3 rounded-2xl text-xs leading-relaxed shadow-xs transition ${
             isRevoked
-              ? 'bg-fill-1 text-ink-2 border border-divider italic'
+              ? 'bg-slate-200/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 italic'
               : isInbound
                 ? 'bg-surface text-ink rounded-tl-xs border border-divider'
                 : isBot
@@ -157,9 +163,9 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
           }`}
         >
           {isRevoked ? (
-            <div className="flex items-center gap-1.5 py-0.5 text-ink-2">
-              <Ban size={12} className="text-ink-3 shrink-0" />
-              <span className="italic">Pesan ini telah ditarik</span>
+            <div className="flex items-center gap-1.5 py-0.5 text-slate-600 dark:text-slate-300">
+              <Ban size={12} className="text-slate-500 dark:text-slate-400 shrink-0" />
+              <span className="italic">Pesan ini telah dihapus</span>
             </div>
           ) : (
             <>

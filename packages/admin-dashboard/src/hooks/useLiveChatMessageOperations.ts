@@ -54,10 +54,19 @@ export function useLiveChatMessageOperations({
   const handleRevokeMessage = async (msg: ChatMessage) => {
     if (!selectedChat?.conversationId || revokingId) return;
 
+    // [AG] Pesan customer (INBOUND), catatan internal, atau pesan tanpa wa_message_id (non-sandbox)
+    // dihapus secara lokal di LiveChat (bubble abu-abu "dihapus") tanpa memanggil WAHA deleteMessage.
+    const isCustomer = msg.direction === 'INBOUND';
+    const isInternalNote = String(msg.sender_type || '').toUpperCase() === 'INTERNAL_NOTE';
+    const isSandbox = Boolean((selectedChat as any).isSandboxTest);
+    const isLocalDelete = isCustomer || isInternalNote || (!isSandbox && !msg.wa_message_id);
+
     const confirmed = await confirm({
-      title: 'Tarik Pesan WhatsApp',
-      message: `Tarik / Hapus pesan ini untuk semua orang di WhatsApp?\n\n"${msg.content}"`,
-      confirmText: 'Tarik Pesan',
+      title: isLocalDelete ? 'Hapus Pesan di LiveChat' : 'Hapus / Tarik Pesan WhatsApp',
+      message: isLocalDelete
+        ? `Hapus pesan ini dari tampilan LiveChat? Bubble akan tetap tampil abu-abu bertuliskan "Pesan ini telah dihapus" (pesan di WhatsApp customer tidak terpengaruh).\n\n"${msg.content}"`
+        : `Hapus pesan ini untuk semua orang di WhatsApp? Di LiveChat bubble akan tetap tampil abu-abu bertuliskan "Pesan ini telah dihapus".\n\n"${msg.content}"`,
+      confirmText: isLocalDelete ? 'Hapus di LiveChat' : 'Hapus Pesan',
       cancelText: 'Batal',
       danger: true,
     });
@@ -66,23 +75,26 @@ export function useLiveChatMessageOperations({
 
     setRevokingId(msg.id);
     try {
+      const qs = isLocalDelete ? '?mode=local' : '';
       const res = await apiRequest(
-        `/api/admin/live-chat/conversations/${selectedChat.conversationId}/messages/${msg.id}`,
+        `/api/admin/live-chat/conversations/${selectedChat.conversationId}/messages/${msg.id}${qs}`,
         { method: 'DELETE' }
       );
 
       if (res?.success) {
-        toast('Pesan berhasil ditarik dari WhatsApp!', 'success');
+        toast(res?.message || 'Pesan berhasil dihapus!', 'success');
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === msg.id ? { ...m, content: '🚫 Pesan ini telah ditarik', is_revoked: true } : m
+            m.id === msg.id
+              ? { ...m, content: '🚫 Pesan ini telah dihapus', is_revoked: true, revoked_by: 'ADMIN' }
+              : m
           )
         );
       } else {
-        toast(`Gagal menarik pesan: ${res?.error || 'Terjadi kesalahan'}`, 'error');
+        toast(`Gagal menghapus pesan: ${res?.error || 'Terjadi kesalahan'}`, 'error');
       }
     } catch (err: any) {
-      toast(`Gagal menarik pesan: ${err.message || 'Terjadi kesalahan'}`, 'error');
+      toast(`Gagal menghapus pesan: ${err.message || 'Terjadi kesalahan'}`, 'error');
     } finally {
       setRevokingId(null);
     }

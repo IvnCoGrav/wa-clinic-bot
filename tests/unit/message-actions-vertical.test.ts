@@ -134,7 +134,7 @@ describe('Vertical Message Operations Hardening (KNOWN #358 Fase 2)', () => {
         expect.objectContaining({
           where: { id: 'msg-uuid-1', tenant_id: TENANT },
           data: expect.objectContaining({
-            content: '🚫 Pesan ini telah ditarik',
+            content: '🚫 Pesan ini telah dihapus',
             is_revoked: true,
             revoked_by: 'ADMIN',
             revoked_at: expect.any(Date),
@@ -274,6 +274,86 @@ describe('Vertical Message Operations Hardening (KNOWN #358 Fase 2)', () => {
       expect(delSpy).toHaveBeenCalled();
       expect(mockGateway.editMessage).not.toHaveBeenCalled();
       expect(mockGateway.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('[AG] mengizinkan hapus pesan customer (INBOUND) di LiveChat secara lokal tanpa memanggil WAHA deleteMessage', async () => {
+      vi.spyOn(customerService, 'getCustomerById').mockResolvedValue({
+        id: 'cust-1',
+        phone: '628123456789',
+        is_sandbox_test: false,
+      } as any);
+      (prisma.message as any).findFirst = vi.fn().mockResolvedValue({
+        id: 'cust-msg-1',
+        conversation_id: 'conv-1',
+        tenant_id: TENANT,
+        direction: 'INBOUND',
+        sender_type: 'CUSTOMER',
+        wa_message_id: 'false_628123456789@c.us_ABC123',
+        created_at: new Date(),
+        payload_raw: {},
+      });
+      const delSpy = vi.spyOn(messageService, 'markMessageDeleted').mockResolvedValue(true);
+
+      const res = await liveChatService.revokeMessage({
+        conversationId: 'conv-1',
+        messageId: 'cust-msg-1',
+        tenantId: TENANT,
+        adminName: 'Admin',
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.scope).toBe('local');
+      expect(delSpy).toHaveBeenCalledWith('cust-msg-1', TENANT, 'ADMIN');
+      expect(mockGateway.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('[AG] mengizinkan localOnly=true pada catatan internal tanpa memanggil WAHA deleteMessage', async () => {
+      vi.spyOn(customerService, 'getCustomerById').mockResolvedValue({
+        id: 'cust-1',
+        phone: '628123456789',
+        is_sandbox_test: false,
+      } as any);
+      (prisma.message as any).findFirst = vi.fn().mockResolvedValue({
+        id: 'note-local-1',
+        conversation_id: 'conv-1',
+        tenant_id: TENANT,
+        direction: 'OUTBOUND',
+        sender_type: 'INTERNAL_NOTE',
+        wa_message_id: null,
+        created_at: new Date(),
+        payload_raw: {},
+      });
+      const delSpy = vi.spyOn(messageService, 'markMessageDeleted').mockResolvedValue(true);
+
+      const res = await liveChatService.revokeMessage({
+        conversationId: 'conv-1',
+        messageId: 'note-local-1',
+        tenantId: TENANT,
+        localOnly: true,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.scope).toBe('local');
+      expect(delSpy).toHaveBeenCalledWith('note-local-1', TENANT, 'ADMIN');
+      expect(mockGateway.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('[AG] parseWahaRevokePayload membaca fallback _data.key.id dan before._data.key.id', async () => {
+      const { parseWahaRevokePayload } = await import('../../src/integrations/waha/message-candidates');
+      const parsed1 = parseWahaRevokePayload({
+        from: '628123456789@c.us',
+        fromMe: false,
+        _data: { key: { id: '3EB0FALLBACK1' } },
+      });
+      expect(parsed1.ignoredNonDirect).toBe(false);
+      expect(parsed1.targetMsgId).toBe('3EB0FALLBACK1');
+      expect(parsed1.revokedBy).toBe('CUSTOMER');
+
+      const parsed2 = parseWahaRevokePayload({
+        before: { from: '628123456789@c.us', fromMe: false, _data: { key: { id: '3EB0FALLBACK2' } } },
+      });
+      expect(parsed2.targetMsgId).toBe('3EB0FALLBACK2');
+      expect(parsed2.revokedBy).toBe('CUSTOMER');
     });
 
     it('V-05: sendReaction non-sandbox jujur mengembalikan success=false bila WAHA gagal dan tidak menyimpan ke DB', async () => {

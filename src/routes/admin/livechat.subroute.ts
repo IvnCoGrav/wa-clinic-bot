@@ -684,10 +684,14 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
   const revokeMessageHandler = async (
     request: FastifyRequest<{
       Params: { id: string; messageId: string };
+      Querystring: { mode?: string; localOnly?: string };
     }>,
     reply: FastifyReply
   ) => {
     const { id, messageId } = request.params;
+    const localOnly =
+      request.query?.mode === 'local' ||
+      String(request.query?.localOnly || '').toLowerCase() === 'true';
     const tenantId = resolveSessionTenantId(request);
     const adminName = (request as any).adminIdentity || 'Admin';
 
@@ -696,13 +700,21 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
       messageId,
       tenantId,
       adminName,
+      localOnly,
     });
 
     if (!result.success) {
       return reply.status(400).send({ success: false, error: result.error });
     }
 
-    return reply.status(200).send({ success: true, message: 'Pesan berhasil ditarik dari WhatsApp.' });
+    return reply.status(200).send({
+      success: true,
+      scope: result.scope || 'whatsapp',
+      message:
+        result.scope === 'local'
+          ? 'Pesan berhasil dihapus dari tampilan LiveChat.'
+          : 'Pesan berhasil dihapus dari WhatsApp & LiveChat.',
+    });
   };
 
   fastify.delete('/api/admin/live-chat/conversations/:id/messages/:messageId', revokeMessageHandler);

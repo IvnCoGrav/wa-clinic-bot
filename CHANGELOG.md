@@ -4,6 +4,15 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-08 - Feat [AG]: Soft-Delete & Bubble Abu-Abu "Pesan Ini Telah Dihapus" di LiveChat (Customer & Admin)
+
+- **Konteks:** Admin sebelumnya tidak bisa menghapus pesan dari customer (`INBOUND`), catatan internal, maupun pesan non-WAHA di LiveChat; selain itu bubble `is_revoked` masih memakai latar `bg-fill-1` yang samar dengan teks `"Pesan ini telah ditarik"`, serta event `message.any` revoke dari WAHA belum tertangkap di webhook.
+- **Perubahan:**
+  1. **Webhook & Ekstraksi ID (`src/routes/webhook.route.ts`, `src/integrations/waha/message-candidates.ts`):** Memperluas `isRevokeEvent` agar menangkap `event.event === 'message.any'` dengan `protocolMessage` / `type === 'revoked'`, dan menambah fallback `_data?.key?.id` / `before?._data?.key?.id` pada `parseWahaRevokePayload`.
+  2. **Soft-Delete Customer & Admin (`src/services/live-chat.service.ts`, `src/routes/admin/livechat.subroute.ts`, `src/services/message.service.ts`):** `liveChatService.revokeMessage` kini mendukung hapus lokal di LiveChat (`scope: 'local'`) untuk pesan `INBOUND` (customer) maupun `localOnly=true` (`?mode=local` untuk catatan internal / non-WAHA / tanpa `wa_message_id`) tanpa memanggil `gateway.deleteMessage`; pesan `OUTBOUND` WAHA tetap ditarik ke WhatsApp (`scope: 'whatsapp'`). `markMessageDeleted` menstandarkan teks ke `'🚫 Pesan ini telah dihapus'`, menyimpan `original_content` di `payload_raw`, dan menyertakan `revokedBy` di event SSE `message.updated`.
+  3. **UI Bubble Abu-Abu & Tombol Hapus (`LiveChatMessagePane.tsx`, `LiveChatMessageActions.tsx`, `useLiveChatMessageOperations.ts`, `useLiveChatSse.ts`, `StaffChatBubble.tsx`, `StaffToday.tsx`, `types/livechat.ts`):** Mengaktifkan tombol hapus untuk pesan customer maupun admin (`canRevoke = !isRevoked`), membedakan teks konfirmasi lokal vs WhatsApp, serta merender bubble `isRevoked` dengan latar abu-abu kontras (`bg-slate-200/85 dark:bg-slate-800/85`) dan label `"Pesan ini telah dihapus"` (tetap kompatibel dengan data historis `"Pesan ini telah ditarik"`).
+- **Verifikasi:** `tests/unit/message-actions-vertical.test.ts` & `tests/unit/live-chat-pin-hide.test.ts` (28/28 lulus), `npm run typecheck` hijau, dan `npm --prefix packages/admin-dashboard run build` hijau.
+
 #### 2026-12-08 - Feat [AG]: Isolasi Menyeluruh Staf Internal (`is_internal_staff`) dari Fitur Pasien + Pemisahan Konteks LiveChat
 
 - **Konteks:** Nomor HP staf (`Staff`) yang berkomunikasi dengan owner/admin via WhatsApp/LiveChat sebelumnya masih diproses oleh sebagian pipeline pasien (auto-reservasi, GPS pin/enrichment, Vision bukti transfer, CAPI/atribusi iklan, follow-up, Google Contacts sync, dan statistik CRM).

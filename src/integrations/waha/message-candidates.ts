@@ -45,6 +45,7 @@ export function parseWahaRevokePayload(revPayload: any): {
     return { ignoredNonDirect: true, targetMsgId: null, revokedBy: 'CUSTOMER' };
   }
 
+  // [AG] Tambah fallback _data.key.id / before._data.key.id untuk varian payload WAHA NOWEB
   const targetMsgId =
     extractWahaEventMessageId(revPayload?.revokedMessageId) ||
     extractWahaEventMessageId(revPayload?.before?.id) ||
@@ -53,7 +54,10 @@ export function parseWahaRevokePayload(revPayload: any): {
     extractWahaEventMessageId(revPayload?.id) ||
     extractWahaEventMessageId(revPayload?.key?.id) ||
     extractWahaEventMessageId(revPayload?.protocolMessage?.key?.id) ||
-    extractWahaEventMessageId(revPayload?.message?.protocolMessage?.key?.id);
+    extractWahaEventMessageId(revPayload?.message?.protocolMessage?.key?.id) ||
+    extractWahaEventMessageId(revPayload?._data?.key?.id) ||
+    extractWahaEventMessageId(revPayload?.before?._data?.key?.id) ||
+    extractWahaEventMessageId(revPayload?.after?._data?.key?.id);
 
   const isFromMe = Boolean(
     revPayload?.fromMe ?? revPayload?.before?.fromMe ?? revPayload?.after?.fromMe

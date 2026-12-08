@@ -185,10 +185,11 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       }
 
       // --- EVENT MESSAGE REVOKE / DELETED (WAHA Revoke / Delete for Everyone) ---
+      // [AG] Tangkap juga event `message.any` bila membawa payload revoke/protocolMessage
       const isRevokeEvent =
         event.event === 'message.revoke' ||
         event.event === 'message.revoked' ||
-        (event.event === 'message' && (
+        ((event.event === 'message' || event.event === 'message.any') && (
           (event.payload as any)?.type === 'revoked' ||
           (event.payload as any)?.subType === 'revoke' ||
           (event.payload as any)?.message?.protocolMessage?.type === 0 ||
