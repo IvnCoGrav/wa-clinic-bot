@@ -1023,24 +1023,18 @@ export class LiveChatService {
   }
 
   /**
-   * Menarik / menghapus pesan WhatsApp untuk semua orang (Revoke / Delete for Everyone).
-   * Hanya diizinkan untuk pesan OUTBOUND dan jika provider gateway mendukung revoke (WAHA).
+   * Menarik / menghapus pesan di LiveChat (dan di WhatsApp untuk semua orang bila outbound WAHA).
+   * [AG] Mendukung soft-delete lokal di LiveChat untuk pesan customer (INBOUND) maupun
+   * mode `localOnly` (catatan internal / non-WAHA / historis) tanpa hard-delete DB.
    */
   public async revokeMessage(params: {
     conversationId: string;
     messageId: string;
     tenantId: string;
     adminName?: string;
-  }): Promise<{ success: boolean; error?: string }> {
-    const { conversationId, messageId, tenantId, adminName = 'Admin' } = params;
-
-    const gateway = await resolveGatewayForTenant(tenantId);
-    if (!gateway.supportsRevoke) {
-      return {
-        success: false,
-        error: `Provider WhatsApp tenant (${gateway.providerType}) tidak mendukung fitur tarik pesan untuk semua orang (Delete for Everyone).`,
-      };
-    }
+    localOnly?: boolean;
+  }): Promise<{ success: boolean; scope?: 'whatsapp' | 'local'; error?: string }> {
+    const { conversationId, messageId, tenantId, adminName = 'Admin', localOnly = false } = params;
 
     const conversation = await conversationService.getConversationById(conversationId, tenantId);
     if (!conversation) {
@@ -1050,12 +1044,6 @@ export class LiveChatService {
     const customer = await customerService.getCustomerById(conversation.customer_id, tenantId);
     if (!customer?.phone) {
       return { success: false, error: 'Data nomor WhatsApp customer tidak ditemukan.' };
-    }
-
-    const { whatsappProviderService } = await import('./whatsapp-provider.service');
-    const isCutOff = await whatsappProviderService.isOutboundCutOff(tenantId);
-    if (isCutOff) {
-      return { success: false, error: 'Koneksi outbound WhatsApp sedang diputus oleh Administrator (Cut-Off Darurat aktif).' };
     }
 
     // Cari pesan di DB / memory — dual-ID (internal UUID ATAU wa_message_id),
@@ -1084,34 +1072,52 @@ export class LiveChatService {
       return { success: false, error: 'Pesan tidak ditemukan.' };
     }
 
-    if (String(msg.sender_type || '').toUpperCase() === 'INTERNAL_NOTE') {
-      return { success: false, error: 'Catatan internal tidak dapat ditarik ke WhatsApp.' };
-    }
+    const isInbound = msg.direction === Direction.INBOUND || msg.direction === 'INBOUND';
+    const isInternalNote = String(msg.sender_type || '').toUpperCase() === 'INTERNAL_NOTE';
+    const effectiveLocalOnly = Boolean(localOnly || isInbound);
 
-    if (msg.direction !== Direction.OUTBOUND && msg.direction !== 'OUTBOUND') {
-      return { success: false, error: 'Hanya pesan keluar (outbound) yang dapat ditarik.' };
-    }
-
-    // Panggil gateway deleteMessage untuk chat non-sandbox (CD-06: sandbox bypass WAHA; V-03: wajib wa_message_id)
-    if (!customer.is_sandbox_test) {
-      if (!msg.wa_message_id) {
+    if (!effectiveLocalOnly) {
+      const gateway = await resolveGatewayForTenant(tenantId);
+      if (!gateway.supportsRevoke) {
         return {
           success: false,
-          error: 'Pesan historis ini tidak memiliki ID WhatsApp sehingga tidak dapat ditarik.',
+          error: `Provider WhatsApp tenant (${gateway.providerType}) tidak mendukung fitur tarik pesan untuk semua orang (Delete for Everyone).`,
         };
       }
-      const deleteResult = await gateway.deleteMessage(customer.phone, msg.wa_message_id, true);
-      if (!deleteResult.success) {
-        const rawError = deleteResult.error || '';
-        const friendlyError = rawError.includes('404')
-          ? 'Pesan tidak ditemukan di server WhatsApp (kemungkinan sudah ditarik atau sesi WhatsApp telah ter-reset).'
-          : rawError || 'Gagal menarik pesan dari WhatsApp.';
-        return { success: false, error: friendlyError };
+
+      const { whatsappProviderService } = await import('./whatsapp-provider.service');
+      const isCutOff = await whatsappProviderService.isOutboundCutOff(tenantId);
+      if (isCutOff) {
+        return { success: false, error: 'Koneksi outbound WhatsApp sedang diputus oleh Administrator (Cut-Off Darurat aktif).' };
+      }
+
+      if (isInternalNote) {
+        return { success: false, error: 'Catatan internal tidak dapat ditarik ke WhatsApp.' };
+      }
+
+      // Panggil gateway deleteMessage untuk chat non-sandbox (CD-06: sandbox bypass WAHA; V-03: wajib wa_message_id)
+      if (!customer.is_sandbox_test) {
+        if (!msg.wa_message_id) {
+          return {
+            success: false,
+            error: 'Pesan historis ini tidak memiliki ID WhatsApp sehingga tidak dapat ditarik.',
+          };
+        }
+        const deleteResult = await gateway.deleteMessage(customer.phone, msg.wa_message_id, true);
+        if (!deleteResult.success) {
+          const rawError = deleteResult.error || '';
+          const friendlyError = rawError.includes('404')
+            ? 'Pesan tidak ditemukan di server WhatsApp (kemungkinan sudah ditarik atau sesi WhatsApp telah ter-reset).'
+            : rawError || 'Gagal menarik pesan dari WhatsApp.';
+          return { success: false, error: friendlyError };
+        }
       }
     }
 
     // Update pesan di DB (dual-write kolom + payload_raw) & broadcast SSE
     await messageService.markMessageDeleted(msg.id, tenantId, 'ADMIN');
+
+    const scope: 'whatsapp' | 'local' = effectiveLocalOnly ? 'local' : 'whatsapp';
 
     // Audit log
     const { auditService } = await import('./audit.service');
@@ -1125,11 +1131,12 @@ export class LiveChatService {
         messageId: msg.id,
         waMessageId: msg.wa_message_id,
         customerPhone: customer.phone,
+        scope,
       },
       tenantId,
     });
 
-    return { success: true };
+    return { success: true, scope };
   }
 
   /**

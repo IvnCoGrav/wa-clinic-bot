@@ -1169,9 +1169,14 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                       const senderTypeUpper = (msg.sender_type || '').toUpperCase();
                       const isAdmin = msg.direction === 'OUTBOUND' && (senderTypeUpper === 'ADMIN' || senderTypeUpper === 'HUMAN' || senderTypeUpper === 'STAFF');
                       const isInternalNote = senderTypeUpper === 'INTERNAL_NOTE';
-                      const isRevoked = msg.content === '🚫 Pesan ini telah ditarik' || (msg as any).is_revoked || (msg as any).payload_raw?.is_revoked;
+                      const isRevoked =
+                        msg.content === '🚫 Pesan ini telah dihapus' ||
+                        msg.content === '🚫 Pesan ini telah ditarik' ||
+                        (msg as any).is_revoked ||
+                        (msg as any).payload_raw?.is_revoked;
                       const isEdited = !!(msg as any).is_edited || !!(msg as any).payload_raw?.is_edited;
-                      const canRevoke = !isCustomer && !isRevoked && !isInternalNote && !!gatewayCapability?.supportsRevoke;
+                      // [AG] Izinkan hapus pesan di LiveChat untuk pesan customer maupun pesan sendiri/admin
+                      const canRevoke = !isRevoked;
                       const isWithin15Mins = msg.created_at ? (Date.now() - new Date(msg.created_at).getTime() <= 15 * 60 * 1000) : false;
                       const canEdit = !isCustomer && !isRevoked && !isInternalNote && isWithin15Mins && !msg.media && (gatewayCapability?.supportsEdit ?? true);
                       const hasMedia = !!msg.media;
@@ -1233,7 +1238,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                 isInternalNote
                                   ? 'bg-amber-50 dark:bg-amber-950/40 border border-dashed border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 rounded-tr-none'
                                   : isRevoked
-                                  ? 'bg-fill-1 text-ink-2 border border-divider'
+                                  ? `bg-slate-200/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 ${isCustomer ? 'rounded-tl-none' : 'rounded-tr-none'}`
                                   : isMessageHidden
                                   ? isCustomer
                                     ? 'bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-tl-none'
@@ -1310,9 +1315,9 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                 </>
                               )}
                               {isRevoked && (
-                                <p className="font-sans whitespace-pre-wrap italic text-ink-2 flex items-center space-x-1.5 py-0.5">
-                                  <Ban size={12} className="text-ink-3 shrink-0" />
-                                  <span>Pesan ini telah ditarik</span>
+                                <p className="font-sans whitespace-pre-wrap italic text-slate-600 dark:text-slate-300 flex items-center space-x-1.5 py-0.5 select-none">
+                                  <Ban size={12} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                                  <span>Pesan ini telah dihapus</span>
                                 </p>
                               )}
                               {isMessageHidden && !isRevoked && (

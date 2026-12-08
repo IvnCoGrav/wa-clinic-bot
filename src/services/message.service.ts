@@ -972,7 +972,8 @@ export class MessageService {
     tenantId: string,
     revokedBy: string = 'ADMIN'
   ): Promise<boolean> {
-    const revokedContent = '🚫 Pesan ini telah ditarik';
+    // [AG] Standarisasi teks pesan dihapus agar konsisten di LiveChat & sidebar
+    const revokedContent = '🚫 Pesan ini telah dihapus';
     const now = new Date();
     const nowIso = now.toISOString();
     let conversationId: string | null = null;
@@ -1006,10 +1007,16 @@ export class MessageService {
         resolvedMessageId = msg.id;
         resolvedWaMessageId = msg.wa_message_id ?? null;
         wasPinned = !!(msg.payload_raw as any)?.is_pinned;
+        const prevPayload =
+          typeof msg.payload_raw === 'object' && msg.payload_raw ? (msg.payload_raw as any) : {};
         const updatedPayload = {
-          ...(typeof msg.payload_raw === 'object' && msg.payload_raw ? (msg.payload_raw as any) : {}),
+          ...prevPayload,
+          ...(msg.content && !msg.is_revoked && !prevPayload.original_content
+            ? { original_content: msg.content }
+            : {}),
           is_revoked: true,
           revoked_at: nowIso,
+          revoked_by: revokedBy,
           is_pinned: false,
         };
         delete updatedPayload.pinned_by;
@@ -1051,16 +1058,20 @@ export class MessageService {
       if (inMem) {
         found = true;
         if (inMem.payload_raw?.is_pinned) wasPinned = true;
+        inMem.payload_raw = {
+          ...inMem.payload_raw,
+          ...(inMem.content && !inMem.is_revoked && !inMem.payload_raw?.original_content
+            ? { original_content: inMem.content }
+            : {}),
+          is_revoked: true,
+          revoked_at: nowIso,
+          revoked_by: revokedBy,
+          is_pinned: false,
+        };
         inMem.content = revokedContent;
         inMem.is_revoked = true;
         inMem.revoked_at = now;
         inMem.revoked_by = revokedBy;
-        inMem.payload_raw = {
-          ...inMem.payload_raw,
-          is_revoked: true,
-          revoked_at: nowIso,
-          is_pinned: false,
-        };
         delete inMem.payload_raw.pinned_by;
         delete inMem.payload_raw.pinned_at;
         conversationId = inMem.conversation_id;
@@ -1107,6 +1118,7 @@ export class MessageService {
           waMessageId: resolvedWaMessageId,
           content: revokedContent,
           isRevoked: true,
+          revokedBy,
           isMessagePinned: false,
         },
       });

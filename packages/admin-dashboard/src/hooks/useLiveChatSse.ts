@@ -333,6 +333,7 @@ export function useLiveChatSse({
                       ...m,
                       content: content !== undefined ? content : m.content,
                       is_revoked: isRevoked !== undefined ? isRevoked : m.is_revoked,
+                      revoked_by: payload.revokedBy !== undefined ? payload.revokedBy : (m as any).revoked_by,
                       is_edited: isEdited !== undefined ? isEdited : (m as any).is_edited,
                       is_message_pinned: isMessagePinned !== undefined ? isMessagePinned : ((m as any).is_message_pinned ?? (m as any).payload_raw?.is_pinned),
                       is_message_hidden: isMessageHidden !== undefined ? isMessageHidden : ((m as any).is_message_hidden ?? (m as any).payload_raw?.is_hidden),

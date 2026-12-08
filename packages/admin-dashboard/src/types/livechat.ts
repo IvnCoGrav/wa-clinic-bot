@@ -22,6 +22,8 @@ export interface ChatMessage {
   location?: ChatLocationData | null;
   quoted_message?: QuotedMessageData;
   is_revoked?: boolean;
+  revoked_by?: string | null;
+  revoked_at?: string | null;
   is_edited?: boolean;
   is_message_pinned?: boolean;
   is_message_hidden?: boolean;
