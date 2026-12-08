@@ -4,25 +4,25 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-#### 2026-12-08 - Fix: Kontrak Angka & Tombol Transaksi/Pendapatan (Lanjutan #378, P0+P1)
+#### 2026-12-08 - Feat [AG]: Sidebar Kanan Desktop Bertab di Live Chat Monitor (Detail Customer & Timeline Bidan)
 
-- **Konteks:** Audit marketing & business development menemukan tiga angka "omset" berbeda di satu layar tanpa penjelasan (KPI = realisasi + jadwal masa depan, kurva = realisasi s/d hari ini, proyeksi = estimasi), serta tombol/legenda blok "Akumulasi MTD & Proyeksi" yang tidak mencerminkan logika render. Perbaikan ini menyatukan definisi tanpa mengubah skema DB.
-- **P0 — Kepercayaan angka:**
-  1. **KPI realisasi vs pipeline (`src/services/financial-analytics.service.ts`):** `MonthlyKpiSummary` diperluas dengan `realizedRevenue`, `scheduledRevenue`, `realizedServiceRevenue`, `serviceRevenue`, `discountTotal`, `realizedLunasRevenue`/`realizedPendingRevenue`, `nonCancelledBookings`, `realizedBookings`, `scheduledBookings`, dan `overdueBookings`. "Sudah terjadi" memakai batas hari WIB yang sama dengan `isPastOrToday`.
-  2. **Partisi status kanonis:** `completed + upcoming + overdue + cancelled = totalBookings`; `upcomingBookings` kini hanya jadwal masa depan, reservasi lampau-belum-selesai dipindah ke `overdueBookings`.
-  3. **AOV:** nilai layanan bersih (setelah diskon, tanpa ongkir) ÷ reservasi realisasi non-batal — tidak lagi memakai penyebut yang memuat reservasi batal.
-  4. **Metode Pembayaran:** item diberi `kind: 'INSTRUMENT' | 'STATUS'`; reservasi belum lunas tidak lagi dihitung sebagai instrumen Transfer/QRIS/Cash.
-  5. **Top Layanan:** diberi `basis: 'ITEM' | 'BOOKING'`, nominal memakai nilai layanan (bukan `totalFee` yang memuat ongkir), dan diurut kontribusi omset.
-  6. **Diskon transparan:** `TransactionLedgerItem.discountAmount`/`netFee` tampil di tabel, modal rincian, dan CSV (kolom Diskon + Nilai Layanan Bersih) sehingga `Layanan − Diskon + Ongkir = Total` balance.
-  7. **Export CSV:** memakai `apiFetchRaw` (tenant header + cookie sesi) dan label tombol diperbaiki dari "Export Excel" menjadi "Export CSV".
-- **P1 — Tombol & logika blok Akumulasi MTD:**
-  1. **Disabled state eksplisit:** toggle Proyeksi (bulan lampau/masa depan/hari terakhir), Bulan Lalu (M-1 kosong), dan Total (saat breakdown Baru/Repeat aktif) memakai `disabled` + `disabledReason` yang sudah ada di `ChartSeriesToggle`.
-  2. **Warna & zona:** Total vs Reservasi Repeat tidak lagi berbagi warna; garis proyeksi memakai warna berbeda + `ReferenceArea` abu-abu untuk sisa bulan.
-  3. **Judul & konteks dinamis:** "Akumulasi MTD & Proyeksi" hanya untuk bulan berjalan; bulan lampau → "Akumulasi Penuh", bulan depan → "Belum Berjalan"; nama bulan dikapitalisasi; `method`, `pacingFactor`, `scheduledFutureRevenue`, `asOfDay`, dan sisa hari ditampilkan.
-  4. **Tooltip:** "Terjadwal hari ini" → "Terjadwal pada tanggal ini"; "Estimasi Tutup Bulan" dipindah ke header (tidak berulang di setiap titik); badge MoM tersedia di titik proyeksi; footer menampilkan data s/d tanggal & sisa hari.
-  5. **Konsistensi metrik harian:** `mapDailyTrendToChart` men-`null`-kan `bookings` untuk hari mendatang, sama seperti `revenue`, sehingga metrik Reservasi tidak menampilkan jadwal masa depan sebagai realisasi.
-  6. **Cache:** kunci bulanan memuat `mode`, `smoothingWindowDays`, dan `minMonths` agar perubahan setelan baseline tidak tertahan cache 30 detik.
-- **Pengujian & Kualitas:** `tests/unit/financial-analytics-kpi-contract.test.ts` (9 kasus kontrak) + perluasan `dashboard-metrics.test.ts`; typecheck backend & dashboard, build dashboard, dan `check:ui-reuse` hijau. `check:design` hijau pada berkas yang disentuh; dua kartu profil dari commit live (`DayOfMonthProfileCard`, `MultiMonthGrowthCard`) — lihat catatan: gagal `check:tokens`/`check:dark-parity` dan dicatat sebagai debt pre-existing di `docs/KNOWN_ISSUES.md` §316. Kontrak AOV baru diselaraskan dengan `tests/unit/analytics-daily-baseline-service.test.ts` (150k → 140k). Kesenjangan keputusan komersial (target/quota, kanal akuisisi + CAC/ROAS, aging piutang, no-show KPI) tetap tercatat OPEN di `docs/KNOWN_ISSUES.md` §378(g).
+- **Konteks:** Pada layar desktop (`xl`), panel kanan Live Chat sebelumnya hanya terisi saat ada perjalanan OTW bidan (`LiveChatDispatchWidget`), sehingga kosong di kondisi normal dan memaksa CS membuka modal berulang untuk melihat detail customer atau jadwal bidan.
+- **Perubahan:**
+  1. **Fungsi Murni Timeline Bidan (`packages/admin-dashboard/src/utils/staffTimeline.ts`):** `buildStaffTimelineGroups()` mengelompokkan jadwal per bidan (WIB), memakai `durationCalculator.ts` (`resolveReservationDuration`), membaca `operationalHours` tenant-aware dari `/api/admin/tenant-settings`, dan menyelaraskan aturan kapasitas `slot-overlap.service.ts` (`pending` tampil sebagai info tanpa mengunci celah slot).
+  2. **Ekstraksi Komponen Bersama (`CustomerDetailPanel.tsx`):** Memisahkan isi detail customer dari `LiveChatCustomerModal.tsx` agar dipakai bersama oleh Modal dan Sidebar Kanan tanpa duplikasi UI.
+  3. **Auto-Sync Detail Customer (`useLiveChatReservations.ts`):** Mengekstrak `loadCustomerDetail(chat)` untuk sinkronisasi otomatis saat berpindah percakapan ketika tab `Customer` aktif (tetap dijaga `customerDetailRequestRef` anti-*race condition*).
+  4. **Tab Timeline Bidan (`LiveChatStaffTimelineTab.tsx`) & Sidebar Bertab (`LiveChatRightSidebar.tsx`):** Panel kanan `340px` yang dapat di-collapse/expand (`localStorage`), berisi tab `Customer` dan `Timeline Bidan` (hari ini / geser tanggal + filter bidan + indikator slot kosong), serta mempertahankan `LiveChatDispatchWidget` di bagian atas saat ada trip OTW aktif.
+- **Verifikasi:** `tests/unit/staff-timeline-slots.test.ts` (3/3 lulus), `npm run check:ui-reuse` (0 pelanggaran), build & typecheck dashboard hijau.
+
+#### 2026-12-02 - Fix: Upgrade WAHA NOWEB ke `2026.11.1` + `auto-web` (Atasi Loop `Stream Errored (ack)` #2346 & Inbound Mati)
+
+- **Konteks:** Insiden `WAHA_INBOUND_SILENCE` kembali berulang pada 2026-12-02 (inbound berhenti sejak ±10:24 WIB hingga 18:38 WIB / 472+ menit sunyi, `presence: "offline"`, pesan uji `6288235780925` masuk di WhatsApp Web tetapi tidak masuk WAHA/LiveChat, sedangkan outbound normal).
+- **Akar masalah:** Bug upstream `devlikeapro/waha#2346` / `WhiskeySockets/Baileys#2858` pada image `noweb-2026.7.2`: WhatsApp mulai menggulirkan top-level `<status>` stanza per akun yang tidak memiliki handler `ack` di Baileys lama → server WhatsApp menahan antrean inbound dan memutus koneksi tepat setiap 50 menit (`Error: Stream Errored (ack)` pada `ack class="status"`), membuat sesi tetap `WORKING` namun tuli inbound meski baru re-pair QR.
+- **Perbaikan:**
+  1. Upgrade image WAHA di `docker-compose.yml` dari `devlikeapro/waha:noweb-2026.7.2` ke `devlikeapro/waha:noweb-2026.11.1@sha256:64aa714ae0c25441e2e94f2bcc91ad2174656c5598d7861be4052c9fe5b53022` (rilis resmi 2026-12-02 yang menutup `#2346` dengan handler `CB:status` & proto `2.3000.1056179073`).
+  2. Mengaktifkan `WAHA_NOWEB_WA_VERSION=auto-web` (`WAHA_NOWEB_WA_VERSION_FORCE=false`) di `docker-compose.yml` dan `.env` live server (efektif fetch versi `2.3000.1056908692`).
+  3. Update test guard `tests/unit/f7-image-digest-pinning.test.ts` agar memvalidasi tag `noweb-2026.11.1` beserta digest sha256.
+- **Verifikasi Live Server (2026-12-02 ~18:38 WIB):** Backup `.env` & volume `waha_sessions` (9,2 MB) + prune 7,97 GB Docker build cache (disk `/` 96% → 90%); recreate **hanya container `waha`** tanpa scan ulang QR → `status: WORKING`, `presence: online`, **95 pesan inbound** tertunda (10:25–18:22 WIB, termasuk pesan uji `6288235780925`) langsung masuk LiveChat dengan timestamp asli (`drift_over_60s = 0`). Test lokal `tests/unit/f7-image-digest-pinning.test.ts` lulus (6/6).
 
 #### 2026-12-01 - Fix: Label Kontak LID di LiveChat & Perbaikan Test Time-Bomb
 

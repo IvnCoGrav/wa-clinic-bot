@@ -189,12 +189,11 @@ export function useLiveChatReservations({
     prevTrackedModalOpenRef.current = anyTrackedModalOpen;
   }, [customerDetailModalOpen, showQuickBookingModal, showInvoiceModal]);
 
-  const handleOpenCustomerDetail = async (chat: LiveChatItem) => {
-    setCustomerDetailModalOpen(true);
-    pushModalHistory('customer-detail');
+  const loadCustomerDetail = async (chat: LiveChatItem) => {
+    if (!chat?.customerId) return;
     setCustomerDetailLoading(true);
     const requestId = ++customerDetailRequestRef.current;
-    // Instant preliminary data so modal never opens empty
+    // Instant preliminary data so UI never renders empty
     const initialLabels = (chat.customerLabels || []).map((l) => ({ label: l }));
     setCustomerDetailData({
       id: chat.customerId,
@@ -223,6 +222,12 @@ export function useLiveChatReservations({
         setCustomerDetailLoading(false);
       }
     }
+  };
+
+  const handleOpenCustomerDetail = async (chat: LiveChatItem) => {
+    setCustomerDetailModalOpen(true);
+    pushModalHistory('customer-detail');
+    await loadCustomerDetail(chat);
   };
 
   const handleSaveCustomerDetail = async (data: any) => {
@@ -709,6 +714,7 @@ export function useLiveChatReservations({
     clinicServices,
     setClinicServices,
     pushModalHistory,
+    loadCustomerDetail,
     handleOpenCustomerDetail,
     handleSaveCustomerDetail,
     handleOpenReservationDetail,
