@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { apiRequest } from '../../services/api';
+import { apiRequest, apiFetchRaw } from '../../services/api';
 import { useUiFeedback } from '../../components/common/UiFeedback';
 import { Modal } from '../../components/ui/Modal';
 import {
@@ -58,19 +58,34 @@ import {
   mapDailyTrendToChart,
   mapCumulativeTrendToChart,
   describeBaselineMode,
+  describeCumulativeTitle,
+  describeForecastMethod,
+  capitalizeMonthName,
   type CumulativeChartPoint,
   type ForecastSummaryDto,
+  type AnalyticsMonthPosition,
 } from '../../lib/dashboard-metrics';
-import { formatRupiah } from '../../utils/money';
+import { formatRupiah, formatRupiahRingkas } from '../../utils/money';
 import { formatMonthYearWib, formatWib, formatWibDate } from '../../utils/dateWib';
 
 interface MonthlyKpiSummary {
   totalRevenue: number;
+  realizedRevenue: number;
+  scheduledRevenue: number;
+  realizedServiceRevenue: number;
+  serviceRevenue: number;
+  discountTotal: number;
   lunasRevenue: number;
   pendingRevenue: number;
+  realizedLunasRevenue: number;
+  realizedPendingRevenue: number;
   totalBookings: number;
+  nonCancelledBookings: number;
+  realizedBookings: number;
+  scheduledBookings: number;
   completedBookings: number;
   upcomingBookings: number;
+  overdueBookings: number;
   cancelledBookings: number;
   aov: number;
   repeatCustomersCount: number;
@@ -109,6 +124,7 @@ interface BaselineMeta {
   monthsUsed: number;
   windowStart: { year: number; month: number };
   windowEnd: { year: number; month: number };
+  previousMonthAvailable?: boolean;
 }
 
 interface CategoryRevenueItem {
@@ -125,6 +141,7 @@ interface PaymentMethodItem {
   revenue: number;
   count: number;
   percentage: number;
+  kind: 'INSTRUMENT' | 'STATUS';
 }
 
 interface StaffPerformanceItem {
@@ -140,6 +157,7 @@ interface TopServiceItem {
   serviceName: string;
   count: number;
   estimatedRevenue: number;
+  basis: 'ITEM' | 'BOOKING';
 }
 
 interface TransactionLedgerItem {
@@ -152,6 +170,8 @@ interface TransactionLedgerItem {
   assignedStaffName: string;
   location: string;
   treatmentFee: number;
+  discountAmount: number;
+  netFee: number;
   deliveryFee: number;
   totalFee: number;
   paymentMethod: string;
@@ -164,6 +184,10 @@ interface MonthlyAnalyticsData {
   year: number;
   month: number;
   monthName: string;
+  monthPosition?: AnalyticsMonthPosition;
+  asOfDay?: number;
+  daysInMonth?: number;
+  isForecastAvailable?: boolean;
   kpi: MonthlyKpiSummary;
   dailyTrend: DailyRevenuePoint[];
   cumulativeTrend?: CumulativeChartPoint[];
@@ -179,18 +203,7 @@ interface MonthlyAnalyticsData {
 const CATEGORY_COLORS = chartTheme.series;
 const PAYMENT_COLORS = [chartTheme.series[0], chartTheme.series[1], chartTheme.series[3], chartTheme.danger];
 
-function formatCompactRupiah(amount: number): string {
-  if (amount >= 1_000_000_000) {
-    return `Rp ${(amount / 1_000_000_000).toFixed(1)}M`;
-  }
-  if (amount >= 1_000_000) {
-    return `Rp ${(amount / 1_000_000).toFixed(1)}jt`;
-  }
-  if (amount >= 1_000) {
-    return `Rp ${(amount / 1_000).toFixed(0)}rb`;
-  }
-  return `Rp ${amount}`;
-}
+const formatCompactRupiah = formatRupiahRingkas;
 
 function getLedgerPaymentLabel(status: TransactionLedgerItem['paymentStatus']): string {
   if (status === 'LUNAS') return 'Lunas';
@@ -264,8 +277,19 @@ export const FinancialAnalytics: React.FC = () => {
   );
 
   const baselineAvailable = Boolean(data?.baseline?.available);
+  const previousMonthAvailable = data?.baseline?.previousMonthAvailable !== false;
+  const isForecastAvailable = Boolean(data?.isForecastAvailable);
+  const asOfDay = data?.asOfDay ?? data?.forecastSummary?.asOfDay ?? 0;
+  const daysInMonth = data?.daysInMonth ?? (asOfDay + (data?.forecastSummary?.daysRemaining ?? 0) || 0);
+  const monthPosition = data?.monthPosition;
+  // Toggle "Total" tidak berefek saat breakdown aktif (area total memang
+  // disembunyikan agar stack baru+repeat = total). Jadikan disabled, bukan
+  // tombol yang tampak aktif tapi tidak mengubah apa pun.
+  const breakdownActive = Boolean(cumulativeVisible.new || cumulativeVisible.repeat);
 
-  const currentMonthLabel = data?.monthName ? `${data.monthName} ${selectedYear}` : 'Bulan Ini';
+  const currentMonthLabel = data?.monthName
+    ? `${capitalizeMonthName(data.monthName)} ${selectedYear}`
+    : 'Bulan Ini';
   const prevMonthInfo = data?.baseline?.windowEnd;
   const prevMonthName = prevMonthInfo
     ? formatWibDate(new Date(Date.UTC(prevMonthInfo.year, prevMonthInfo.month - 1, 15)), { month: 'short' })
@@ -328,17 +352,20 @@ export const FinancialAnalytics: React.FC = () => {
         label: `${currentMonthLabel} (Total)`,
         color: chartTheme.accent,
         shape: 'area',
+        disabled: breakdownActive,
+        disabledReason:
+          'Total disembunyikan saat breakdown Pasien Baru/Repeat aktif — jumlah kedua area sudah sama dengan total.',
       },
       {
         key: 'new',
         label: 'Pasien Baru',
-        color: 'rgb(var(--c-info))',
+        color: 'rgb(var(--c-d3))',
         shape: 'area',
       },
       {
         key: 'repeat',
         label: 'Reservasi Repeat',
-        color: chartTheme.accent,
+        color: 'rgb(var(--c-d7))',
         shape: 'area',
       },
       {
@@ -347,6 +374,8 @@ export const FinancialAnalytics: React.FC = () => {
         color: 'rgb(var(--c-info))',
         dashed: true,
         shape: 'line',
+        disabled: !previousMonthAvailable,
+        disabledReason: 'Bulan sebelumnya tidak memiliki transaksi untuk dibandingkan',
       },
       {
         key: 'avg',
@@ -366,12 +395,32 @@ export const FinancialAnalytics: React.FC = () => {
       {
         key: 'forecast',
         label: 'Proyeksi Akhir Bulan',
-        color: chartTheme.accent,
+        color: chartTheme.series[5],
         dashed: true,
         shape: 'line',
+        disabled: !isForecastAvailable,
+        disabledReason:
+          monthPosition === 'past'
+            ? 'Bulan sudah tutup — angka adalah realisasi penuh, bukan proyeksi'
+            : monthPosition === 'future'
+            ? 'Bulan belum berjalan — proyeksi belum bisa dihitung'
+            : daysInMonth > 0 && asOfDay >= daysInMonth
+            ? 'Bulan sudah mencapai hari terakhir — tidak ada sisa hari untuk diproyeksikan'
+            : 'Proyeksi belum tersedia',
       },
     ],
-    [currentMonthLabel, prevMonthLabel, baselineAvailable, data?.baseline]
+    [
+      currentMonthLabel,
+      prevMonthLabel,
+      baselineAvailable,
+      data?.baseline,
+      breakdownActive,
+      isForecastAvailable,
+      monthPosition,
+      asOfDay,
+      daysInMonth,
+      previousMonthAvailable,
+    ]
   );
 
   // Fetch monthly analytics data
@@ -416,18 +465,13 @@ export const FinancialAnalytics: React.FC = () => {
     (selectedYear === now.getFullYear() && selectedMonth === now.getMonth()) ||
     (now.getMonth() === 0 && selectedMonth === 12 && selectedYear === now.getFullYear() - 1);
 
-  // Handle Export CSV
+  // Handle Export CSV — memakai kontrak yang sama dengan apiRequest
+  // (tenant header + cookie sesi), bukan fetch mentah tanpa identitas.
   const handleExportCsv = async () => {
     setExporting(true);
     try {
-      const adminKey = localStorage.getItem('adminApiKey') || '';
-      const response = await fetch(
-        `/api/admin/financial-analytics/export?year=${selectedYear}&month=${selectedMonth}`,
-        {
-          headers: {
-            'x-api-key': adminKey,
-          },
-        }
+      const response = await apiFetchRaw(
+        `/api/admin/financial-analytics/export?year=${selectedYear}&month=${selectedMonth}`
       );
 
       if (!response.ok) {
@@ -471,11 +515,22 @@ export const FinancialAnalytics: React.FC = () => {
 
   const kpi = data?.kpi || {
     totalRevenue: 0,
+    realizedRevenue: 0,
+    scheduledRevenue: 0,
+    realizedServiceRevenue: 0,
+    serviceRevenue: 0,
+    discountTotal: 0,
     lunasRevenue: 0,
     pendingRevenue: 0,
+    realizedLunasRevenue: 0,
+    realizedPendingRevenue: 0,
     totalBookings: 0,
+    nonCancelledBookings: 0,
+    realizedBookings: 0,
+    scheduledBookings: 0,
     completedBookings: 0,
     upcomingBookings: 0,
+    overdueBookings: 0,
     cancelledBookings: 0,
     aov: 0,
     repeatCustomersCount: 0,
@@ -559,14 +614,14 @@ export const FinancialAnalytics: React.FC = () => {
 
           {/* Export CSV / Excel Button */}
           <button
-            aria-label="Download Spreadsheet Excel / CSV"
+            aria-label="Unduh rekap transaksi (CSV)"
             onClick={handleExportCsv}
             disabled={exporting || loading}
             className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-accent hover:bg-accent disabled:opacity-50 text-on-solid text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
-            title="Download Spreadsheet Excel / CSV"
+            title="Unduh rekap transaksi dalam format CSV"
           >
             <FileSpreadsheet size={15} />
-            <span>{exporting ? 'Mengunduh...' : 'Export Excel'}</span>
+            <span>{exporting ? 'Mengunduh...' : 'Export CSV'}</span>
           </button>
 
           {/* Refresh Button */}
@@ -627,58 +682,66 @@ export const FinancialAnalytics: React.FC = () => {
         <>
           {/* 4 Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Total Revenue */}
+        {/* Card 1: Realized Revenue */}
         <div className="bg-surface p-4 sm:p-5 rounded-2xl border border-divider shadow-xs relative overflow-hidden group hover:border-accent transition">
           <div className="flex items-start justify-between">
             <div>
               <p className="text-xs font-bold text-ink-2 uppercase tracking-wider">
-                Total Omset ({data?.monthName || 'Bulan Ini'})
+                Omset Realisasi{' '}
+                {monthPosition === 'current' && asOfDay > 0 ? `(s/d Tgl ${asOfDay})` : ''}
               </p>
               <h3 className="text-2xl font-black text-ink mt-1.5 tracking-tight">
-                {formatRupiah(kpi.totalRevenue)}
+                {formatRupiah(kpi.realizedRevenue)}
               </h3>
             </div>
             <div className="h-10 w-10 rounded-xl bg-success-soft text-accent border border-success-line flex items-center justify-center shadow-2xs shrink-0">
               <DollarSign size={20} />
             </div>
           </div>
-          <div className="mt-3 pt-3 border-t border-divider dark:border-divider flex items-center justify-between text-xs">
-            <span className="text-accent font-bold">
-              ✓ Lunas: {formatRupiah(kpi.lunasRevenue)}
-            </span>
-            <span className="text-warning font-semibold">
-              Tagih: {formatRupiah(kpi.pendingRevenue)}
-            </span>
+          <div className="mt-3 pt-3 border-t border-divider dark:border-divider space-y-1 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-ink-2">Terjadwal sisa bulan</span>
+              <span className="font-semibold text-info">{formatRupiah(kpi.scheduledRevenue)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-ink-2">Total bulan (realisasi + terjadwal)</span>
+              <span className="font-bold text-ink">{formatRupiah(kpi.totalRevenue)}</span>
+            </div>
+            <div className="flex items-center justify-between pt-1 border-t border-divider/60">
+              <span className="text-accent font-bold">✓ Lunas: {formatRupiah(kpi.realizedLunasRevenue)}</span>
+              <span className="text-warning font-semibold">Tagih: {formatRupiah(kpi.realizedPendingRevenue)}</span>
+            </div>
           </div>
         </div>
 
-        {/* Card 2: Total Bookings */}
+        {/* Card 2: Non-cancelled Bookings */}
         <div className="bg-surface p-4 sm:p-5 rounded-2xl border border-divider shadow-xs relative overflow-hidden group hover:border-info transition">
           <div className="flex items-start justify-between">
             <div>
               <p className="text-xs font-bold text-ink-2 uppercase tracking-wider">
-                Total Reservasi
+                Reservasi (Non-Batal)
               </p>
               <h3 className="text-2xl font-black text-ink mt-1.5 tracking-tight">
-                {kpi.totalBookings} <span className="text-sm font-semibold text-ink-2">Kunjungan</span>
+                {kpi.nonCancelledBookings} <span className="text-sm font-semibold text-ink-2">Kunjungan</span>
               </h3>
             </div>
             <div className="h-10 w-10 rounded-xl bg-info-soft text-info border border-info-line flex items-center justify-center shadow-2xs shrink-0">
               <CalendarDays size={20} />
             </div>
           </div>
-          <div className="mt-3 pt-3 border-t border-divider dark:border-divider flex items-center justify-between text-xs text-ink-2">
-            <span className="text-accent font-semibold">
-              {kpi.completedBookings} Selesai
-            </span>
-            <span className="text-info font-semibold">
-              {kpi.upcomingBookings} Mendatang
-            </span>
-            {kpi.cancelledBookings > 0 && (
-              <span className="text-danger font-semibold">
+          <div className="mt-3 pt-3 border-t border-divider dark:border-divider space-y-1 text-xs text-ink-2">
+            <div className="flex items-center justify-between">
+              <span className="text-accent font-semibold">{kpi.completedBookings} Selesai</span>
+              <span className="text-info font-semibold">{kpi.upcomingBookings} Terjadwal</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className={kpi.overdueBookings > 0 ? 'text-warning font-semibold' : ''}>
+                {kpi.overdueBookings} Lewat belum selesai
+              </span>
+              <span className={kpi.cancelledBookings > 0 ? 'text-danger font-semibold' : ''}>
                 {kpi.cancelledBookings} Batal
               </span>
-            )}
+            </div>
           </div>
         </div>
 
@@ -687,7 +750,7 @@ export const FinancialAnalytics: React.FC = () => {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-xs font-bold text-ink-2 uppercase tracking-wider">
-                Rata-rata Order (AOV)
+                AOV Layanan (Realisasi)
               </p>
               <h3 className="text-2xl font-black text-ink mt-1.5 tracking-tight">
                 {formatRupiah(kpi.aov)}
@@ -698,16 +761,16 @@ export const FinancialAnalytics: React.FC = () => {
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-divider dark:border-divider flex items-center justify-between text-xs text-ink-2">
-            <span>Nominal belanja rata-rata per transaksi</span>
+            <span>Nilai layanan bersih ÷ reservasi terjadi (tanpa ongkir &amp; batal)</span>
           </div>
         </div>
 
-        {/* Card 4: Repeat Customer Rate */}
+        {/* Card 4: Repeat Reservation Rate */}
         <div className="bg-surface p-4 sm:p-5 rounded-2xl border border-divider shadow-xs relative overflow-hidden group hover:border-warning transition">
           <div className="flex items-start justify-between">
             <div>
               <p className="text-xs font-bold text-ink-2 uppercase tracking-wider">
-                Rasio Pasien Langganan
+                Rasio Reservasi Repeat
               </p>
               <h3 className="text-2xl font-black text-ink mt-1.5 tracking-tight">
                 {kpi.repeatRatePercentage}% <span className="text-sm font-semibold text-ink-2">Repeat</span>
@@ -718,8 +781,8 @@ export const FinancialAnalytics: React.FC = () => {
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-divider dark:border-divider flex items-center justify-between text-xs text-ink-2">
-            <span className="text-accent font-semibold">{kpi.repeatCustomersCount} Pasien Lama</span>
-            <span className="text-info font-semibold">{kpi.newCustomersCount} Pasien Baru</span>
+            <span className="text-accent font-semibold">{kpi.repeatCustomersCount} Reservasi Repeat</span>
+            <span className="text-info font-semibold">{kpi.newCustomersCount} Reservasi Baru</span>
           </div>
         </div>
       </div>
@@ -732,15 +795,29 @@ export const FinancialAnalytics: React.FC = () => {
               <BarChart2 size={18} className="text-accent" />
               <span>
                 {chartMode === 'cumulative'
-                  ? `Akumulasi MTD & Proyeksi (${data?.monthName} ${selectedYear})`
-                  : `Histori Pendapatan Harian (${data?.monthName} ${selectedYear})`}
+                  ? describeCumulativeTitle(monthPosition, data?.monthName, selectedYear)
+                  : `Histori Pendapatan Harian (${capitalizeMonthName(data?.monthName) || 'Bulan Ini'} ${selectedYear})`}
               </span>
             </h2>
             <p className="text-xs text-ink-2 mt-0.5">
               {chartMode === 'cumulative'
-                ? 'Kurva trajektori akumulasi berjalan (running total) s/d akhir bulan dengan pembanding historis & proyeksi'
+                ? monthPosition === 'past'
+                  ? 'Realisasi penuh bulan yang sudah tutup, dengan pembanding bulan sebelumnya & baseline historis'
+                  : monthPosition === 'future'
+                  ? 'Belum ada realisasi — hanya pembanding historis yang ditampilkan'
+                  : `Realisasi s/d Tgl ${asOfDay || '—'} + proyeksi sisa bulan, dengan pembanding historis`
                 : `Grafik persebaran harian diskrit (Tgl 1 s/d ${data?.dailyTrend?.length || 30})`}
             </p>
+            {chartMode === 'cumulative' && (
+              <p className="text-[11px] text-ink-3 mt-1">
+                {describeForecastMethod(data?.forecastSummary?.method, data?.forecastSummary?.pacingFactor)}
+                {monthPosition === 'current' && isForecastAvailable && (
+                  <>
+                    {' '}· Data realisasi s/d Tgl {asOfDay} · sisa {data?.forecastSummary?.daysRemaining ?? 0} hari
+                  </>
+                )}
+              </p>
+            )}
           </div>
 
           {/* Mode & Filter Controls */}
@@ -1023,14 +1100,27 @@ export const FinancialAnalytics: React.FC = () => {
         <div className="bg-surface p-4 sm:p-5 rounded-2xl border border-divider shadow-xs space-y-4">
           <h2 className="text-sm font-bold text-ink flex items-center gap-2">
             <CreditCard size={16} className="text-accent" />
-            <span>Metode Pembayaran</span>
+            <span>Metode Pembayaran & Kolektibilitas</span>
           </h2>
           <div className="space-y-2.5">
             {(data?.paymentBreakdown || []).map((pay, idx) => (
               <div key={idx} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-ink">{pay.label}</span>
-                  <span className="font-mono font-bold text-accent">{formatRupiah(pay.revenue)} ({pay.percentage}%)</span>
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <span className="font-semibold text-ink flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`text-[9px] font-bold px-1 py-0.5 rounded shrink-0 ${
+                        pay.kind === 'INSTRUMENT'
+                          ? 'bg-info-soft text-info border border-info-line'
+                          : 'bg-warning-soft text-warning border border-warning-line'
+                      }`}
+                    >
+                      {pay.kind === 'INSTRUMENT' ? 'INSTRUMEN' : 'STATUS'}
+                    </span>
+                    <span className="truncate">{pay.label}</span>
+                  </span>
+                  <span className="font-mono font-bold text-accent shrink-0">
+                    {formatRupiah(pay.revenue)} ({pay.percentage}%)
+                  </span>
                 </div>
                 <div className="h-2 w-full bg-fill-1 rounded-full overflow-hidden">
                   <div
@@ -1044,10 +1134,13 @@ export const FinancialAnalytics: React.FC = () => {
               </div>
             ))}
           </div>
+          <p className="text-[10px] text-ink-3">
+            INSTRUMEN = alat bayar reservasi lunas · STATUS = tagihan belum lunas (bukan metode bayar).
+          </p>
 
           <div className="pt-4 border-t border-divider dark:border-divider space-y-3">
             <h3 className="text-xs font-bold text-ink-2 uppercase tracking-wider">
-              Top Layanan Paling Laris
+              Top Layanan (Kontribusi Omset)
             </h3>
             <div className="space-y-2">
               {(data?.topServices || []).slice(0, 4).map((s, idx) => (
@@ -1059,7 +1152,7 @@ export const FinancialAnalytics: React.FC = () => {
                     <span className="font-semibold text-ink truncate">{cleanTreatmentName(stripBufferMetadata(s.serviceName))}</span>
                   </div>
                   <span className="font-bold text-accent shrink-0 font-mono text-[11px]">
-                    {s.count}x ({formatCompactRupiah(s.estimatedRevenue)})
+                    {s.count} {s.basis === 'ITEM' ? 'item' : 'kunjungan'} ({formatCompactRupiah(s.estimatedRevenue)})
                   </span>
                 </div>
               ))}
@@ -1328,6 +1421,11 @@ export const FinancialAnalytics: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap text-right font-mono font-bold text-ink">
                       {formatRupiah(tx.totalFee)}
+                      {tx.discountAmount > 0 && (
+                        <div className="text-[10px] text-danger font-normal">
+                          Diskon: −{formatRupiah(tx.discountAmount)}
+                        </div>
+                      )}
                       {tx.deliveryFee > 0 && (
                         <div className="text-[10px] text-ink-3 font-normal">
                           Ongkir: {formatRupiah(tx.deliveryFee)}
@@ -1429,6 +1527,20 @@ export const FinancialAnalytics: React.FC = () => {
                   <span className="text-ink-2">Biaya Layanan Treatment:</span>
                   <span className="font-mono font-bold text-ink">{formatRupiah(selectedTx.treatmentFee)}</span>
                 </div>
+                {selectedTx.discountAmount > 0 && (
+                  <>
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-ink-2">Diskon:</span>
+                      <span className="font-mono font-bold text-danger">
+                        −{formatRupiah(selectedTx.discountAmount)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-ink-2">Nilai Layanan Bersih:</span>
+                      <span className="font-mono font-bold text-ink">{formatRupiah(selectedTx.netFee)}</span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-ink-2">Ongkos Kirim (Transport):</span>
                   <span className="font-mono font-bold text-ink">{formatRupiah(selectedTx.deliveryFee)}</span>

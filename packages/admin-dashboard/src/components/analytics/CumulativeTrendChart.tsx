@@ -8,11 +8,22 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  ReferenceArea,
 } from 'recharts';
 import { ChartSeriesToggle, type ChartSeriesToggleItem } from './ChartSeriesToggle';
 import { CumulativeComparisonTooltip } from './CumulativeComparisonTooltip';
 import { chartTheme } from '../../lib/chartTheme';
-import { type CumulativeChartPoint, type ForecastSummaryDto } from '../../lib/dashboard-metrics';
+import { describeForecastMethod, type CumulativeChartPoint, type ForecastSummaryDto } from '../../lib/dashboard-metrics';
+import { formatRupiahRingkas } from '../../utils/money';
+
+const SERIES_COLOR = {
+  total: chartTheme.accent,
+  new: 'rgb(var(--c-d3))',
+  repeat: 'rgb(var(--c-d7))',
+  last: 'rgb(var(--c-info))',
+  avg: 'rgb(var(--c-warning))',
+  forecast: chartTheme.series[5],
+} as const;
 
 export interface CumulativeTrendChartProps {
   data: CumulativeChartPoint[];
@@ -28,16 +39,7 @@ export interface CumulativeTrendChartProps {
 }
 
 function formatCompactRupiah(amount: number): string {
-  if (amount >= 1_000_000_000) {
-    return `Rp ${(amount / 1_000_000_000).toFixed(1)}M`;
-  }
-  if (amount >= 1_000_000) {
-    return `Rp ${(amount / 1_000_000).toFixed(1)}jt`;
-  }
-  if (amount >= 1_000) {
-    return `Rp ${(amount / 1_000).toFixed(0)}rb`;
-  }
-  return `Rp ${amount}`;
+  return formatRupiahRingkas(amount);
 }
 
 export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
@@ -95,20 +97,34 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
           <ComposedChart data={data} margin={{ top: 10, right: 10, left: 0, bottom: 20 }}>
             <defs>
               <linearGradient id="colorCumRevenue" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={chartTheme.accent} stopOpacity={0.25} />
-                <stop offset="95%" stopColor={chartTheme.accent} stopOpacity={0} />
+                <stop offset="5%" stopColor={SERIES_COLOR.total} stopOpacity={0.25} />
+                <stop offset="95%" stopColor={SERIES_COLOR.total} stopOpacity={0} />
               </linearGradient>
               <linearGradient id="colorCumNew" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="rgb(var(--c-info))" stopOpacity={0.22} />
-                <stop offset="95%" stopColor="rgb(var(--c-info))" stopOpacity={0} />
+                <stop offset="5%" stopColor={SERIES_COLOR.new} stopOpacity={0.22} />
+                <stop offset="95%" stopColor={SERIES_COLOR.new} stopOpacity={0} />
               </linearGradient>
               <linearGradient id="colorCumRepeat" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={chartTheme.accent} stopOpacity={0.22} />
-                <stop offset="95%" stopColor={chartTheme.accent} stopOpacity={0} />
+                <stop offset="5%" stopColor={SERIES_COLOR.repeat} stopOpacity={0.22} />
+                <stop offset="95%" stopColor={SERIES_COLOR.repeat} stopOpacity={0} />
               </linearGradient>
             </defs>
 
             <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+
+            {/* Zona proyeksi: latar berbeda agar tidak terbaca sebagai realisasi. */}
+            {forecastSummary?.method !== 'HISTORICAL' &&
+              forecastSummary?.method !== 'NOT_APPLICABLE' &&
+              forecastSummary != null &&
+              forecastSummary.asOfDay > 0 &&
+              forecastSummary.daysRemaining > 0 && (
+                <ReferenceArea
+                  x1={forecastSummary.asOfDay + 1}
+                  x2={forecastSummary.asOfDay + forecastSummary.daysRemaining}
+                  fill="rgb(var(--c-ink-3))"
+                  fillOpacity={0.07}
+                />
+              )}
 
             <XAxis
               dataKey="day"
@@ -156,7 +172,7 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
                 type="monotone"
                 dataKey={keys.new}
                 stackId="cum"
-                stroke="rgb(var(--c-info))"
+                stroke={SERIES_COLOR.new}
                 fill="url(#colorCumNew)"
                 strokeWidth={2}
                 dot={false}
@@ -170,7 +186,7 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
                 type="monotone"
                 dataKey={keys.repeat}
                 stackId="cum"
-                stroke={chartTheme.accent}
+                stroke={SERIES_COLOR.repeat}
                 fill="url(#colorCumRepeat)"
                 strokeWidth={2}
                 dot={false}
@@ -183,7 +199,7 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
               <Line
                 type="monotone"
                 dataKey={keys.last}
-                stroke="rgb(var(--c-info))"
+                stroke={SERIES_COLOR.last}
                 strokeDasharray="4 4"
                 strokeWidth={2}
                 dot={false}
@@ -196,7 +212,7 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
               <Line
                 type="monotone"
                 dataKey={keys.avg}
-                stroke="rgb(var(--c-warning))"
+                stroke={SERIES_COLOR.avg}
                 strokeWidth={2.5}
                 dot={false}
                 connectNulls={false}
@@ -208,7 +224,7 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
               <Line
                 type="monotone"
                 dataKey={keys.forecast}
-                stroke={chartTheme.accent}
+                stroke={SERIES_COLOR.forecast}
                 strokeDasharray="3 3"
                 strokeWidth={2}
                 dot={false}
@@ -220,14 +236,23 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
       </div>
 
       {/* Catatan Kaki Baseline & Forecasting */}
-      <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-ink-3 border-t border-divider gap-1">
-        <span>
-          * {baselineAvailable
-            ? `Basis baseline ${monthsUsed} bulan historis (diminta ${monthsRequested})`
-            : 'Baseline historis dinonaktifkan (data belum cukup)'}
-          {forecastSummary?.method === 'RUN_RATE_FLAT' && ' · Proyeksi memakai run-rate harian (riwayat baseline belum cukup)'}
+      <div className="pt-2 flex flex-col sm:flex-row sm:items-start justify-between text-[11px] text-ink-3 border-t border-divider gap-1">
+        <span className="space-x-1">
+          <span>
+            * {baselineAvailable
+              ? `Basis baseline ${monthsUsed} bulan historis (diminta ${monthsRequested})`
+              : 'Baseline historis dinonaktifkan (data belum cukup)'}
+          </span>
+          <span>· {describeForecastMethod(forecastSummary?.method, forecastSummary?.pacingFactor)}</span>
+          {forecastSummary && forecastSummary.scheduledFutureRevenue > 0 && (
+            <span>· Terjadwal sisa bulan: {formatRupiahRingkas(forecastSummary.scheduledFutureRevenue)}</span>
+          )}
         </span>
-        <span className="italic">Garis putus-putus = proyeksi statistik berjalan, bukan jaminan mutlak.</span>
+        <span className="italic">
+          {forecastSummary?.method === 'HISTORICAL' || forecastSummary?.method === 'NOT_APPLICABLE'
+            ? 'Tidak ada proyeksi untuk periode ini.'
+            : 'Bidang abu-abu & garis putus-putus = proyeksi, bukan realisasi.'}
+        </span>
       </div>
     </div>
   );

@@ -4,6 +4,26 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-08 - Fix: Kontrak Angka & Tombol Transaksi/Pendapatan (Lanjutan #378, P0+P1)
+
+- **Konteks:** Audit marketing & business development menemukan tiga angka "omset" berbeda di satu layar tanpa penjelasan (KPI = realisasi + jadwal masa depan, kurva = realisasi s/d hari ini, proyeksi = estimasi), serta tombol/legenda blok "Akumulasi MTD & Proyeksi" yang tidak mencerminkan logika render. Perbaikan ini menyatukan definisi tanpa mengubah skema DB.
+- **P0 — Kepercayaan angka:**
+  1. **KPI realisasi vs pipeline (`src/services/financial-analytics.service.ts`):** `MonthlyKpiSummary` diperluas dengan `realizedRevenue`, `scheduledRevenue`, `realizedServiceRevenue`, `serviceRevenue`, `discountTotal`, `realizedLunasRevenue`/`realizedPendingRevenue`, `nonCancelledBookings`, `realizedBookings`, `scheduledBookings`, dan `overdueBookings`. "Sudah terjadi" memakai batas hari WIB yang sama dengan `isPastOrToday`.
+  2. **Partisi status kanonis:** `completed + upcoming + overdue + cancelled = totalBookings`; `upcomingBookings` kini hanya jadwal masa depan, reservasi lampau-belum-selesai dipindah ke `overdueBookings`.
+  3. **AOV:** nilai layanan bersih (setelah diskon, tanpa ongkir) ÷ reservasi realisasi non-batal — tidak lagi memakai penyebut yang memuat reservasi batal.
+  4. **Metode Pembayaran:** item diberi `kind: 'INSTRUMENT' | 'STATUS'`; reservasi belum lunas tidak lagi dihitung sebagai instrumen Transfer/QRIS/Cash.
+  5. **Top Layanan:** diberi `basis: 'ITEM' | 'BOOKING'`, nominal memakai nilai layanan (bukan `totalFee` yang memuat ongkir), dan diurut kontribusi omset.
+  6. **Diskon transparan:** `TransactionLedgerItem.discountAmount`/`netFee` tampil di tabel, modal rincian, dan CSV (kolom Diskon + Nilai Layanan Bersih) sehingga `Layanan − Diskon + Ongkir = Total` balance.
+  7. **Export CSV:** memakai `apiFetchRaw` (tenant header + cookie sesi) dan label tombol diperbaiki dari "Export Excel" menjadi "Export CSV".
+- **P1 — Tombol & logika blok Akumulasi MTD:**
+  1. **Disabled state eksplisit:** toggle Proyeksi (bulan lampau/masa depan/hari terakhir), Bulan Lalu (M-1 kosong), dan Total (saat breakdown Baru/Repeat aktif) memakai `disabled` + `disabledReason` yang sudah ada di `ChartSeriesToggle`.
+  2. **Warna & zona:** Total vs Reservasi Repeat tidak lagi berbagi warna; garis proyeksi memakai warna berbeda + `ReferenceArea` abu-abu untuk sisa bulan.
+  3. **Judul & konteks dinamis:** "Akumulasi MTD & Proyeksi" hanya untuk bulan berjalan; bulan lampau → "Akumulasi Penuh", bulan depan → "Belum Berjalan"; nama bulan dikapitalisasi; `method`, `pacingFactor`, `scheduledFutureRevenue`, `asOfDay`, dan sisa hari ditampilkan.
+  4. **Tooltip:** "Terjadwal hari ini" → "Terjadwal pada tanggal ini"; "Estimasi Tutup Bulan" dipindah ke header (tidak berulang di setiap titik); badge MoM tersedia di titik proyeksi; footer menampilkan data s/d tanggal & sisa hari.
+  5. **Konsistensi metrik harian:** `mapDailyTrendToChart` men-`null`-kan `bookings` untuk hari mendatang, sama seperti `revenue`, sehingga metrik Reservasi tidak menampilkan jadwal masa depan sebagai realisasi.
+  6. **Cache:** kunci bulanan memuat `mode`, `smoothingWindowDays`, dan `minMonths` agar perubahan setelan baseline tidak tertahan cache 30 detik.
+- **Pengujian & Kualitas:** `tests/unit/financial-analytics-kpi-contract.test.ts` (9 kasus kontrak) + perluasan `dashboard-metrics.test.ts`; typecheck backend & dashboard, build dashboard, `check:design`, dan `check:ui-reuse` hijau. Kesenjangan keputusan komersial (target/quota, kanal akuisisi + CAC/ROAS, aging piutang, no-show KPI) tetap tercatat OPEN di `docs/KNOWN_ISSUES.md` §378(g).
+
 #### 2026-11-26 - Feat: Grafik Akumulasi MTD, Forecasting Runway & Breakdown Repeat (#378)
 
 - **Konteks:** Menjawab kebutuhan visualisasi performa kumulatif Month-to-Date (MTD) dengan kurva akumulasi berjalan (S-curve non-decreasing), perbandingan langsung terhadap garis bulan lalu dan baseline rata-rata historis (3, 6, 12 bulan), runway forecasting akhir bulan berbasis pace historis + komitmen booking terjadwal, serta visualisasi breakdown pasien baru vs reservasi repeat.

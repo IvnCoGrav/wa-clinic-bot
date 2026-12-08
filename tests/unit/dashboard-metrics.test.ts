@@ -4,6 +4,10 @@ import {
   hasChartData,
   formatRupiah,
   mapCumulativeTrendToChart,
+  mapDailyTrendToChart,
+  describeCumulativeTitle,
+  describeForecastMethod,
+  capitalizeMonthName,
 } from '../../packages/admin-dashboard/src/lib/dashboard-metrics';
 
 describe('dashboard-metrics helper (audit anti-slop)', () => {
@@ -115,6 +119,49 @@ describe('dashboard-metrics helper (audit anti-slop)', () => {
       expect(res[1].cumulativeRevenue).toBeNull();
       expect(res[1].cumulativeForecastRevenue).toBe(300000);
       expect(res[1].scheduledRevenue).toBe(200000);
+    });
+  });
+
+  describe('mapDailyTrendToChart — konsistensi metrik', () => {
+    it('men-null-kan revenue DAN bookings untuk hari yang belum terjadi', () => {
+      const res = mapDailyTrendToChart([
+        { day: 1, isPastOrToday: true, revenue: 100000, bookingsCount: 2 },
+        { day: 20, isPastOrToday: false, revenue: 500000, bookingsCount: 7 },
+      ]);
+
+      expect(res[0].revenue).toBe(100000);
+      expect(res[0].bookings).toBe(2);
+      // Metrik Reservasi tidak boleh menampilkan jadwal masa depan sebagai realisasi.
+      expect(res[1].revenue).toBeNull();
+      expect(res[1].bookings).toBeNull();
+    });
+  });
+
+  describe('helper judul & proyeksi', () => {
+    it('mengapitalisasi nama bulan dari backend', () => {
+      expect(capitalizeMonthName('desember')).toBe('Desember');
+      expect(capitalizeMonthName('')).toBe('');
+      expect(capitalizeMonthName(null)).toBe('');
+    });
+
+    it('judul mengikuti posisi bulan', () => {
+      expect(describeCumulativeTitle('current', 'desember', 2026)).toBe(
+        'Akumulasi MTD & Proyeksi (Desember 2026)'
+      );
+      expect(describeCumulativeTitle('past', 'november', 2026)).toBe(
+        'Akumulasi Penuh (November 2026)'
+      );
+      expect(describeCumulativeTitle('future', 'januari', 2027)).toBe(
+        'Belum Berjalan (Januari 2027)'
+      );
+    });
+
+    it('menjelaskan metode proyeksi termasuk pacing factor', () => {
+      expect(describeForecastMethod('BASELINE_PACED', 1.124)).toContain('1.12×');
+      expect(describeForecastMethod('BASELINE_ONLY')).toContain('baseline historis');
+      expect(describeForecastMethod('RUN_RATE_FLAT')).toContain('run-rate');
+      expect(describeForecastMethod('HISTORICAL')).toContain('realisasi penuh');
+      expect(describeForecastMethod('NOT_APPLICABLE')).toContain('belum berjalan');
     });
   });
 });

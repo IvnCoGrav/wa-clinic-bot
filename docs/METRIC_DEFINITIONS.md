@@ -120,4 +120,80 @@ Kontrak kanonis perhitungan pembanding historis harian (*Daily Baseline*) yang b
 - **Ambang Ketersediaan Data (`minMonths`)**: Baseline hanya dinyatakan aktif (`available: true`) bila jumlah bulan yang memiliki transaksi aktif $\ge \text{minMonths}$ (default 3 bulan). Bila kurang, baseline diberi tanda `available: false` dengan alasan `INSUFFICIENT_HISTORY` agar tidak menampilkan kurva semu pada klinik baru.
 - **Catatan Snapshot**: Baseline dihitung dinamis dari data transaksi dengan caching 10 menit (TTL 600 detik). Angka historis mencerminkan resolusi billing terkini.
 
+---
+
+## 9. KPI Transaksi & Pendapatan (Financial Analytics)
+
+Kontrak ini berlaku untuk kartu KPI, tabel rincian, breakdown, dan ekspor CSV di halaman **Transaksi & Pendapatan** (`packages/admin-dashboard/src/pages/tenant/FinancialAnalytics.tsx`) yang dilayani `src/services/financial-analytics.service.ts`.
+
+### 9.1 Pemecahan realisasi vs pipeline
+Tiga angka "omset" di layar ini **tidak boleh** saling bertukar arti:
+
+| Field | Arti | Rumus |
+|---|---|---|
+| `realizedRevenue` | Omset yang **sudah terjadi** (realisasi) | Total tagihan reservasi non-batal dengan hari booking $\le$ hari ini (WIB) |
+| `scheduledRevenue` | Pipeline, belum terjadi | Total tagihan reservasi non-batal dengan hari booking $>$ hari ini (WIB) |
+| `totalRevenue` | Omset bulan penuh (realisasi + pipeline) | `realizedRevenue + scheduledRevenue` |
+
+- **Batas "sudah terjadi"**: perbandingan **hari kalender WIB** (bukan jam server) agar identik dengan `isPastOrToday` pada kurva harian. Reservasi hari ini dihitung realisasi sejak 00:00 WIB.
+- **Total tagihan** = `purchase_value + delivery_fee` (ongkir ikut ditagihkan). Nilai layanan saja dilacak terpisah di `serviceRevenue`.
+- **KPI "Omset Realisasi"** di dashboard menampilkan `realizedRevenue`, dengan baris bantu `terjadwal`, `total`, `realisasi lunas`, dan `realisasi tagih`.
+
+### 9.2 AOV (Average Order Value)
+$$\text{AOV} = \frac{\text{realizedServiceRevenue}}{\text{realizedBookings}}$$
+
+- `realizedServiceRevenue` = Σ nilai layanan **setelah diskon** dan **tanpa ongkir** (`netFee`) untuk reservasi realisasi.
+- `realizedBookings` = jumlah reservasi realisasi yang **tidak batal**.
+- Penyebut **tidak boleh** memuat reservasi batal maupun reservasi masa depan -> nilai 0 bila tidak ada realisasi.
+- AOV sengaja **tidak** memakai ongkir agar angkanya mencerminkan harga jasa klinik, bukan biaya transport pasien.
+
+### 9.3 Partisi status reservasi
+Invarian wajib: `completedBookings + upcomingBookings + overdueBookings + cancelledBookings = totalBookings`.
+
+| Field | Arti |
+|---|---|
+| `completedBookings` | Reservasi berstatus selesai di bulan tersebut |
+| `upcomingBookings` | Reservasi **masa depan** (hari booking > hari ini WIB) |
+| `overdueBookings` | Reservasi **lampau yang belum selesai** (hari booking < hari ini, status belum selesai/batal) |
+| `cancelledBookings` | Reservasi batal |
+| `nonCancelledBookings` | Basis repeat rate & konversi: `totalBookings − cancelledBookings` |
+
+`upcomingBookings` **tidak lagi** memuat reservasi lampau yang menggantung; angka itu dipisah ke `overdueBookings` agar follow-up operasional bisa ditindaklanjuti.
+
+### 9.4 Repeat rate
+$$\text{repeatRate} = \frac{\text{repeatCustomersCount}}{\text{nonCancelledBookings}} \times 100$$
+Penyebut memakai reservasi non-batal karena reservasi batal tidak pernah menjadi kunjungan riil.
+
+### 9.5 Metode Pembayaran & Kolektibilitas
+Setiap item breakdown membawa `kind`:
+
+- `INSTRUMENT` — alat bayar riil (`TRANSFER`, `QRIS`, `CASH`, `LUNAS_TANPA_METODE`). **Hanya reservasi lunas** yang boleh masuk ke kategori ini, meskipun kolom `payment_method` terisi pada reservasi yang belum dibayar.
+- `STATUS` — status tagihan, mis. `TAGIH_DI_TEMPAT` untuk reservasi belum lunas (termasuk reservasi lampau yang belum selesai).
+
+Persentase dihitung terhadap total nilai reservasi non-batal, sehingga INSTRUMENT + STATUS berjumlah 100%.
+
+### 9.6 Top Layanan
+Setiap item membawa `basis`:
+
+- `basis = 'ITEM'` — dihitung dari jumlah item treatment pada reservasi (reservasi dengan beberapa item dihitung per item).
+- `basis = 'BOOKING'` — fallback bila reservasi tidak punya rincian item; dihitung per reservasi.
+
+Nominal memakai `estimatedRevenue` = nilai layanan (fallback `treatmentFee`, **bukan** `totalFee` yang memuat ongkir). Daftar diurut menurun berdasarkan `estimatedRevenue` (kontribusi omset), bukan jumlah kunjungan.
+
+### 9.7 Rincian transaksi & CSV
+`TransactionLedgerItem` mengekspos `treatmentFee`, `discountAmount`, `netFee`, `deliveryFee`, `totalFee` sehingga identitas berikut selalu balance:
+
+$$\text{treatmentFee} - \text{discountAmount} + \text{deliveryFee} = \text{totalFee}$$
+
+Kolom `Diskon (Rp)` dan `Nilai Layanan Bersih (Rp)` disertakan di ekspor CSV agar rekonsiliasi dengan tabel dan modal rincian tidak butuh kalkulasi ulang.
+
+### 9.8 Proyeksi (forecasting)
+- Proyeksi hanya diterbitkan bila `monthPosition === 'current'` **dan** `asOfDay < daysInMonth`; selain itu `isForecastAvailable = false` dan toggle proyeksi di dashboard dinonaktifkan dengan alasan eksplisit.
+- Nilai proyeksi memakai lantai komitmen: $\max(\text{booked}, \text{expected})$ sehingga reservasi terjadwal yang sudah pasti tidak digambarkan lebih rendah oleh pacing historis.
+- Label metode di UI: `BASELINE_PACED` (baseline × pacing, menyertakan `pacingFactor`), `BASELINE_ONLY`, `RUN_RATE_FLAT`, `HISTORICAL` (bulan lampau, proyeksi = realisasi), `NOT_APPLICABLE` (bulan belum berjalan).
+- Proyeksi adalah estimasi trajektori matematis, **bukan** jaminan omset.
+
+### 9.9 Kesenjangan keputusan komersial (belum ada)
+Belum tersedia di halaman ini: target/quota vs realisasi, omset per kanal akuisisi + CAC/ROAS, margin per treatment, aging piutang, KPI no-show/cancel rate, serta LTV/ARPU. Tercatat di `docs/KNOWN_ISSUES.md` §378(g).
+
 
