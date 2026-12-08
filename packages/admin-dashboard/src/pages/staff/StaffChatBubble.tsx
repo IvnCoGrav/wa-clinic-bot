@@ -154,7 +154,7 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
         <div
           className={`relative group max-w-[85%] sm:max-w-[70%] p-3 rounded-2xl text-xs leading-relaxed shadow-xs transition ${
             isRevoked
-              ? 'bg-slate-200/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 italic'
+              ? 'bg-slate-200/85 dark:bg-slate-800/85 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
               : isInbound
                 ? 'bg-surface text-ink rounded-tl-xs border border-divider'
                 : isBot
@@ -162,13 +162,7 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
                   : 'bg-bubble-out text-ink rounded-tr-xs border border-accent/20'
           }`}
         >
-          {isRevoked ? (
-            <div className="flex items-center gap-1.5 py-0.5 text-slate-600 dark:text-slate-300">
-              <Ban size={12} className="text-slate-500 dark:text-slate-400 shrink-0" />
-              <span className="italic">Pesan ini telah dihapus</span>
-            </div>
-          ) : (
-            <>
+          <>
               {/* Quoted Message Preview */}
               {quotedMsg && (
                 <div className="mb-2 p-2 rounded-lg border-l-[3px] border-accent bg-black/[0.04] text-[11px] leading-snug">
@@ -238,8 +232,14 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
 
               {/* Teks dirender tepat satu kali lewat resolver terpusat. */}
               {(() => {
+                const effectiveContent =
+                  isRevoked &&
+                  (msg.content === '🚫 Pesan ini telah dihapus' || msg.content === '🚫 Pesan ini telah ditarik') &&
+                  typeof (msg as any).payload_raw?.original_content === 'string'
+                    ? (msg as any).payload_raw.original_content
+                    : msg.content;
                 const hasVisual = isLocationMsg || isAudioMsg || !!media;
-                const displayText = resolveMessageDisplayText({ content: msg.content, media }, { maskPhone: !isSupervisor });
+                const displayText = resolveMessageDisplayText({ content: effectiveContent, media }, { maskPhone: !isSupervisor });
                 if (!displayText) {
                   if (hasVisual) return null;
                   return <div className="text-[11px] italic text-ink-2">[Pesan tanpa teks]</div>;
@@ -247,6 +247,11 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
                 return <div className="whitespace-pre-wrap break-words select-text">{displayText}</div>;
               })()}
             </>
+          {isRevoked && (
+            <div className="flex items-center gap-1 mt-1 pt-1 border-t border-slate-300/70 dark:border-slate-600/70 text-[10px] text-slate-500 dark:text-slate-400 italic select-none">
+              <Ban size={10} className="text-slate-500 dark:text-slate-400 shrink-0" />
+              <span>Pesan ini dihapus</span>
+            </div>
           )}
 
           {/* Meta Info & Delivery Ticks */}
