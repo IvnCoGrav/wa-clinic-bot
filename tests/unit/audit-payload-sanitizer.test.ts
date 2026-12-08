@@ -110,4 +110,38 @@ describe('Task 0.9: Audit Payload Sanitizer Contract (Fase 3)', () => {
     expect(fromTopJson.phone).toMatch(/^0812\*{4}7890$/);
     expect(fromTopJson.value).toBe(120000);
   });
+
+  it('4. Fase 1.4: meredaksi ipAddress, email, koordinat geo (lat/lng), dan notes tanpa mengubah data komersial', async () => {
+    const { sanitizeAuditPayload } = await import('../../src/services/audit-payload-sanitizer');
+
+    const sanitized = sanitizeAuditPayload('MANUAL_SEND_META_EVENT', {
+      ipAddress: '114.124.205.12',
+      ip_address: '180.244.10.5',
+      client_ip_address: '10.0.0.1',
+      email: 'bunda.siti@example.com',
+      customerEmail: 'admin@klinik.id',
+      lat: -7.2575,
+      lng: 112.7521,
+      latitude: -7.3,
+      longitude: 112.7,
+      notes: 'Pasien minta datang pagi',
+      catatan: 'Rumah pagar putih',
+      value: 250000,
+      currency: 'IDR',
+    });
+
+    expect(sanitized.ipAddress).toBe('[REDACTED_IP]');
+    expect(sanitized.ip_address).toBe('[REDACTED_IP]');
+    expect(sanitized.client_ip_address).toBe('[REDACTED_IP]');
+    expect(sanitized.email).toBe('b***@example.com');
+    expect(sanitized.customerEmail).toBe('a***@klinik.id');
+    expect(sanitized.lat).toBe('[REDACTED]');
+    expect(sanitized.lng).toBe('[REDACTED]');
+    expect(sanitized.latitude).toBe('[REDACTED]');
+    expect(sanitized.longitude).toBe('[REDACTED]');
+    expect(sanitized.notes).toBe('[REDACTED]');
+    expect(sanitized.catatan).toBe('[REDACTED]');
+    expect(sanitized.value).toBe(250000);
+    expect(sanitized.currency).toBe('IDR');
+  });
 });

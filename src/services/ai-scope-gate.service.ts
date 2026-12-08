@@ -62,6 +62,7 @@ export async function enforceAiScopeGate(params: {
   content: string;
   waMessageId: string;
   payloadRaw: any;
+  createdAt?: Date;
 }): Promise<AiScopeGateResult> {
   const { customer, conversation, tenantId } = params;
 
@@ -149,6 +150,7 @@ export async function enforceAiScopeGate(params: {
     content: params.content,
     waMessageId: params.waMessageId,
     payloadRaw: params.payloadRaw,
+    ...(params.createdAt ? { createdAt: params.createdAt } : {}),
   });
 
   console.log(

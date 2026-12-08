@@ -38,15 +38,17 @@ describe('Meta Full-Funnel Attribution & Landing URL Preservation', () => {
     const entries = Array.from(memoryAdClicks.entries());
     expect(entries.length).toBeGreaterThan(0);
 
-    const [trackingCode, record] = entries[0];
-    expect(trackingCode).toBeDefined();
+    const [key, record] = entries[0];
+    // Kunci map kini komposit `${tenantId}:${trackingCode}`; kode bisnis ada di record.
+    expect(key).toContain(':');
+    expect(record.trackingCode).toBeDefined();
     expect(record.landingUrl).toBe(targetLandingUrl);
     expect(record.utmSource).toBe('ig');
     expect(record.fbclid).toBe('PAcGRvZgJleHRu');
 
     // Cek bahwa HTML mengandung AddToCart pixel dan waUrl dengan Promo[code]
     expect(res.body).toContain("fbq('track', 'AddToCart'");
-    expect(res.body).toContain(`Promo%5B${trackingCode}%5D`);
+    expect(res.body).toContain(`Promo%5B${record.trackingCode}%5D`);
   });
 
   it('2. GET /cta cleanly merges query params if landing_url is provided without query string', async () => {

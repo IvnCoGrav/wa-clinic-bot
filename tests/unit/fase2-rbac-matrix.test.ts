@@ -115,7 +115,90 @@ describe('FASE 2: RBAC Matrix & Tenant Isolation Suite (Tasks 2.1 & 2.2)', () =>
         const body = JSON.parse(res.body);
         expect(['FORBIDDEN_STAFF_ROLE', 'FORBIDDEN_ROLE_SCOPE']).toContain(body.code);
       });
+
+      it(`[1.2] Role ${name} MUST be blocked (403) from calling POST /api/admin/customers/:id/send-event`, async () => {
+        (prisma as any).roleApiScope = {
+          findMany: vi.fn().mockResolvedValue([
+            { api_prefix: '/api/admin/customers', methods: 'GET,POST,PUT,PATCH' },
+          ]),
+        };
+
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/admin/customers/cust-1/send-event',
+          headers: {
+            cookie: `staff_session=${token}`,
+            'x-requested-with': 'XMLHttpRequest',
+          },
+          payload: { eventName: 'Purchase', value: 150000 },
+        });
+
+        expect(res.statusCode).toBe(403);
+        const body = JSON.parse(res.body);
+        expect(body.code).toBe('FORBIDDEN_STAFF_ROLE');
+      });
     }
+
+    it('[1.2] ADMIN_CS still allowed to DELETE /api/admin/reservation/:id when scoped (CD-01 regression)', async () => {
+      (prisma as any).roleApiScope = {
+        findMany: vi.fn().mockResolvedValue([
+          { api_prefix: '/api/admin/reservation', methods: '*' },
+        ]),
+      };
+      (prisma as any).reservation = {
+        findFirst: vi.fn().mockResolvedValue(null),
+      };
+
+      const res = await app.inject({
+        method: 'DELETE',
+        url: '/api/admin/reservation/res-nonexistent',
+        headers: {
+          cookie: 'staff_session=token-admin-cs',
+          'x-requested-with': 'XMLHttpRequest',
+        },
+      });
+
+      expect(res.statusCode).not.toBe(403);
+    });
+
+    it('[1.2] SUPER_ADMIN and X-API-KEY MUST NOT get 403 on POST /api/admin/customers/:id/send-event', async () => {
+      vi.mocked(prisma.customer.findFirst).mockResolvedValue(null);
+
+      const resApiKey = await app.inject({
+        method: 'POST',
+        url: '/api/admin/customers/cust-missing/send-event',
+        headers: {
+          'x-api-key': adminKey,
+          'x-tenant-id': 'tenant-a',
+        },
+        payload: { eventName: 'Lead' },
+      });
+      expect(resApiKey.statusCode).toBe(404);
+
+      vi.spyOn(StaffAuthService, 'validateSession').mockResolvedValueOnce({
+        id: 'sess-sa',
+        token_hash: 'hash-sa',
+        staff_id: 'staff-sa',
+        staff: {
+          id: 'staff-sa',
+          name: 'Super Admin',
+          role: 'SUPER_ADMIN',
+          tenant_id: 'tenant-a',
+          is_active: true,
+        },
+      } as any);
+
+      const resSuperAdmin = await app.inject({
+        method: 'POST',
+        url: '/api/admin/customers/cust-missing/send-event',
+        headers: {
+          cookie: 'staff_session=token-super-admin',
+          'x-requested-with': 'XMLHttpRequest',
+        },
+        payload: { eventName: 'Lead' },
+      });
+      expect(resSuperAdmin.statusCode).toBe(404);
+    });
 
     it('Super Admin with X-API-KEY MUST be allowed to access settings endpoints', async () => {
       (prisma as any).tenant = {

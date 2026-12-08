@@ -7,6 +7,51 @@ import { classifyPatientEntity } from '../utils/reservation-text-parser';
 import { ConflictCheckUnavailableError } from './reservation-core.service';
 import { PURCHASE_REVIEW_NOT_APPLICABLE } from './capi-review-status';
 
+/**
+ * Nilai GROSS paket untuk pelaporan CAPI (V5-C). Sesi 1 melaporkan nilai penuh
+ * paket, sementara `reservations.purchase_value` tetap per sesi.
+ * Dibaca batch agar route tidak menambah panggilan Prisma per baris antrean.
+ */
+export async function getSeriesPurchaseValues(
+  tenantId: string,
+  seriesIds: string[]
+): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const uniqueIds = Array.from(new Set(seriesIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return result;
+  try {
+    const rows = await prisma.reservationSeries.findMany({
+      where: { id: { in: uniqueIds }, tenant_id: tenantId },
+      select: { id: true, purchase_value: true },
+    });
+    for (const row of rows as any[]) {
+      if (row.purchase_value && row.purchase_value > 0) {
+        result.set(row.id, row.purchase_value);
+      }
+    }
+  } catch {
+    // DB offline / model belum tersedia → caller fallback ke nilai per sesi.
+  }
+  return result;
+}
+
+/** Nilai GROSS satu paket berseri; undefined bila tidak ada / DB offline. */
+export async function getSeriesPurchaseValue(
+  tenantId: string,
+  seriesId: string
+): Promise<number | undefined> {
+  try {
+    const row = await prisma.reservationSeries.findFirst({
+      where: { id: seriesId, tenant_id: tenantId },
+      select: { purchase_value: true },
+    });
+    if (row?.purchase_value && row.purchase_value > 0) return row.purchase_value;
+  } catch {
+    // DB offline → caller fallback ke nilai per sesi.
+  }
+  return undefined;
+}
+
 export interface CreateSeriesParams {
   customerId: string;
   treatmentName: string;

@@ -126,6 +126,43 @@ export function decryptCapiToken(raw: string): string | null {
  * dengan mengekstrak nested query `landing_url` bila ada atau memetakan domain backend /cta
  * ke domain landing page tenant yang aktif di database secara dinamis.
  */
+/**
+ * Buang makro iklan yang gagal dirender ({{...}}) dan separator query kosong.
+ * Bukan regex semantik: hanya pembersihan token teknis URL.
+ */
+function stripUrlMacros(value: string): string {
+  let out = value
+    .replace(/\{\{[^{}]*\}\}/g, '')
+    .replace(/\{[^{}]*\}/g, '');
+
+  // Gunakan parser URL standar untuk membuang query param yang nilainya kosong
+  // akibat makro dihapus — bukan regex yang bisa meninggalkan separator rusak.
+  if (/^https?:\/\//i.test(out)) {
+    try {
+      const parsed = new URL(out);
+      for (const key of Array.from(parsed.searchParams.keys())) {
+        if (!parsed.searchParams.get(key)) parsed.searchParams.delete(key);
+      }
+      out = parsed.toString();
+    } catch {
+      // URL tidak valid: biarkan validateAbsoluteUrl yang memutuskan.
+    }
+  }
+
+  return out.replace(/[?&]$/, '');
+}
+
+/** Validasi absolut http(s) tanpa mengubah bentuk URL asli (path/query dipertahankan). */
+function validateAbsoluteUrl(candidate: string): string | undefined {
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    return candidate;
+  } catch {
+    return undefined;
+  }
+}
+
 export function resolveCanonicalLandingUrl(
   rawLandingUrl?: string | null,
   tenantLandingDomain?: string | null
@@ -136,6 +173,11 @@ export function resolveCanonicalLandingUrl(
 
   let url = rawLandingUrl.trim();
   if (!url) return undefined;
+  url = stripUrlMacros(url);
+  if (!url) return undefined;
+
+  // Tolak skema bersarang di path (mis. https://a.com/https://b.com).
+  if (/^https?:\/\/[^/]+\/https?:\/\//i.test(url)) return undefined;
 
   // 1. Jika di dalam URL terdapat parameter `landing_url` (contoh: https://app.../cta?landing_url=https%3A%2F%2F...), ekstrak landing_url aslinya
   try {
@@ -143,7 +185,7 @@ export function resolveCanonicalLandingUrl(
       const parsed = new URL(url.startsWith('http') ? url : `https://localhost${url.startsWith('/') ? '' : '/'}${url}`);
       const nested = parsed.searchParams.get('landing_url');
       if (nested && (nested.startsWith('http://') || nested.startsWith('https://'))) {
-        return nested;
+        return validateAbsoluteUrl(stripUrlMacros(nested));
       }
     }
   } catch {}
@@ -187,11 +229,11 @@ export function resolveCanonicalLandingUrl(
         parsed.searchParams.delete('divisi');
 
         const queryStr = parsed.searchParams.toString();
-        return `${targetProtocol}//${targetHost}${targetPath}${queryStr ? `?${queryStr}` : ''}`;
+        return validateAbsoluteUrl(`${targetProtocol}//${targetHost}${targetPath}${queryStr ? `?${queryStr}` : ''}`);
       }
     } catch {}
 
-    return url;
+    return validateAbsoluteUrl(url);
   }
 
   // 3. Jika URL adalah path relatif (misal: /reservasionline atau /cta?fbclid=...)
@@ -206,10 +248,10 @@ export function resolveCanonicalLandingUrl(
         const targetPath = (parsedDomain.pathname && parsedDomain.pathname !== '/') ? parsedDomain.pathname : '/reservasionline';
         const qIdx = cleanPath.indexOf('?');
         const query = qIdx !== -1 ? cleanPath.slice(qIdx) : '';
-        return `${parsedDomain.origin}${targetPath}${query}`;
+        return validateAbsoluteUrl(`${parsedDomain.origin}${targetPath}${query}`);
       } catch {}
     }
-    return `${cleanDomain}${cleanPath}`;
+    return validateAbsoluteUrl(`${cleanDomain}${cleanPath}`);
   }
   // Anti-hardcode domain bisnis: tanpa domain tenant ATAU fallback di
   // `Tenant.settings.capiFallbackLandingDomain`, JANGAN mengarang-nomor domain.

@@ -37,6 +37,12 @@ export enum AlertType {
   BACKUP_FAILED = 'BACKUP_FAILED',
   STAFF_ASSIGNMENT_LOG_FAILED = 'STAFF_ASSIGNMENT_LOG_FAILED',
   CRON_JOB_FAILED = 'CRON_JOB_FAILED',
+  /** Worker hidup tapi tidak memegang lease cron (semua cron mati) — insiden 2026-12-01. */
+  CRON_LEADER_STANDBY = 'CRON_LEADER_STANDBY',
+  /** Sesi WAHA berhenti total (FAILED/STOPPED), bukan sekadar STARTING lama. */
+  WAHA_SESSION_FAILED = 'WAHA_SESSION_FAILED',
+  /** Sesi WORKING & sistem aktif, tetapi tidak ada pesan masuk melewati ambang. */
+  WAHA_INBOUND_SILENCE = 'WAHA_INBOUND_SILENCE',
 }
 
 

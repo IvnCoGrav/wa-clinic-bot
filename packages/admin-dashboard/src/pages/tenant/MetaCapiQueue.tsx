@@ -39,6 +39,8 @@ interface QueueItem {
   purchase_event_sent_at: string | null;
   purchase_event_id?: string | null;
   purchase_event_value?: number | null;
+  effective_event_id?: string;
+  matching_geo?: { state?: string; country?: string };
   purchase_review_status: string;
   value: number | null;
   distanceKm?: string | null;
@@ -341,16 +343,14 @@ export const buildCapiJsonPayload = (item: QueueItem, wabaConfigured: boolean = 
   const isCtwaFuzzy = isCtwaFuzzyAttribution(item.attribution, item.utm);
   const isCtwaAny = isCtwaNative || isCtwaFuzzy;
 
+  // _fbc memakai timestamp MILIDETIK (spek Meta), bukan detik.
+  const occurredMs = item.purchase_occurred_at
+    ? new Date(item.purchase_occurred_at).getTime()
+    : Date.now();
   if (fbclid) {
-    resolvedFbc = `fb.1.${occurredTimestamp}.${fbclid}`;
-  } else if (
-    item.attribution.isPaid &&
-    item.attribution.trackingCode &&
-    !item.attribution.trackingCode.startsWith('ctwa_fuzzy_') &&
-    !isCtwaFuzzy
-  ) {
-    resolvedFbc = `fb.1.${occurredTimestamp}.${item.attribution.trackingCode}`;
+    resolvedFbc = `fb.1.${occurredMs}.${fbclid}`;
   }
+  // JANGAN mensintesis _fbc dari trackingCode: nilai 2 karakter itu bukan fbclid.
 
   // Gender: Female khusus Moms treatments
   const treatmentLow = (item.treatment_detail || '' + ' ' + cleanTreatments.join(' ')).toLowerCase();
@@ -359,9 +359,8 @@ export const buildCapiJsonPayload = (item: QueueItem, wabaConfigured: boolean = 
   // Amplop business_messaging HANYA untuk native (paritas capi.service.ts:1108)
   const useBusinessMessaging = isCtwaNative && wabaConfigured;
 
-  const generatedEventId = eventName === 'Purchase'
-    ? (item.purchase_event_id || (item.attribution.trackingCode ? `${item.attribution.trackingCode}_pur_${item.customer.id}_${occurredTimestamp}` : `pur_${item.id}`))
-    : (item.attribution.trackingCode ? `${item.attribution.trackingCode}_${eventName.toLowerCase()}` : `${eventName.toLowerCase()}_${item.id.replace('lead_', '').slice(0, 8)}`);
+  // event_id adalah kontrak backend (SSOT). Frontend TIDAK menghitung ulang.
+  const generatedEventId = item.effective_event_id || '';
 
   return {
     event_name: eventName,
@@ -375,9 +374,9 @@ export const buildCapiJsonPayload = (item: QueueItem, wabaConfigured: boolean = 
       fn: resolvedFn ? `sha256(${resolvedFn.toLowerCase()})` : undefined,
       ln: resolvedLn ? `sha256(${resolvedLn.toLowerCase()})` : undefined,
       ct: resolvedCity ? `sha256(${resolvedCity.toLowerCase()})` : undefined,
-      st: `sha256(jawa timur)`,
+      st: `sha256(${(item.matching_geo?.state || 'jawa timur').toLowerCase()})`,
       zp: item.customer.zipcode ? `sha256(${item.customer.zipcode})` : undefined,
-      country: `sha256(id)`,
+      country: `sha256(${(item.matching_geo?.country || 'id').toLowerCase()})`,
       external_id: item.customer.id ? `sha256(${item.customer.id})` : undefined,
       ge: isMoms ? `sha256(f)` : undefined,
       fbp: item.attribution.fbp || undefined,
@@ -492,13 +491,27 @@ export const MetaCapiQueue: React.FC = () => {
     if (!selectedJsonItem) return;
     try {
       const parsed = JSON.parse(jsonDraft);
+      const allowedUserDataKeys = new Set([
+        'ph', 'em', 'fn', 'ln', 'ct', 'st', 'zp', 'country', 'ge', 'db', 'external_id',
+        'client_ip_address', 'client_user_agent', 'fbp', 'fbc', 'ctwa_clid',
+        'whatsapp_business_account_id', 'anon_id', 'fb_login_id', 'lead_id',
+        'subscription_id', 'madid', 'page_id', 'page_scoped_user_id', 'ig_account_id', 'ig_sess_id',
+      ]);
+      const unknownKeys =
+        parsed?.user_data && typeof parsed.user_data === 'object' && !Array.isArray(parsed.user_data)
+          ? Object.keys(parsed.user_data).filter((k) => !allowedUserDataKeys.has(k))
+          : [];
       setCustomPayloads((prev) => ({
         ...prev,
         [selectedJsonItem.id]: parsed,
       }));
       setIsEditingJson(false);
       setJsonParseError(null);
-      toast('Perubahan JSON berhasil disimpan.', 'success');
+      if (unknownKeys.length > 0) {
+        toast(`JSON disimpan. Key user_data tak dikenal akan diabaikan server: ${unknownKeys.join(', ')}`, 'info');
+      } else {
+        toast('Perubahan JSON berhasil disimpan.', 'success');
+      }
     } catch (err: any) {
       setJsonParseError(err.message);
       toast('Gagal menyimpan: Format JSON tidak valid.', 'error');

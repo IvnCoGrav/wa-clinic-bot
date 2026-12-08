@@ -395,10 +395,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
         const capiResult = await capiService.sendCapiEvent({
           eventName,
           customer,
-          adClick: customer.adClick || {
-            ipAddress: request.ip,
-            userAgent: request.headers['user-agent'] || 'Admin Manual Event Trigger',
-          },
+          adClick: customer.adClick || undefined,
           value,
           currency,
           // Anti-Stempel-Janji: anchor waktu konversi EKSPLISIT — id event tidak lagi
@@ -416,7 +413,19 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           adminIdentity: (request as any).adminIdentity,
           action: 'MANUAL_SEND_META_EVENT',
           targetId: id,
-          payload: { eventName, value, currency, success: capiResult.success },
+          payload: {
+            eventName,
+            value,
+            currency,
+            status: capiResult.success ? 'SUCCESS' : 'FAILED',
+            metaPixelId: capiResult.pixelId || null,
+            conversionData: { value, currency },
+            metaGraphApiResponse: {
+              events_received: capiResult.eventsReceived ?? 0,
+              fbtrace_id: capiResult.fbtrace_id || null,
+            },
+            event_id: capiResult.sentEventId || null,
+          },
           ipAddress: request.ip,
           tenantId,
         });

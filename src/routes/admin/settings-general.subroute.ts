@@ -2,6 +2,8 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { prisma } from '../../db/client';
 import { auditService } from '../../services/audit.service';
 import { requireTenantId, resolveTenantId, updateTenantSettingsSafely } from './settings-helpers';
+import { parseMetaPixelId, parseWhatsappNumber } from '../../utils/landing-fields';
+import { DEFAULT_TENANT_ID } from '../../config/tenant';
 
 let cachedWahaHealth = { status: 'WORKING', lastChecked: 0 };
 
@@ -714,7 +716,12 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
 
     const metaPixelId = tenant?.meta_pixel_id || null;
     const hasCapiAccessToken = !!tenant?.meta_capi_access_token;
-    const source = metaPixelId || hasCapiAccessToken ? 'db' : envPixel && envToken ? 'env' : 'none';
+    // Satu pintu: non-default tenant TIDAK pernah dilaporkan memakai env default-tenant.
+    // Nilai dibaca dari baris tenant yang sudah diambil — tanpa query DB kedua.
+    const source: 'db' | 'env' | 'none' =
+      metaPixelId || hasCapiAccessToken
+        ? 'db'
+        : (tenantId === DEFAULT_TENANT_ID && envPixel && envToken ? 'env' : 'none');
 
     return reply.status(200).send({
       success: true,
@@ -748,7 +755,9 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         const data: any = {};
 
         if (metaPixelId !== undefined) {
-          data.meta_pixel_id = metaPixelId ? String(metaPixelId).trim() || null : null;
+          const parsed = parseMetaPixelId(metaPixelId);
+          if (!parsed.ok) return reply.status(400).send({ error: parsed.error });
+          data.meta_pixel_id = parsed.value;
         }
         if (capiAccessToken !== undefined) {
           if (capiAccessToken) {
@@ -826,9 +835,9 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
       ? 'ACTIVE'
       : 'IN_MEMORY_FALLBACK_ACTIVE';
 
-    // K-005: status cron (kegagalan beruntun) ikut dilaporkan, bukan hanya uptime.
-    const { getCronHealthSnapshot } = await import('../../lifecycle/cron-health');
-    const cronHealth = getCronHealthSnapshot();
+    // K-005/G8: status cron dari heartbeat DB (menjangkau proses worker terpisah).
+    const { getCronHealthSnapshotAsync } = await import('../../lifecycle/cron-health');
+    const cronHealth = await getCronHealthSnapshotAsync();
 
     return reply.status(200).send({
       success: true,

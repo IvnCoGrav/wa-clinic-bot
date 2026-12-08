@@ -8,9 +8,15 @@ import {
   resolveTreatmentValue,
   extractValueByFormat,
   getTenantCapiFormats,
+  getTenantCapiMatchingGeo,
+  buildDeterministicPurchaseEventId,
   resolveCanonicalLandingUrl,
 } from '../../services/capi.service';
-import { CAPI_QUEUE_EXCLUDED_RESERVATION_STATUSES } from '../../services/capi-review-status';
+import { buildServerEventId } from '../../services/capi-event-id';
+import {
+  CAPI_QUEUE_EXCLUDED_RESERVATION_STATUSES,
+  PURCHASE_REVIEW_NOT_APPLICABLE,
+} from '../../services/capi-review-status';
 import { extractRupiahAmount } from '../../services/purchase-detection.service';
 import { parseReservationText } from '../../utils/reservation-text-parser';
 import { parsePaymentSection } from '../../utils/conversation-transaction-extractor';
@@ -19,6 +25,10 @@ import { memoryReservations, filterMemoryByTenant } from './stores';
 import { shouldExcludeFromCapiQueue } from '../../utils/dummy-filter';
 import { verifyReservationPayment } from '../../services/reservation-payment-verification.service';
 import { evaluatePurchaseValueMutation } from '../../domain/purchase-value-guard';
+import {
+  getSeriesPurchaseValue,
+  getSeriesPurchaseValues,
+} from '../../services/reservation-series.service';
 
 export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInstance) {
   /**
@@ -51,9 +61,9 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           const { mediaService } = await import('../../services/media.service');
           const rawB64 = imageB64.replace(/^data:image\/[^;]+;base64,/, '');
           const resized = await mediaService.resizeImageToMax(Buffer.from(rawB64, 'base64'), 800);
-          const saved = await mediaService.saveOutboundMedia({
+          const saved = await mediaService.savePaymentProof({
             tenantId: tenantId,
-            imageB64: resized.toString('base64'),
+            buffer: resized,
             mimeType: mimeType && mimeType !== 'application/octet-stream' ? mimeType : 'image/jpeg',
             fileName: fileName || `proof-${id}.jpg`,
           });
@@ -183,6 +193,8 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
       try {
         if (id.startsWith('lead_')) {
           const customerId = id.replace('lead_', '');
+          const leadBody = (request.body || {}) as { customPayload?: any };
+          const leadCustomPayload = leadBody.customPayload;
           const customer = await prisma.customer.findFirst({
             where: { id: customerId, tenant_id: tenantId },
             include: { adClick: true },
@@ -198,8 +210,12 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             customer,
             adClick: customer.adClick || undefined,
             tenantId: tenantId,
-            eventTime: Math.floor(occurredAt.getTime() / 1000),
+            eventTime: typeof leadCustomPayload?.event_time === 'number'
+              ? leadCustomPayload.event_time
+              : Math.floor(occurredAt.getTime() / 1000),
+            customUserData: leadCustomPayload?.user_data,
             customData: {
+              ...(leadCustomPayload?.custom_data || {}),
               source: 'ADMIN_MODERATION_APPROVE_LEAD',
               mql_bubble_count: customer.mql_bubble_count || 5,
             },
@@ -333,6 +349,15 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
               extractRupiahAmount(raw, formats.formatValue) ??
               (await resolveTreatmentValue(existing.treatment_detail || raw, tenantId));
           }
+        }
+
+        // V5-C: Sesi 1 paket berseri melaporkan GROSS paket penuh ke Meta.
+        if (
+          (existing as any).series_id &&
+          (((existing as any).session_number ?? 1) === 1)
+        ) {
+          const seriesValue = await getSeriesPurchaseValue(tenantId, String((existing as any).series_id));
+          if (seriesValue) autoResolvedVal = seriesValue;
         }
 
         const customValueProvided = typeof customPayload?.custom_data?.value === 'number';
@@ -577,6 +602,10 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
       try {
         if (id.startsWith('lead_')) {
           const customerId = id.replace('lead_', '');
+          const { isLeadOwnedByTenant } = await import('../../services/lead-moderation.service');
+          if (!(await isLeadOwnedByTenant(customerId, tenantId))) {
+            return reply.status(404).send({ error: 'Lead tidak ditemukan untuk tenant ini.' });
+          }
           await auditService.logAdminAction({
             apiKey: (request as any).adminKeyUsed,
             adminIdentity: (request as any).adminIdentity,
@@ -652,6 +681,10 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
       try {
         if (id.startsWith('lead_')) {
           const customerId = id.replace('lead_', '');
+          const { isLeadOwnedByTenant } = await import('../../services/lead-moderation.service');
+          if (!(await isLeadOwnedByTenant(customerId, tenantId))) {
+            return reply.status(404).send({ error: 'Lead tidak ditemukan untuk tenant ini.' });
+          }
           await auditService.logAdminAction({
             apiKey: (request as any).adminKeyUsed,
             adminIdentity: (request as any).adminIdentity,
@@ -738,6 +771,8 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
       const whereClause: any = {
         tenant_id: tenantId,
         status: { notIn: [...CAPI_QUEUE_EXCLUDED_RESERVATION_STATUSES] },
+        // Sesi 2..N paket berseri tidak pernah menjadi event komersial CAPI.
+        purchase_review_status: { not: PURCHASE_REVIEW_NOT_APPLICABLE },
         customer: { is_sandbox_test: false },
         OR: [
           { purchase_review_status: 'approved' },
@@ -773,6 +808,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
       const formats = await getTenantCapiFormats(tenantId);
       const { getTenantMetaPurchasePolicy } = await import('../../services/capi.service');
       const tenantMetaPolicy = await getTenantMetaPurchasePolicy(tenantId);
+      const matchingGeo = await getTenantCapiMatchingGeo(tenantId);
       const now = Date.now();
 
       let tenantLandingDomain = '';
@@ -796,6 +832,16 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
         return v;
       };
 
+      // V5-C: paket berseri = satu transaksi komersial. Nilai yang dilaporkan ke Meta
+      // untuk Sesi 1 adalah GROSS paket penuh, sementara reservations.purchase_value
+      // tetap per sesi agar ltv_cache internal tidak terhitung N kali.
+      const seriesValueById = await getSeriesPurchaseValues(
+        tenantId,
+        visibleRows
+          .filter((r: any) => r.series_id && ((r as any).session_number ?? 1) === 1)
+          .map((r: any) => String(r.series_id))
+      );
+
       const customerIds = Array.from(new Set(visibleRows.map((r) => r.customer_id).filter(Boolean)));
       const orderNumberByReservation = new Map<string, number>();
       const totalConfirmedByCustomer = new Map<string, number>();
@@ -806,6 +852,8 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
               tenant_id: tenantId,
               customer_id: { in: customerIds },
               status: { in: ['confirmed', 'en_route', 'completed'] },
+              // Hitung 1 order komersial per paket berseri (anchor Sesi 1).
+              OR: [{ series_id: null }, { session_number: 1 }],
             },
             select: { id: true, customer_id: true, created_at: true },
             orderBy: [{ customer_id: 'asc' }, { created_at: 'asc' }],
@@ -849,6 +897,13 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           }
 
           let calculatedValue = r.purchase_value && r.purchase_value > 0 ? r.purchase_value : undefined;
+          if (
+            (r as any).series_id &&
+            (((r as any).session_number ?? 1) === 1)
+          ) {
+            const seriesValue = seriesValueById.get(String((r as any).series_id));
+            if (seriesValue && seriesValue > 0) calculatedValue = seriesValue;
+          }
           if (!calculatedValue) {
             const raw = r.raw_text || '';
             if (raw && /payment|pembayaran|total\s*[:=]|treatment\s*[:=]/i.test(raw)) {
@@ -920,6 +975,10 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             purchase_occurred_at: r.purchase_occurred_at || r.created_at,
             purchase_event_sent_at: r.purchase_event_sent_at,
             purchase_review_status: r.purchase_review_status || 'pending',
+            purchase_event_id: (r as any).purchase_event_id || null,
+            effective_event_id:
+              (r as any).purchase_event_id || buildDeterministicPurchaseEventId(tenantId, r.id),
+            matching_geo: matchingGeo,
             value: value ?? 0,
             is_repeat_order: isRepeatOrder,
             order_number: orderNumber,
@@ -967,20 +1026,30 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
         const leadAuditLogs = await prisma.auditLog.findMany({
           where: {
             tenant_id: tenantId,
-            action: { in: ['MQL_LEAD_EVENT_SENT', 'MQL_LEAD_EVENT_REJECTED'] },
+            action: { in: ['MQL_LEAD_EVENT_SENT', 'MQL_LEAD_EVENT_REJECTED', 'UNREJECT_MQL_LEAD_OUTLIER'] },
           },
           select: { target_id: true, action: true, created_at: true },
           orderBy: { created_at: 'desc' },
+          take: 2000,
         });
-        const sentMap = new Map<string, string>();
+        // Status = AKSI TERBARU per customer. UNREJECT sengaja tidak masuk
+        // processedIds agar lead kembali muncul sebagai pending.
+        const latestActionByCustomer = new Map<string, string>();
         for (const a of leadAuditLogs) {
-          if (a.target_id && !sentMap.has(a.target_id)) {
-            sentMap.set(a.target_id, a.action);
+          if (a.target_id && !latestActionByCustomer.has(a.target_id)) {
+            latestActionByCustomer.set(a.target_id, a.action);
           }
         }
-        const processedCustomerIds: string[] = Array.from(sentMap.keys());
+        const sentIds = new Set<string>();
+        const rejectedIds = new Set<string>();
+        for (const [custId, action] of latestActionByCustomer) {
+          if (action === 'MQL_LEAD_EVENT_SENT') sentIds.add(custId);
+          else if (action === 'MQL_LEAD_EVENT_REJECTED') rejectedIds.add(custId);
+        }
+        const processedCustomerIds: string[] = Array.from(new Set([...sentIds, ...rejectedIds]));
+        const includePendingLeads = !statusFilter || statusFilter === 'all' || statusFilter === 'pending';
 
-        const unsentMqlCustomers = await prisma.customer.findMany({
+        const unsentMqlCustomers = includePendingLeads ? await prisma.customer.findMany({
           where: {
             tenant_id: tenantId,
             is_sandbox_test: false,
@@ -1002,7 +1071,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           },
           orderBy: { created_at: 'desc' },
           take: 20,
-        });
+        }) : [];
 
         mqlLeadItems = unsentMqlCustomers.map((c: any) => {
           const occurredDate = c.mql_triggered_at || c.created_at || new Date();
@@ -1023,6 +1092,15 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             purchase_occurred_at: occurredDate,
             purchase_event_sent_at: null,
             purchase_review_status: 'pending',
+            effective_event_id: buildServerEventId({
+              eventName: 'Lead',
+              tenantId,
+              customerId: c.id,
+              trackingCode: c.adClick?.trackingCode || null,
+              ctwaClid: c.adClick?.ctwa_clid || null,
+              leadAnchorSec: Math.floor(occurredAt / 1000),
+            }),
+            matching_geo: matchingGeo,
             value: 0,
             distanceKm: c.distance_km ? `${c.distance_km} km` : null,
             customer: {
@@ -1064,8 +1142,10 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             });
             for (const c of processedCustomers as any[]) {
               if (shouldExcludeFromCapiQueue((c as any).phone, (c as any).name, (c as any).is_sandbox_test)) continue;
-              const action = sentMap.get(c.id);
-              const isSent = action === 'MQL_LEAD_EVENT_SENT';
+              const isSent = sentIds.has(c.id);
+              if (statusFilter === 'pending') continue;
+              if (statusFilter === 'approved' && !isSent) continue;
+              if (statusFilter === 'ignored_outlier' && isSent) continue;
               const occurredDate = c.mql_triggered_at || c.created_at || new Date();
               const occurredAt = new Date(occurredDate).getTime();
               const ageMs = Math.max(0, now - occurredAt);
@@ -1080,6 +1160,15 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
                 purchase_occurred_at: occurredDate,
                 purchase_event_sent_at: isSent ? occurredDate : null,
                 purchase_review_status: isSent ? 'approved' : 'ignored_outlier',
+                effective_event_id: buildServerEventId({
+                  eventName: 'Lead',
+                  tenantId,
+                  customerId: c.id,
+                  trackingCode: (c as any).adClick?.trackingCode || null,
+                  ctwaClid: (c as any).adClick?.ctwa_clid || null,
+                  leadAnchorSec: Math.floor(occurredAt / 1000),
+                }),
+                matching_geo: matchingGeo,
                 value: 0,
                 distanceKm: (c as any).distance_km ? `${(c as any).distance_km} km` : null,
                 customer: { name: (c as any).name || 'Bunda', phone: (c as any).phone || '' },
@@ -1116,6 +1205,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           return false;
         }
         const review = r.purchase_review_status || 'pending';
+        if (review === PURCHASE_REVIEW_NOT_APPLICABLE) return false;
         const queueEligible =
           review === 'approved'
           || (review === 'pending' && Boolean(r.booking_date))
@@ -1128,11 +1218,19 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           r.customer?.is_sandbox_test ?? r.is_sandbox_test
         );
       });
+      const memoryData = rows.map((r: any) => ({
+        ...r,
+        eventType: r.eventType || 'Purchase',
+        effective_event_id:
+          r.effective_event_id
+          || r.purchase_event_id
+          || buildDeterministicPurchaseEventId(tenantId, r.id),
+      }));
       return reply.status(200).send({
         success: true,
-        data: rows,
-        total: rows.length,
-        pending: rows.filter((r) => (r.purchase_review_status || 'pending') === 'pending').length,
+        data: memoryData,
+        total: memoryData.length,
+        pending: memoryData.filter((r) => (r.purchase_review_status || 'pending') === 'pending').length,
         note: 'Fallback in-memory mode (DB offline)',
       });
     }

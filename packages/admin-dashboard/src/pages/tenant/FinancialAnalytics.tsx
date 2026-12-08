@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { apiRequest, apiFetchRaw } from '../../services/api';
 import { useUiFeedback } from '../../components/common/UiFeedback';
 import { Modal } from '../../components/ui/Modal';
@@ -28,6 +29,8 @@ import {
   X,
   ExternalLink,
   Grid3X3,
+  MousePointerClick,
+  Target,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -53,6 +56,13 @@ import { TreatmentHeatmapTab } from '../../components/analytics/TreatmentHeatmap
 import { ChartSeriesToggle, type ChartSeriesToggleItem } from '../../components/analytics/ChartSeriesToggle';
 import { CumulativeTrendChart } from '../../components/analytics/CumulativeTrendChart';
 import { DailyComparisonTooltip } from '../../components/analytics/DailyComparisonTooltip';
+import { MetricBasisBadge } from '../../components/analytics/MetricBasisBadge';
+import { MetricTypeSwitch } from '../../components/analytics/MetricTypeSwitch';
+import { WeekdayProfileCard } from '../../components/analytics/WeekdayProfileCard';
+import { DayOfMonthProfileCard } from '../../components/analytics/DayOfMonthProfileCard';
+import { MultiMonthGrowthCard } from '../../components/analytics/MultiMonthGrowthCard';
+import { resolveDailyComparisonKeys } from '../../lib/dailyChartSeries';
+import { mapAnalyticsProfiles, type DailyMetricType } from '../../lib/analyticsProfiles';
 import { useChartSeriesToggles } from '../../hooks/useChartSeriesToggles';
 import {
   mapDailyTrendToChart,
@@ -72,21 +82,24 @@ interface MonthlyKpiSummary {
   totalRevenue: number;
   realizedRevenue: number;
   scheduledRevenue: number;
-  realizedServiceRevenue: number;
+  grossRevenue?: number;
+  totalDiscount?: number;
   serviceRevenue: number;
-  discountTotal: number;
-  lunasRevenue: number;
-  pendingRevenue: number;
+  realizedServiceRevenue: number;
   realizedLunasRevenue: number;
   realizedPendingRevenue: number;
+  lunasRevenue: number;
+  pendingRevenue: number;
   totalBookings: number;
+  activeBookings?: number;
   nonCancelledBookings: number;
   realizedBookings: number;
   scheduledBookings: number;
+  overdueBookings: number;
   completedBookings: number;
   upcomingBookings: number;
-  overdueBookings: number;
   cancelledBookings: number;
+  cancellationRate?: number;
   aov: number;
   repeatCustomersCount: number;
   newCustomersCount: number;
@@ -141,7 +154,7 @@ interface PaymentMethodItem {
   revenue: number;
   count: number;
   percentage: number;
-  kind: 'INSTRUMENT' | 'STATUS';
+  kind?: 'INSTRUMENT' | 'STATUS';
 }
 
 interface StaffPerformanceItem {
@@ -157,7 +170,7 @@ interface TopServiceItem {
   serviceName: string;
   count: number;
   estimatedRevenue: number;
-  basis: 'ITEM' | 'BOOKING';
+  basis?: 'ITEM' | 'BOOKING';
 }
 
 interface TransactionLedgerItem {
@@ -189,6 +202,19 @@ interface MonthlyAnalyticsData {
   daysInMonth?: number;
   isForecastAvailable?: boolean;
   kpi: MonthlyKpiSummary;
+  revenueBasis?: {
+    basis: string;
+    statusFilter: string;
+    includeDeliveryFee: boolean;
+    includePending: boolean;
+    includeUpcoming: boolean;
+    discountApplied: boolean;
+    label: string;
+  };
+  target?: {
+    monthlyRevenueTarget: number | null;
+    monthlyBookingTarget: number | null;
+  };
   dailyTrend: DailyRevenuePoint[];
   cumulativeTrend?: CumulativeChartPoint[];
   forecastSummary?: ForecastSummaryDto;
@@ -198,12 +224,15 @@ interface MonthlyAnalyticsData {
   topServices: TopServiceItem[];
   transactions: TransactionLedgerItem[];
   baseline?: BaselineMeta;
+  baselineProfiles?: unknown;
 }
 
 const CATEGORY_COLORS = chartTheme.series;
 const PAYMENT_COLORS = [chartTheme.series[0], chartTheme.series[1], chartTheme.series[3], chartTheme.danger];
 
-const formatCompactRupiah = formatRupiahRingkas;
+function formatCompactRupiah(amount: number): string {
+  return formatRupiahRingkas(amount);
+}
 
 function getLedgerPaymentLabel(status: TransactionLedgerItem['paymentStatus']): string {
   if (status === 'LUNAS') return 'Lunas';
@@ -250,7 +279,9 @@ export const FinancialAnalytics: React.FC = () => {
   });
 
   const [baselineMonths, setBaselineMonths] = useState<3 | 6 | 12 | 'auto'>('auto');
-  const [metricType, setMetricType] = useState<'revenue' | 'bookings'>('revenue');
+  const [metricType, setMetricType] = useState<DailyMetricType>('bookings');
+  const dailyKeys = useMemo(() => resolveDailyComparisonKeys(metricType), [metricType]);
+  const profiles = useMemo(() => mapAnalyticsProfiles(data?.baselineProfiles), [data?.baselineProfiles]);
 
   useEffect(() => {
     try {
@@ -264,10 +295,41 @@ export const FinancialAnalytics: React.FC = () => {
     { current: true, lastMonth: true, baseline: true }
   );
 
+  // Target modal state
+  const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
+  const [targetRevenueInput, setTargetRevenueInput] = useState('');
+  const [targetBookingInput, setTargetBookingInput] = useState('');
+  const [isSavingTarget, setIsSavingTarget] = useState(false);
+
+  const handleSaveTarget = async () => {
+    setIsSavingTarget(true);
+    try {
+      const revNum = targetRevenueInput.trim() !== '' ? Number(targetRevenueInput) : null;
+      const bookNum = targetBookingInput.trim() !== '' ? Number(targetBookingInput) : null;
+      await apiRequest('/api/admin/tenant-settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          financialTargets: {
+            monthlyRevenueTarget: revNum,
+            monthlyBookingTarget: bookNum,
+          },
+        }),
+      });
+      toast('Target bulanan berhasil disimpan', 'success');
+      setIsTargetModalOpen(false);
+      fetchAnalytics();
+    } catch (err: any) {
+      toast(err?.message || 'Gagal menyimpan target', 'error');
+    } finally {
+      setIsSavingTarget(false);
+    }
+  };
+
   // Series visibility toggles for cumulative chart (Q6)
   const { visible: cumulativeVisible, toggle: toggleCumulativeSeries } = useChartSeriesToggles(
     'fin-analytics:cumulative-series',
-    { total: true, new: false, repeat: false, last: true, avg: true, forecast: true }
+    { total: true, new: false, repeat: false, last: true, avg: true, forecast: true, targetPace: true }
   );
 
   const chartDaily = useMemo(() => mapDailyTrendToChart(data?.dailyTrend || []), [data?.dailyTrend]);
@@ -408,12 +470,24 @@ export const FinancialAnalytics: React.FC = () => {
             ? 'Bulan sudah mencapai hari terakhir — tidak ada sisa hari untuk diproyeksikan'
             : 'Proyeksi belum tersedia',
       },
+      ...(data?.target?.monthlyRevenueTarget
+        ? [
+            {
+              key: 'targetPace',
+              label: `Target Pace (${formatCompactRupiah(data.target.monthlyRevenueTarget)})`,
+              color: 'rgb(var(--c-danger))',
+              dashed: true,
+              shape: 'line' as const,
+            },
+          ]
+        : []),
     ],
     [
       currentMonthLabel,
       prevMonthLabel,
       baselineAvailable,
       data?.baseline,
+      data?.target,
       breakdownActive,
       isForecastAvailable,
       monthPosition,
@@ -454,10 +528,9 @@ export const FinancialAnalytics: React.FC = () => {
 
   // Handle month selection buttons
   const setMonthOffset = (offset: number) => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + offset);
-    setSelectedYear(d.getFullYear());
-    setSelectedMonth(d.getMonth() + 1);
+    const d = new Date(Date.UTC(now.getFullYear(), now.getMonth() + offset, 1));
+    setSelectedYear(d.getUTCFullYear());
+    setSelectedMonth(d.getUTCMonth() + 1);
   };
 
   const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
@@ -488,7 +561,7 @@ export const FinancialAnalytics: React.FC = () => {
       document.body.removeChild(a);
       window.URL.revokeObjectURL(url);
 
-      toast('Rekap spreadsheet transaksi berhasil diunduh!', 'success');
+      toast('Rekap CSV transaksi berhasil diunduh!', 'success');
     } catch (err: any) {
       toast(err.message || 'Gagal mengekspor data transaksi.', 'error');
     } finally {
@@ -517,27 +590,35 @@ export const FinancialAnalytics: React.FC = () => {
     totalRevenue: 0,
     realizedRevenue: 0,
     scheduledRevenue: 0,
-    realizedServiceRevenue: 0,
+    grossRevenue: 0,
+    totalDiscount: 0,
     serviceRevenue: 0,
-    discountTotal: 0,
-    lunasRevenue: 0,
-    pendingRevenue: 0,
+    realizedServiceRevenue: 0,
     realizedLunasRevenue: 0,
     realizedPendingRevenue: 0,
+    lunasRevenue: 0,
+    pendingRevenue: 0,
     totalBookings: 0,
+    activeBookings: 0,
     nonCancelledBookings: 0,
     realizedBookings: 0,
     scheduledBookings: 0,
+    overdueBookings: 0,
     completedBookings: 0,
     upcomingBookings: 0,
-    overdueBookings: 0,
     cancelledBookings: 0,
+    cancellationRate: 0,
     aov: 0,
     repeatCustomersCount: 0,
     newCustomersCount: 0,
     repeatRatePercentage: 0,
     totalDeliveryFee: 0,
   };
+
+  // Target progress & required pace harus memakai realisasi s/d hari ini,
+  // bukan total booking sebulan (yang masih memuat jadwal mendatang).
+  // Sumber kanonis: kpi.realizedRevenue (backend), bukan hack forecastSummary.
+  const realizedRevenue = kpi.realizedRevenue;
 
   return (
     <div className="space-y-6 animate-fadeIn pb-12">
@@ -612,7 +693,7 @@ export const FinancialAnalytics: React.FC = () => {
             </select>
           </div>
 
-          {/* Export CSV / Excel Button */}
+          {/* Export CSV Button */}
           <button
             aria-label="Unduh rekap transaksi (CSV)"
             onClick={handleExportCsv}
@@ -622,6 +703,31 @@ export const FinancialAnalytics: React.FC = () => {
           >
             <FileSpreadsheet size={15} />
             <span>{exporting ? 'Mengunduh...' : 'Export CSV'}</span>
+          </button>
+
+          {/* Cross Link to Marketing Performance */}
+          <Link
+            to="/admin/meta-click-catcher"
+            className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-surface hover:bg-surface-2 border border-divider text-ink text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
+            title="Lihat Performa Marketing & Atribusi Meta"
+          >
+            <MousePointerClick size={14} className="text-accent" />
+            <span>CAC/ROAS &amp; Cohort &rarr;</span>
+          </Link>
+
+          {/* Atur Target Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setTargetRevenueInput(data?.target?.monthlyRevenueTarget ? String(data.target.monthlyRevenueTarget) : '');
+              setTargetBookingInput(data?.target?.monthlyBookingTarget ? String(data.target.monthlyBookingTarget) : '');
+              setIsTargetModalOpen(true);
+            }}
+            className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-surface hover:bg-surface-2 border border-divider text-ink text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
+            title="Atur Target Finansial Bulanan"
+          >
+            <Target size={14} className="text-accent" />
+            <span>{data?.target?.monthlyRevenueTarget ? 'Target Bulanan' : 'Atur Target'}</span>
           </button>
 
           {/* Refresh Button */}
@@ -722,7 +828,8 @@ export const FinancialAnalytics: React.FC = () => {
                 Reservasi (Non-Batal)
               </p>
               <h3 className="text-2xl font-black text-ink mt-1.5 tracking-tight">
-                {kpi.nonCancelledBookings} <span className="text-sm font-semibold text-ink-2">Kunjungan</span>
+                {kpi.nonCancelledBookings ?? kpi.activeBookings ?? (kpi.totalBookings - kpi.cancelledBookings)}{' '}
+                <span className="text-sm font-semibold text-ink-2">Kunjungan</span>
               </h3>
             </div>
             <div className="h-10 w-10 rounded-xl bg-info-soft text-info border border-info-line flex items-center justify-center shadow-2xs shrink-0">
@@ -765,7 +872,7 @@ export const FinancialAnalytics: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 4: Repeat Reservation Rate */}
+        {/* Card 4: Repeat Customer Rate */}
         <div className="bg-surface p-4 sm:p-5 rounded-2xl border border-divider shadow-xs relative overflow-hidden group hover:border-warning transition">
           <div className="flex items-start justify-between">
             <div>
@@ -787,18 +894,142 @@ export const FinancialAnalytics: React.FC = () => {
         </div>
       </div>
 
+      {/* Target Bulanan & Risk-Adjusted Forecast Card */}
+      <div className="bg-surface p-4 sm:p-5 rounded-2xl border border-divider shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-divider pb-3">
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-8 rounded-lg bg-accent/10 text-accent flex items-center justify-center font-bold">
+              <Target size={18} />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+                <span>Target Bulanan &amp; Proyeksi Risiko ({data?.monthName} {selectedYear})</span>
+              </h2>
+              <p className="text-[11px] text-ink-3">
+                Monitoring laju harian vs target omset serta skenario probabilistik pembatalan.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setTargetRevenueInput(data?.target?.monthlyRevenueTarget ? String(data.target.monthlyRevenueTarget) : '');
+              setTargetBookingInput(data?.target?.monthlyBookingTarget ? String(data.target.monthlyBookingTarget) : '');
+              setIsTargetModalOpen(true);
+            }}
+            className="px-3 py-1.5 rounded-xl bg-surface hover:bg-surface-2 border border-divider text-ink text-xs font-semibold shadow-xs transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+          >
+            <Target size={13} className="text-accent" />
+            <span>{data?.target?.monthlyRevenueTarget ? 'Ubah Target' : 'Atur Target'}</span>
+          </button>
+        </div>
+
+        {data?.target?.monthlyRevenueTarget ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+            {/* Kolom 1: Capaian & Gap Target */}
+            <div className="p-3 rounded-xl bg-fill-1 border border-divider space-y-1">
+              <span className="text-[11px] font-bold text-ink-2 uppercase tracking-wider">Capaian vs Target</span>
+              <div className="flex items-baseline gap-2">
+                <span className="text-lg font-black text-ink">{formatRupiah(realizedRevenue)}</span>
+                <span className="text-xs text-ink-3 font-medium">/ {formatCompactRupiah(data.target.monthlyRevenueTarget)}</span>
+              </div>
+              <div className="w-full bg-surface rounded-full h-2 overflow-hidden border border-divider/60">
+                <div
+                  className="bg-accent h-full rounded-full transition-[width] duration-500"
+                  style={{ width: `${Math.min(100, Math.round((realizedRevenue / data.target.monthlyRevenueTarget) * 100))}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-ink-2 pt-1">
+                <span>Progress: {Math.round((realizedRevenue / data.target.monthlyRevenueTarget) * 100)}% (realisasi s/d hari ini)</span>
+                <span className={data.forecastSummary?.gapToTargetRevenue && data.forecastSummary.gapToTargetRevenue > 0 ? 'text-warning font-semibold' : 'text-success font-semibold'}>
+                  {data.forecastSummary?.gapToTargetRevenue && data.forecastSummary.gapToTargetRevenue > 0
+                    ? `Gap Proyeksi: -${formatCompactRupiah(data.forecastSummary.gapToTargetRevenue)}`
+                    : 'Target Tercapai / Surplus'}
+                </span>
+              </div>
+            </div>
+
+            {/* Kolom 2: Laju Kebutuhan Harian */}
+            <div className="p-3 rounded-xl bg-fill-1 border border-divider space-y-1">
+              <span className="text-[11px] font-bold text-ink-2 uppercase tracking-wider">Kebutuhan Laju Harian</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-black text-accent">
+                  {data.forecastSummary?.requiredDailyRevenue ? formatRupiah(data.forecastSummary.requiredDailyRevenue) : 'Rp 0'}
+                </span>
+                <span className="text-xs text-ink-3">/ hari</span>
+              </div>
+              <p className="text-[11px] text-ink-2">
+                Dibutuhkan selama <span className="font-semibold text-ink">{data.forecastSummary?.daysRemaining ?? 0} hari</span> tersisa untuk mencapai target.
+              </p>
+              {data.target.monthlyBookingTarget && data.forecastSummary?.requiredDailyBookings !== undefined && (
+                <div className="text-[11px] text-info font-medium pt-0.5">
+                  Target Pasien: butuh {data.forecastSummary.requiredDailyBookings} reservasi / hari
+                </div>
+              )}
+            </div>
+
+            {/* Kolom 3: Skenario Risk-Adjusted */}
+            <div className="p-3 rounded-xl bg-fill-1 border border-divider space-y-1">
+              <span className="text-[11px] font-bold text-ink-2 uppercase tracking-wider">Proyeksi Berbasis Risiko</span>
+              <div className="space-y-1 text-xs pt-0.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-2">Konservatif ({data.forecastSummary?.cancellationRate ?? 0}% batal historis):</span>
+                  <span className="font-bold text-ink">
+                    {data.forecastSummary?.conservativeRevenue ? formatRupiah(data.forecastSummary.conservativeRevenue) : '-'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-2">Base (Pacing Normal):</span>
+                  <span className="font-bold text-accent">
+                    {data.forecastSummary?.baseRevenue ? formatRupiah(data.forecastSummary.baseRevenue) : '-'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-2">Optimis (+5% pace):</span>
+                  <span className="font-bold text-success">
+                    {data.forecastSummary?.optimisticRevenue ? formatRupiah(data.forecastSummary.optimisticRevenue) : '-'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="p-3 rounded-xl bg-fill-1 border border-divider text-xs text-ink-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>
+              Target bulanan belum ditetapkan. Atur target omset &amp; jumlah reservasi untuk memantau gap dan laju pace harian secara otomatis.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setTargetRevenueInput('');
+                setTargetBookingInput('');
+                setIsTargetModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-accent text-accent-ink font-bold text-xs shrink-0 self-start sm:self-auto cursor-pointer"
+            >
+              Tetapkan Target Sekarang
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Daily / Cumulative Revenue & Bookings Analytics Chart Block */}
       <div className="bg-surface p-4 sm:p-6 rounded-2xl border border-divider shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-ink flex items-center gap-2">
-              <BarChart2 size={18} className="text-accent" />
-              <span>
-                {chartMode === 'cumulative'
-                  ? describeCumulativeTitle(monthPosition, data?.monthName, selectedYear)
-                  : `Histori Pendapatan Harian (${capitalizeMonthName(data?.monthName) || 'Bulan Ini'} ${selectedYear})`}
-              </span>
-            </h2>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-base font-bold text-ink flex items-center gap-2">
+                <BarChart2 size={18} className="text-accent" />
+                <span>
+                  {chartMode === 'cumulative'
+                    ? describeCumulativeTitle(monthPosition, data?.monthName, selectedYear)
+                    : metricType === 'bookings'
+                    ? `Kepadatan Treatment Harian (${capitalizeMonthName(data?.monthName) || 'Bulan Ini'} ${selectedYear})`
+                    : `Histori Pendapatan Harian (${capitalizeMonthName(data?.monthName) || 'Bulan Ini'} ${selectedYear})`}
+                </span>
+              </h2>
+              <MetricBasisBadge {...(data?.revenueBasis || { basis: 'booking_date', label: 'Basis tanggal treatment' })} />
+            </div>
             <p className="text-xs text-ink-2 mt-0.5">
               {chartMode === 'cumulative'
                 ? monthPosition === 'past'
@@ -850,33 +1081,8 @@ export const FinancialAnalytics: React.FC = () => {
               </button>
             </div>
 
-            {/* 2. Metric Switcher (Omset vs Reservasi) */}
-            <div className="inline-flex p-0.5 rounded-xl bg-fill-1 border border-divider text-xs">
-              <button
-                type="button"
-                onClick={() => setMetricType('revenue')}
-                aria-pressed={metricType === 'revenue'}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  metricType === 'revenue'
-                    ? 'bg-surface text-accent shadow-xs ring-1 ring-accent/20'
-                    : 'text-ink-2 hover:text-ink'
-                }`}
-              >
-                Omset (Rp)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMetricType('bookings')}
-                aria-pressed={metricType === 'bookings'}
-                className={`px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  metricType === 'bookings'
-                    ? 'bg-surface text-accent shadow-xs ring-1 ring-accent/20'
-                    : 'text-ink-2 hover:text-ink'
-                }`}
-              >
-                Reservasi (Pax)
-              </button>
-            </div>
+            {/* 2. Metric Switcher (Nilai Booking vs Reservasi) */}
+            <MetricTypeSwitch value={metricType} onChange={setMetricType} />
 
             {/* 3. Baseline Months Selector (Auto/3/6/12) */}
             <div className="inline-flex p-0.5 rounded-xl bg-fill-1 border border-divider text-xs items-center gap-1">
@@ -973,7 +1179,7 @@ export const FinancialAnalytics: React.FC = () => {
                     tickLine={false}
                     stroke={chartTheme.axis.stroke}
                     fontSize={11}
-                    tickFormatter={(val) => (metricType === 'revenue' ? formatCompactRupiah(val) : `${Math.round(val)}`)}
+                    tickFormatter={dailyKeys.axisTick}
                   />
                   <Tooltip
                     content={
@@ -998,7 +1204,7 @@ export const FinancialAnalytics: React.FC = () => {
                   {chartVisible.lastMonth && (
                     <Line
                       type="monotone"
-                      dataKey={metricType === 'revenue' ? 'lastMonthRevenue' : 'lastMonthBookings'}
+                      dataKey={dailyKeys.lastMonth}
                       name="Bulan Lalu"
                       stroke="rgb(var(--c-info))"
                       strokeWidth={2}
@@ -1010,7 +1216,7 @@ export const FinancialAnalytics: React.FC = () => {
                   {chartVisible.baseline && baselineAvailable && (
                     <Line
                       type="monotone"
-                      dataKey={metricType === 'revenue' ? 'avg6mRevenue' : 'avg6mBookings'}
+                      dataKey={dailyKeys.baseline}
                       name="Rata-rata Baseline"
                       stroke="rgb(var(--c-warning))"
                       strokeWidth={2.5}
@@ -1033,6 +1239,25 @@ export const FinancialAnalytics: React.FC = () => {
                   : 'Baseline dinonaktifkan (riwayat belum mencukupi)'}
               </span>
               <span className="italic">Garis putus-putus & kurva adalah pembanding historis, bukan target mutlak.</span>
+            </div>
+
+            {/* Tren Pertumbuhan Multi-Bulan (Growth 3, 6, 12 Bulan) */}
+            <div className="pt-4 border-t border-divider">
+              <MultiMonthGrowthCard metricType={metricType} initialMonths={6} />
+            </div>
+
+            {/* Profil Kepadatan Hari & Rata-rata per Tanggal */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 pt-4 border-t border-divider">
+              <WeekdayProfileCard
+                profiles={profiles}
+                metricType={metricType}
+                isLoading={loading}
+              />
+              <DayOfMonthProfileCard
+                profiles={profiles}
+                metricType={metricType}
+                isLoading={loading}
+              />
             </div>
           </div>
         )}
@@ -1065,7 +1290,7 @@ export const FinancialAnalytics: React.FC = () => {
                     ))}
                   </Pie>
                   <Tooltip
-                    formatter={(val: any) => [formatRupiah(Number(val)), 'Omset']}
+                    formatter={(val: any) => [formatRupiah(Number(val)), 'Nilai Booking']}
                   />
                 </PieChart>
               </ResponsiveContainer>
@@ -1554,6 +1779,78 @@ export const FinancialAnalytics: React.FC = () => {
 
         </Modal>
       )}
+
+      {/* Modal Atur Target Finansial */}
+      <Modal
+        open={isTargetModalOpen}
+        onClose={() => setIsTargetModalOpen(false)}
+        title={
+          <span className="flex items-center gap-2">
+            <Target size={18} className="text-accent" aria-hidden="true" />
+            <span>Target Finansial Bulanan</span>
+          </span>
+        }
+        subtitle="Atur target omset & booking untuk kalkulasi pace harian"
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTargetModalOpen(false)}
+              className="px-4 py-2 rounded-xl bg-surface hover:bg-surface-2 border border-divider text-ink text-xs font-semibold transition cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveTarget}
+              disabled={isSavingTarget}
+              className="px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-ink text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+            >
+              {isSavingTarget ? 'Menyimpan...' : 'Simpan Target'}
+            </button>
+          </div>
+        }
+      >
+        <div className="p-5 space-y-4 text-xs">
+          <p className="text-ink-2">
+            Target ini disimpan di setelan tenant dan digunakan sebagai kurva pandu (Target Pace) pada grafik akumulasi serta menghitung kebutuhan omset harian s/d akhir bulan.
+          </p>
+
+          <div className="space-y-1.5">
+            <label htmlFor="target-revenue-input" className="font-bold text-ink block">
+              Target Nilai Booking Bulanan (Rp)
+            </label>
+            <input
+              id="target-revenue-input"
+              type="number"
+              placeholder="Contoh: 50000000"
+              value={targetRevenueInput}
+              onChange={(e) => setTargetRevenueInput(e.target.value)}
+              className="w-full px-3 py-2 bg-surface border border-divider rounded-xl text-ink font-medium focus:outline-none focus:ring-1 focus:ring-accent"
+            />
+            <span className="text-[11px] text-ink-3 block">
+              Kosongkan jika tidak ingin mematok target nominal rupiah.
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="target-booking-input" className="font-bold text-ink block">
+              Target Jumlah Reservasi Bulanan (Pasien)
+            </label>
+            <input
+              id="target-booking-input"
+              type="number"
+              placeholder="Contoh: 150"
+              value={targetBookingInput}
+              onChange={(e) => setTargetBookingInput(e.target.value)}
+              className="w-full px-3 py-2 bg-surface border border-divider rounded-xl text-ink font-medium focus:outline-none focus:ring-1 focus:ring-accent"
+            />
+            <span className="text-[11px] text-ink-3 block">
+              Kosongkan jika tidak ingin mematok target kuantitas reservasi.
+            </span>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

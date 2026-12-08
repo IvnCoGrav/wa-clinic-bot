@@ -26,6 +26,65 @@ const execFileAsync = promisify(execFile);
 /** Ukuran minimum dump SQL agar file kosong/terpotong tidak dianggap backup sah. */
 const MIN_SQL_DUMP_BYTES = 1024;
 
+/** Batas hasil dekompresi restore (anti gzip bomb). */
+const MAX_RESTORE_BYTES = 512 * 1024 * 1024;
+
+function getMaxRestoreBytes(): number {
+  const configured = Number(process.env.BACKUP_MAX_RESTORE_BYTES || MAX_RESTORE_BYTES);
+  return Number.isFinite(configured) && configured >= 1024 ? configured : MAX_RESTORE_BYTES;
+}
+
+/** Jumlah backup lokal yang dipertahankan per tenant. */
+const LOCAL_BACKUP_RETENTION = 14;
+
+/**
+ * Spesifikasi tabel dump programatik (urutan = urutan penulisan JSON).
+ * `model` adalah nama delegate Prisma; `key` adalah nama tabel pada file dump
+ * (kontrak restore: `tables.<key>`).
+ */
+const BACKUP_TABLE_SPECS: ReadonlyArray<{ key: string; model: string }> = [
+  { key: 'customers', model: 'customer' },
+  { key: 'children', model: 'child' },
+  { key: 'reservations', model: 'reservation' },
+  { key: 'reservationArchives', model: 'reservationArchive' },
+  { key: 'services', model: 'clinicService' },
+  { key: 'deliveryTiers', model: 'deliveryTier' },
+  { key: 'staff', model: 'staff' },
+  { key: 'personas', model: 'tenantPersona' },
+  { key: 'aiConfigs', model: 'tenantAiConfig' },
+  { key: 'knowledgeChunks', model: 'knowledgeChunk' },
+  { key: 'conversations', model: 'conversation' },
+  { key: 'messages', model: 'message' },
+];
+
+/**
+ * Gzip fragmen string secara streaming (tanpa menyatukan seluruh JSON menjadi
+ * satu string di heap). Dipakai dump agar puncak memori tidak meledak pada
+ * dataset puluhan ribu pesan.
+ */
+async function gzipStringFragments(fragments: Iterable<string>): Promise<Buffer> {
+  const gzip = zlib.createGzip({ level: 9 });
+  const chunks: Buffer[] = [];
+  gzip.on('data', (chunk: Buffer) => chunks.push(chunk));
+  // Wajib ada listener agar error stream tidak menjadi uncaught exception;
+  // kegagalan tetap terpropagasi lewat callback write().
+  gzip.on('error', () => {});
+
+  const completed = new Promise<void>((resolve, reject) => {
+    gzip.once('end', () => resolve());
+    gzip.once('error', reject);
+  });
+
+  for (const fragment of fragments) {
+    await new Promise<void>((resolve, reject) => {
+      gzip.write(fragment, (err) => (err ? reject(err) : resolve()));
+    });
+  }
+  gzip.end();
+  await completed;
+  return Buffer.concat(chunks);
+}
+
 export interface BackupItem {
   id: string;
   name: string;
@@ -60,8 +119,9 @@ export class BackupService {
    */
   public async createDatabaseDump(
     tenantId: string = DEFAULT_TENANT_ID,
-    options?: { prefix?: string }
+    options?: { prefix?: string; scope?: 'tenant' | 'global' }
   ): Promise<BackupResult> {
+    const scope: 'tenant' | 'global' = options?.scope || 'tenant';
     ensureBackupDirectory();
     const fileName = generateBackupFileName(options?.prefix || 'wa_clinic_backup');
     const filePath = path.join(BACKUP_STORAGE_DIR, fileName);
@@ -69,7 +129,8 @@ export class BackupService {
     const dbUrl = process.env.DATABASE_URL;
     const hasPgDump = await this.isPgDumpAvailable();
 
-    if (hasPgDump && dbUrl && !dbUrl.includes('localhost') && !process.env.WAHA_MOCK) {
+    // pg_dump menyalin SELURUH database → hanya boleh untuk scope 'global'.
+    if (scope === 'global' && hasPgDump && dbUrl && !dbUrl.includes('localhost') && !process.env.WAHA_MOCK) {
       // Task 3.4 / backup SQL: jangan pakai pipeline shell `pg_dump | gzip`.
       // Pipeline tanpa pipefail dapat mengembalikan exit 0 walau pg_dump gagal,
       // sehingga terbentuk gzip kosong yang tampak "sukses". Tulis SQL ke file
@@ -114,11 +175,12 @@ export class BackupService {
       }
     } else {
       // Fallback programmatic dump (kompatibel lintas platform Windows/Linux & offline tests)
-      await this.createProgrammaticDump(filePath, tenantId);
+      await this.createProgrammaticDump(filePath, tenantId, scope);
     }
 
     const stat = fs.statSync(filePath);
     console.log(`[BackupService] Backup created successfully: ${fileName} (${stat.size} bytes)`);
+    this.pruneLocalBackups();
 
     return {
       filePath,
@@ -127,85 +189,102 @@ export class BackupService {
     };
   }
 
+  /** Retensi file backup lokal: simpan N terbaru agar disk tidak penuh. */
+  private pruneLocalBackups(): void {
+    try {
+      const files = fs
+        .readdirSync(BACKUP_STORAGE_DIR)
+        .filter((f) => f.endsWith('.sql.gz') || f.endsWith('.json.gz'))
+        .map((f) => {
+          const full = path.join(BACKUP_STORAGE_DIR, f);
+          return { full, mtimeMs: fs.statSync(full).mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const old of files.slice(LOCAL_BACKUP_RETENTION)) {
+        try {
+          fs.unlinkSync(old.full);
+        } catch {}
+      }
+    } catch {
+      // best-effort
+    }
+  }
+
   /**
-   * Export database tables secara programatik menggunakan Prisma, gzip & AES-256-GCM
+   * Export database tables secara programatik menggunakan Prisma, gzip & AES-256-GCM.
+   *
+   * FONDASIONAL (insiden worker OOM 2026-12-01): versi lama memuat 12 tabel
+   * sekaligus lewat `Promise.all`, lalu `JSON.stringify(dump, null, 2)` DUA kali
+   * (satu untuk hash, satu untuk payload) plus `Buffer.from` + `gzipSync` —
+   * puncak memori beberapa kali ukuran dump. Sekarang:
+   * 1. Tabel dibaca & diserialisasi SATU PER SATU (kompak, tanpa pretty-print).
+   * 2. Array baris dilepas segera setelah diserialisasi (GC bisa membebaskan).
+   * 3. SHA-256 dihitung inkremental atas fragmen kanonis (tanpa string gabungan).
+   * 4. Gzip dilakukan streaming (`createGzip`) — tidak ada `finalJson` raksasa.
+   *
+   * Format file baru: `JSON_GZIP_ENCRYPTED_V2` + `meta.compactJson = true`.
+   * Restore tetap menerima dump V1 (pretty-print) untuk file lama.
    */
-  private async createProgrammaticDump(filePath: string, tenantId: string): Promise<void> {
-    // Task 3.1 & 3.2: Fail-closed (tanpa .catch(() => [])) agar pembacaan tabel yang gagal membatalkan backup
-    const [
-      customers,
-      children,
-      reservations,
-      reservationArchives,
-      services,
-      deliveryTiers,
-      staff,
-      personas,
-      aiConfigs,
-      knowledgeChunks,
-      conversations,
-      messages,
-    ] = await Promise.all([
-      prisma.customer.findMany(),
-      prisma.child.findMany(),
-      prisma.reservation.findMany(),
-      prisma.reservationArchive.findMany(),
-      prisma.clinicService.findMany(),
-      prisma.deliveryTier.findMany(),
-      prisma.staff.findMany(),
-      prisma.tenantPersona.findMany(),
-      prisma.tenantAiConfig.findMany(),
-      prisma.knowledgeChunk.findMany(),
-      prisma.conversation.findMany(),
-      prisma.message.findMany(),
-    ]);
+  private async createProgrammaticDump(
+    filePath: string,
+    tenantId: string,
+    scope: 'tenant' | 'global' = 'tenant'
+  ): Promise<void> {
+    // Task 3.1 & 3.2: Fail-closed (tanpa .catch(() => [])) agar pembacaan tabel yang gagal membatalkan backup.
+    // Scope 'tenant' WAJIB memfilter tenant_id agar dump tidak mencampur data tenant lain.
+    const where = scope === 'tenant' ? { where: { tenant_id: tenantId } } : undefined;
 
-    const tableCounts: Record<string, number> = {
-      customers: customers.length,
-      children: children.length,
-      reservations: reservations.length,
-      reservationArchives: reservationArchives.length,
-      services: services.length,
-      deliveryTiers: deliveryTiers.length,
-      staff: staff.length,
-      personas: personas.length,
-      aiConfigs: aiConfigs.length,
-      knowledgeChunks: knowledgeChunks.length,
-      conversations: conversations.length,
-      messages: messages.length,
-    };
+    const tableCounts: Record<string, number> = {};
+    const tableChunks: Array<[string, string]> = [];
 
-    const dumpData: any = {
-      meta: {
-        schemaVersion: '2.0',
-        exportedAt: new Date().toISOString(),
-        tenantId,
-        tableCounts,
-        format: 'JSON_GZIP_ENCRYPTED_V1',
-      },
-      tables: {
-        customers,
-        children,
-        reservations,
-        reservationArchives,
-        services,
-        deliveryTiers,
-        staff,
-        personas,
-        aiConfigs,
-        knowledgeChunks,
-        conversations,
-        messages,
-      },
+    for (const spec of BACKUP_TABLE_SPECS) {
+      const delegate = (prisma as any)[spec.model];
+      if (!delegate || typeof delegate.findMany !== 'function') {
+        throw new Error(`Model Prisma '${spec.model}' tidak tersedia; backup dibatalkan.`);
+      }
+      const rows = await delegate.findMany(where);
+      const list = Array.isArray(rows) ? rows : [];
+      tableCounts[spec.key] = list.length;
+      tableChunks.push([spec.key, JSON.stringify(list)]);
+      // Lepaskan referensi baris sebelum tabel berikutnya dibaca.
+      list.length = 0;
+    }
+
+    // metaBase TANPA sha256; sha256 ditambahkan PALING AKHIR agar urutan key saat
+    // JSON.stringify identik dengan urutan yang diverifikasi saat restore.
+    const metaBase: Record<string, any> = {
+      schemaVersion: '2.1',
+      exportedAt: new Date().toISOString(),
+      tenantId,
+      scope,
+      tableCounts,
+      format: 'JSON_GZIP_ENCRYPTED_V2',
+      compactJson: true,
     };
 
     const crypto = await import('crypto');
-    const jsonString = JSON.stringify(dumpData, null, 2);
-    const checksum = crypto.createHash('sha256').update(jsonString, 'utf8').digest('hex');
-    dumpData.meta.sha256 = checksum;
+    const hash = crypto.createHash('sha256');
+    hash.update('{"meta":');
+    hash.update(JSON.stringify(metaBase));
+    hash.update(',"tables":{');
+    tableChunks.forEach(([key, json], index) => {
+      if (index > 0) hash.update(',');
+      hash.update(`${JSON.stringify(key)}:`);
+      hash.update(json);
+    });
+    hash.update('}}');
+    metaBase.sha256 = hash.digest('hex');
 
-    const finalJson = JSON.stringify(dumpData, null, 2);
-    const compressed = zlib.gzipSync(Buffer.from(finalJson, 'utf-8'));
+    const metaJson = JSON.stringify(metaBase);
+    const fragments: string[] = ['{"meta":', metaJson, ',"tables":{'];
+    tableChunks.forEach(([key, json], index) => {
+      if (index > 0) fragments.push(',');
+      fragments.push(`${JSON.stringify(key)}:`, json);
+    });
+    fragments.push('}}');
+
+    // Bebaskan salinan per tabel dari map sebelum gzip (fragmen memegang referensi).
+    const compressed = await gzipStringFragments(fragments);
 
     // Task 3.4: Enkripsi dengan BACKUP_ENCRYPTION_KEY sebelum ditulis ke disk
     const { getBackupEncryptionKey, encryptBufferWithKey } = await import('../utils/encryption');
@@ -345,7 +424,7 @@ export class BackupService {
 
       let decompressed: string;
       if (payloadToGunzip.length >= 2 && payloadToGunzip[0] === 0x1f && payloadToGunzip[1] === 0x8b) {
-        decompressed = zlib.gunzipSync(payloadToGunzip).toString('utf-8');
+        decompressed = zlib.gunzipSync(payloadToGunzip, { maxOutputLength: getMaxRestoreBytes() }).toString('utf-8');
       } else {
         decompressed = payloadToGunzip.toString('utf-8');
       }
@@ -405,7 +484,7 @@ export class BackupService {
     let decompressed: string;
     if (payloadToGunzip.length >= 2 && payloadToGunzip[0] === 0x1f && payloadToGunzip[1] === 0x8b) {
       try {
-        decompressed = zlib.gunzipSync(payloadToGunzip).toString('utf-8');
+        decompressed = zlib.gunzipSync(payloadToGunzip, { maxOutputLength: getMaxRestoreBytes() }).toString('utf-8');
       } catch (err: any) {
         throw new Error(`Gagal mengekstrak isi file backup gzip: ${err?.message}`);
       }
@@ -441,13 +520,46 @@ export class BackupService {
       const crypto = await import('crypto');
       const clone = { ...parsed, meta: { ...parsed.meta } };
       delete clone.meta.sha256;
-      const computed = crypto.createHash('sha256').update(JSON.stringify(clone, null, 2), 'utf8').digest('hex');
-      if (computed !== expectedChecksum) {
-        throw new Error(`Integritas backup gagal: checksum SHA-256 tidak cocok (${computed} !== ${expectedChecksum}). File mungkin korup atau dimanipulasi.`);
+
+      // V2 (kompak) vs V1 (pretty-print) — urutan key dipertahankan oleh
+      // JSON.parse, jadi representasi kanonis bisa direkonstruksi persis.
+      const isCompact = parsed.meta.compactJson === true;
+      let digest: string;
+      if (isCompact) {
+        // Hash inkremental: hindari membangun string JSON gabungan raksasa.
+        const hash = crypto.createHash('sha256');
+        hash.update('{"meta":');
+        hash.update(JSON.stringify(clone.meta));
+        hash.update(',"tables":{');
+        let index = 0;
+        for (const [key, rows] of Object.entries(clone.tables || {})) {
+          if (index > 0) hash.update(',');
+          hash.update(`${JSON.stringify(key)}:`);
+          hash.update(JSON.stringify(rows));
+          index += 1;
+        }
+        hash.update('}}');
+        digest = hash.digest('hex');
+      } else {
+        digest = crypto
+          .createHash('sha256')
+          .update(JSON.stringify(clone, null, 2), 'utf8')
+          .digest('hex');
+      }
+
+      if (digest !== expectedChecksum) {
+        throw new Error(`Integritas backup gagal: checksum SHA-256 tidak cocok (${digest} !== ${expectedChecksum}). File mungkin korup atau dimanipulasi.`);
       }
     }
 
     const tables = parsed.tables || {};
+
+    // G7: dump global hanya untuk operator (pg_restore), bukan restore tenant.
+    if (parsed?.meta?.scope === 'global') {
+      throw new Error(
+        'Dump global (scope=global) tidak dapat direstore lewat endpoint tenant. Gunakan pg_restore oleh operator.'
+      );
+    }
 
     // I-002: dump lintas tenant DILARANG direstore ke tenant lain.
     const dumpTenantId = parsed?.meta?.tenantId;
@@ -475,9 +587,17 @@ export class BackupService {
       const incomingCustCount = Array.isArray(tables.customers) ? tables.customers.length : 0;
 
       // 1. Cek terhadap data aktif DB saat ini
+      const countSafe = async (model: any): Promise<number> => {
+        try {
+          if (!model || typeof model.count !== 'function') return 0;
+          return await model.count({ where: { tenant_id: tenantId } });
+        } catch {
+          return 0;
+        }
+      };
       const [currentResCount, currentCustCount] = await Promise.all([
-        prisma.reservation.count({ where: { tenant_id: tenantId } }).catch(() => 0),
-        prisma.customer.count({ where: { tenant_id: tenantId } }).catch(() => 0),
+        countSafe(prisma.reservation),
+        countSafe(prisma.customer),
       ]);
 
       // 2. Cek terhadap backup sebelumnya jika ada
@@ -556,6 +676,8 @@ export class BackupService {
       }
     }
 
+    const restoreWriteFailures: string[] = [];
+
     {
       try {
         // 1. Pulihkan Staff
@@ -581,7 +703,7 @@ export class BackupService {
                   tenant_id: st.tenant_id || tenantId,
                 },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.staff.length} staff`);
           tablesRestored++;
@@ -614,7 +736,7 @@ export class BackupService {
                   tenant_id: c.tenant_id || tenantId,
                 },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.customers.length} pasien`);
           tablesRestored++;
@@ -677,7 +799,7 @@ export class BackupService {
                   tenant_id: s.tenant_id || tenantId,
                 },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.services.length} layanan treatment`);
           tablesRestored++;
@@ -689,7 +811,9 @@ export class BackupService {
             await prisma.deliveryTier.deleteMany({
               where: { tenant_id: tenantId },
             });
-          } catch {}
+          } catch (writeErr: any) {
+            restoreWriteFailures.push(writeErr?.message || 'deliveryTier delete failed');
+          }
 
           for (const dt of tables.deliveryTiers) {
             try {
@@ -703,7 +827,7 @@ export class BackupService {
                   tenant_id: dt.tenant_id || tenantId,
                 },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.deliveryTiers.length} tier ongkir`);
           tablesRestored++;
@@ -730,7 +854,7 @@ export class BackupService {
                   booking_date: r.booking_date ? new Date(r.booking_date) : undefined,
                 },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.reservations.length} reservasi`);
           tablesRestored++;
@@ -785,7 +909,7 @@ export class BackupService {
                 update: { ...p },
                 create: { ...p },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           tablesRestored++;
         }
@@ -799,7 +923,7 @@ export class BackupService {
                 update: { ...rest },
                 create: { ...a },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           tablesRestored++;
         }
@@ -813,7 +937,7 @@ export class BackupService {
                 update: { ...k },
                 create: { ...k },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.knowledgeChunks.length} knowledge chunks`);
           tablesRestored++;
@@ -846,7 +970,7 @@ export class BackupService {
                   pinned_at: conv.pinned_at ? new Date(conv.pinned_at) : undefined,
                 },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.conversations.length} percakapan`);
           tablesRestored++;
@@ -877,27 +1001,33 @@ export class BackupService {
                   revoked_at: m.revoked_at ? new Date(m.revoked_at) : undefined,
                 },
               });
-            } catch {}
+            } catch (writeErr: any) { restoreWriteFailures.push(writeErr?.message || 'write failed'); }
           }
           restoredSummary.push(`${tables.messages.length} pesan chat`);
           tablesRestored++;
         }
       } catch (err: any) {
         console.warn('[BackupService] Partial error during JSON restore:', err?.message);
+        restoreWriteFailures.push(err?.message || 'restore block failed');
       }
     }
 
-    // Audit Log
+    const restoreSucceeded = tablesRestored > 0 && restoreWriteFailures.length === 0;
+    const writeErrorSample = restoreWriteFailures.slice(0, 3).join('; ');
+
+    // Audit Log: sukses dan partial dibedakan.
     try {
       await prisma.auditLog.create({
         data: {
           tenant_id: tenantId,
           admin_key: 'ADMIN',
           admin_identity: 'ADMIN_MANUAL',
-          action: 'RESTORE_DATABASE',
+          action: restoreSucceeded ? 'RESTORE_DATABASE' : 'RESTORE_DATABASE_PARTIAL',
           payload: JSON.stringify({
             fileName: path.basename(filePath),
             tablesRestored,
+            writeFailures: restoreWriteFailures.length,
+            errorSample: writeErrorSample,
             summary: restoredSummary.join(', '),
           }),
         },
@@ -907,6 +1037,17 @@ export class BackupService {
     }
 
     const detailMsg = restoredSummary.length > 0 ? ` (${restoredSummary.join(', ')})` : '';
+
+    if (!restoreSucceeded) {
+      return {
+        success: false,
+        message:
+          tablesRestored === 0
+            ? `Restore gagal: tidak ada tabel yang berhasil ditulis dari ${path.basename(filePath)}.`
+            : `Restore sebagian: ${tablesRestored} tabel tercatat, ${restoreWriteFailures.length} kegagalan tulis (${writeErrorSample}).`,
+        tablesRestored,
+      };
+    }
 
     return {
       success: true,

@@ -3,7 +3,6 @@ import { Direction, Prisma } from '@prisma/client';
 import { getLiveChatHub } from './live-chat-hub.service';
 import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { responseCacheService } from './response-cache.service';
-import { decodeMessageCursor } from '../utils/message-cursor';
 import { messagePinService } from './message-pin.service';
 import { messageReactionService } from './message-reaction.service';
 import { messageReadStatusService } from './message-read-status.service';
@@ -472,36 +471,21 @@ export class MessageService {
     // PLAN 8 FASE 5c: tulis via Repository seam (fail-closed di produksi).
     // DB error → THROW (pemanggil/queue menangani via retry), BUKAN objek fiktif.
     const repo = (await import('../repositories/message.repository')).getMessageRepository();
-    const [savedMsg] = await Promise.all([
-      repo.create({
-        tenant_id: data.tenantId,
-        conversation_id: data.conversationId,
-        direction: data.direction,
-        content: data.content,
-        wa_message_id: data.waMessageId || null,
-        payload_raw: data.payloadRaw ? JSON.parse(JSON.stringify(data.payloadRaw)) : undefined,
-        sender_type: data.senderType ?? (data.direction === 'INBOUND' || (data.direction as any) === Direction.INBOUND ? 'CUSTOMER' : 'BOT'),
-        sender_name: data.senderName ?? undefined,
-        delivery_status: data.deliveryStatus ?? undefined,
-        meta_error_code: data.metaErrorCode ?? undefined,
-        meta_error_desc: data.metaErrorDesc ?? undefined,
-        created_at: data.createdAt || undefined,
-        read_at: effectiveReadAt ?? undefined,
-      }),
-      prisma.conversation?.update
-        ? prisma.conversation
-            .update({
-              where: { id: data.conversationId },
-              data: {
-                last_message_at: effectiveMsgDate,
-                updated_at: new Date(),
-              },
-            })
-            ?.catch?.((convErr: any) => {
-              console.warn('[MESSAGE LOG CONV UPDATE WARN]', convErr.message);
-            })
-        : Promise.resolve(),
-    ]);
+    const savedMsg = await repo.create({
+      tenant_id: data.tenantId,
+      conversation_id: data.conversationId,
+      direction: data.direction,
+      content: data.content,
+      wa_message_id: data.waMessageId || null,
+      payload_raw: data.payloadRaw ? JSON.parse(JSON.stringify(data.payloadRaw)) : undefined,
+      sender_type: data.senderType ?? (data.direction === 'INBOUND' || (data.direction as any) === Direction.INBOUND ? 'CUSTOMER' : 'BOT'),
+      sender_name: data.senderName ?? undefined,
+      delivery_status: data.deliveryStatus ?? undefined,
+      meta_error_code: data.metaErrorCode ?? undefined,
+      meta_error_desc: data.metaErrorDesc ?? undefined,
+      created_at: effectiveMsgDate,
+      read_at: effectiveReadAt ?? undefined,
+    });
     saved = savedMsg;
     if (!saved) {
       throw new Error('Prisma create returned null/undefined (DB offline)');
@@ -511,6 +495,59 @@ export class MessageService {
     if (memoryMessages.length > MAX_MEMORY_MESSAGES) {
       memoryMessages.splice(0, memoryMessages.length - MAX_MEMORY_MESSAGES);
     }
+
+    // Update conversations.last_message_at secara MONOTONIK (jangan mundurkan bila sudah ada pesan
+    // lebih baru, namun tetap koreksi bila ini satu-satunya/pesan terbaru pada percakapan baru).
+    if (prisma.conversation?.updateMany) {
+      await prisma.conversation
+        .updateMany({
+          where: {
+            id: data.conversationId,
+            tenant_id: data.tenantId,
+            OR: [
+              { last_message_at: { lt: effectiveMsgDate } },
+              {
+                messages: {
+                  none: {
+                    id: { not: saved.id },
+                    created_at: { gt: effectiveMsgDate },
+                  },
+                },
+              },
+            ],
+          },
+          data: {
+            last_message_at: effectiveMsgDate,
+            updated_at: new Date(),
+          },
+        })
+        ?.catch?.((convErr: any) => {
+          console.warn('[MESSAGE LOG CONV UPDATE WARN]', convErr.message);
+        });
+    }
+    try {
+      const { conversationService } = await import('./conversation.service');
+      const memConv = conversationService
+        .getMemoryConversations()
+        .find((c) => c.id === data.conversationId && (!data.tenantId || c.tenant_id === data.tenantId));
+      if (memConv) {
+        const hasNewerInMem = memoryMessages.some(
+          (m) =>
+            m.conversation_id === data.conversationId &&
+            m.tenant_id === data.tenantId &&
+            m.id !== saved.id &&
+            new Date(m.created_at).getTime() > effectiveMsgDate.getTime()
+        );
+        const convMsgsCount = memoryMessages.filter(
+          (m) => m.conversation_id === data.conversationId && m.tenant_id === data.tenantId
+        ).length;
+        const existingTs = memConv.last_message_at ? new Date(memConv.last_message_at).getTime() : 0;
+        if (!hasNewerInMem && (!existingTs || existingTs < effectiveMsgDate.getTime() || convMsgsCount <= 1)) {
+          memConv.last_message_at = effectiveMsgDate;
+          memConv.updated_at = new Date();
+        }
+      }
+    } catch (_) {}
 
     // Efek samping pasca-simpan (dulu blok finally): resolusi sandbox, MQL,
     // reschedule follow-up, publish livechat, web push. Semua best-effort dengan
@@ -590,7 +627,8 @@ export class MessageService {
             senderName: data.senderName || resolvedCustomer?.name || null,
             messageId: saved?.id || null,
             waMessageId: data.waMessageId || null,
-            createdAt: saved?.created_at || new Date(),
+            createdAt: saved?.created_at || effectiveMsgDate,
+            readAt: saved?.read_at ?? effectiveReadAt ?? null,
             media: extractMediaFromPayload(data.payloadRaw),
             location: extractLocationFromPayload(data.payloadRaw),
             contact: data.payloadRaw?.contact || undefined,
@@ -793,144 +831,6 @@ export class MessageService {
         .filter((m) => m.conversation_id === conversationId && m.tenant_id === tenantId && (!validBefore || new Date(m.created_at) < validBefore))
         .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
         .slice(-limit);
-    }
-  }
-
-  /**
-   * Varian paged: mengambil `limit` pesan + flag hasMore (take limit+1).
-   * Backward-compatible: tanpa `before` hasilnya identik dengan getRecentMessages.
-   * Dilengkapi enrich metadata pin/hide bubble chat dan ringkasan pinnedMessage.
-   */
-  public async getRecentMessagesWithHasMore(
-    conversationId: string,
-    limit: number,
-    tenantId: string,
-    before?: string | Date,
-    focusMessageId?: string
-  ): Promise<{ messages: any[]; hasMore: boolean; pinnedMessage?: any }> {
-    const enrichMessage = (m: any) => ({
-      ...m,
-      is_message_pinned: !!(m.is_message_pinned || m.payload_raw?.is_pinned),
-      is_message_hidden: !!(m.is_message_hidden || m.payload_raw?.is_hidden),
-      pinned_by: m.pinned_by || m.payload_raw?.pinned_by || null,
-      pinned_at: m.pinned_at || m.payload_raw?.pinned_at || null,
-      hidden_by: m.hidden_by || m.payload_raw?.hidden_by || null,
-      hidden_at: m.hidden_at || m.payload_raw?.hidden_at || null,
-    });
-
-    // Cursor komposit (created_at, id) — tie-breaker anti "riwayat bolong" (T-09).
-    const beforeCursor = decodeMessageCursor(before);
-    const validBefore = beforeCursor?.createdAt || null;
-    // Focus-window: kembalikan batch yang pasti memuat pesan target (search-to-message direct jump).
-    // Tenant-aware via conversation_id + tenant_id; tanpa hardcode bisnis.
-    if (focusMessageId && !beforeCursor) {
-      try {
-        const target = await prisma.message.findFirst({
-          where: {
-            conversation_id: conversationId,
-            tenant_id: tenantId,
-            OR: [{ id: focusMessageId }, { wa_message_id: focusMessageId }],
-          },
-        });
-        if (target) {
-          const half = Math.max(10, Math.floor(limit / 2));
-          const beforeRows = await prisma.message.findMany({
-            where: {
-              conversation_id: conversationId,
-              tenant_id: tenantId,
-              created_at: { lte: (target as any).created_at },
-            },
-            orderBy: { created_at: 'desc' },
-            take: half + 1,
-          });
-          const afterRows = await prisma.message.findMany({
-            where: {
-              conversation_id: conversationId,
-              tenant_id: tenantId,
-              created_at: { gt: (target as any).created_at },
-            },
-            orderBy: { created_at: 'asc' },
-            take: half,
-          });
-          const combined = [...beforeRows.reverse(), ...afterRows];
-          // Pastikan target ada di hasil (guard idempoten bila created_at kembar)
-          const hasTarget = combined.some(
-            (m: any) => m.id === (target as any).id || ((m as any).wa_message_id && (m as any).wa_message_id === (target as any).wa_message_id)
-          );
-          const messages = hasTarget ? combined : [...combined, target].sort(
-            (a: any, b: any) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          );
-          const oldest = messages.length > 0 ? new Date((messages[0] as any).created_at) : null;
-          let hasMore = false;
-          if (oldest) {
-            const olderCount = await prisma.message.count({
-              where: { conversation_id: conversationId, tenant_id: tenantId, created_at: { lt: oldest } },
-            });
-            hasMore = olderCount > 0;
-          }
-          const pinnedMessage = await this.getPinnedMessage(conversationId, tenantId);
-          return { messages: messages.map(enrichMessage), hasMore, pinnedMessage };
-        }
-      } catch (_) {
-        // Fallback memory di bawah bila DB offline
-      }
-      // Memory fallback untuk focus-window (DB offline / target hanya di memori)
-      const memAll = memoryMessages
-        .filter((m) => m.conversation_id === conversationId && m.tenant_id === tenantId)
-        .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-      const targetIdx = memAll.findIndex((m) => m.id === focusMessageId || m.wa_message_id === focusMessageId);
-      if (targetIdx >= 0) {
-        const half = Math.max(10, Math.floor(limit / 2));
-        const start = Math.max(0, targetIdx - half);
-        const end = Math.min(memAll.length, targetIdx + half + 1);
-        const pinnedMessage = await this.getPinnedMessage(conversationId, tenantId);
-        return { messages: memAll.slice(start, end).map(enrichMessage), hasMore: start > 0, pinnedMessage };
-      }
-      // Target tak ditemukan → lanjut ke path normal di bawah
-    }
-    const beforeWhere = beforeCursor
-      ? beforeCursor.id
-        ? {
-            OR: [
-              { created_at: { lt: beforeCursor.createdAt } },
-              { created_at: beforeCursor.createdAt, id: { lt: beforeCursor.id } },
-            ],
-          }
-        : { created_at: { lt: beforeCursor.createdAt } }
-      : {};
-    try {
-      const rows = await prisma.message.findMany({
-        where: {
-          conversation_id: conversationId,
-          tenant_id: tenantId,
-          ...beforeWhere,
-        },
-        // Tie-breaker id WAJIB konsisten dengan filter `id: { lt: ... }` di atas.
-        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-        take: limit + 1,
-      });
-      const hasMore = rows.length > limit;
-      const pinnedMessage = await this.getPinnedMessage(conversationId, tenantId);
-      return { messages: rows.slice(0, limit).reverse().map(enrichMessage), hasMore, pinnedMessage };
-    } catch (error) {
-      const isOlderThanCursor = (m: any): boolean => {
-        if (!beforeCursor) return true;
-        const t = new Date(m.created_at).getTime();
-        const c = beforeCursor.createdAt.getTime();
-        if (Number.isNaN(t)) return false;
-        if (t !== c) return t < c;
-        return beforeCursor.id ? String(m.id) < beforeCursor.id : false;
-      };
-      const all = memoryMessages
-        .filter((m) => m.conversation_id === conversationId && m.tenant_id === tenantId && isOlderThanCursor(m))
-        .sort((a, b) => {
-          const ta = new Date(a.created_at).getTime();
-          const tb = new Date(b.created_at).getTime();
-          if (ta !== tb) return tb - ta;
-          return String(b.id).localeCompare(String(a.id));
-        });
-      const pinnedMessage = await this.getPinnedMessage(conversationId, tenantId);
-      return { messages: all.slice(0, limit).reverse().map(enrichMessage), hasMore: all.length > limit, pinnedMessage };
     }
   }
 

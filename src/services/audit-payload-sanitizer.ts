@@ -9,6 +9,20 @@ import { maskPhoneWithTenantSuffix } from '../utils/pii-masker';
 import { maskName } from './capi.helpers';
 
 const PII_REDACTED_TEXT = '[REDACTED]';
+const IP_KEYS = new Set(['ipaddress', 'ip_address', 'client_ip_address']);
+const EMAIL_KEYS = new Set(['email', 'customeremail', 'customer_email']);
+const GEO_KEYS = new Set(['lat', 'lng', 'latitude', 'longitude']);
+const NOTE_KEYS = new Set(['notes', 'catatan']);
+
+function maskEmail(raw: string): string {
+  const trimmed = raw.trim();
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx <= 0) return PII_REDACTED_TEXT;
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx + 1);
+  if (!domain) return PII_REDACTED_TEXT;
+  return `${local.slice(0, 1)}***@${domain}`;
+}
 
 /**
  * Sanitasi rekursif untuk objek payload audit log.
@@ -109,6 +123,24 @@ function sanitizeNode(action: string, payload: any, ancestors: WeakSet<object>):
         lowerKey === 'patientname'
       ) {
         result[key] = typeof val === 'string' ? maskName(val) : sanitizeNode(action, val, ancestors);
+        continue;
+      }
+
+      // 5b. Redaksi IP, Email, Koordinat Geo, dan Catatan (Fase 1.4)
+      if (IP_KEYS.has(lowerKey)) {
+        result[key] = val ? '[REDACTED_IP]' : val;
+        continue;
+      }
+      if (EMAIL_KEYS.has(lowerKey)) {
+        result[key] = typeof val === 'string' ? maskEmail(val) : sanitizeNode(action, val, ancestors);
+        continue;
+      }
+      if (GEO_KEYS.has(lowerKey)) {
+        result[key] = val != null ? PII_REDACTED_TEXT : val;
+        continue;
+      }
+      if (NOTE_KEYS.has(lowerKey)) {
+        result[key] = val ? PII_REDACTED_TEXT : val;
         continue;
       }
 

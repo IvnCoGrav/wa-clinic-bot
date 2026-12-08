@@ -1,6 +1,9 @@
 import React, { useEffect, startTransition } from 'react';
 import { connectLiveChatSse } from '../services/liveChatSse';
-import { dedupeThreadMessages } from '../utils/livechatThread';
+import {
+  mergeThreadMessagesChronologically,
+  mergeConversationPreview,
+} from '../utils/livechatThread';
 import { shouldReloadForSseEvent, shouldPreserveActiveChat, isSameConversation } from '../utils/livechatSourceFilter';
 import { getCleanTreatmentName } from '../utils/treatmentFormatter';
 import { resolveStaffName } from '../utils/resolveStaffName';
@@ -27,6 +30,8 @@ export interface UseLiveChatSseParams {
   scrollToBottom: (smooth?: boolean, force?: boolean) => void;
   chatContainerRef: React.RefObject<HTMLDivElement>;
   wasNearBottomRef: React.MutableRefObject<boolean>;
+  /** true bila thread masih berupa jendela lama (ada pesan lebih baru belum dimuat). */
+  hasNewerMessagesRef: React.MutableRefObject<boolean>;
   savedScrollTopRef: React.MutableRefObject<number | null>;
   mobileViewRef: React.MutableRefObject<'list' | 'chat'>;
   isDesktopRef: React.MutableRefObject<boolean>;
@@ -60,6 +65,7 @@ export function useLiveChatSse({
   scrollToBottom,
   chatContainerRef,
   wasNearBottomRef,
+  hasNewerMessagesRef,
   savedScrollTopRef,
   mobileViewRef,
   isDesktopRef,
@@ -140,8 +146,13 @@ export function useLiveChatSse({
             payload_raw: rawPayload,
           };
 
-          // Append ke thread yang sedang dibuka / replace optimistic message
-          if (selectedIdRef.current === conversationId) {
+          // Append ke thread yang sedang dibuka / replace optimistic message.
+          // Bila thread masih berupa jendela lama (ada pesan lebih baru belum dimuat),
+          // JANGAN append: itu menciptakan "lubang" riwayat tanpa penanda. Biarkan
+          // tombol "ke pesan terbaru" yang memuat berurutan.
+          if (selectedIdRef.current === conversationId && !hasNewerMessagesRef.current) {
+            const incomingMs = new Date(msgTime).getTime();
+            let shouldAutoScroll = true;
             const applyMessageCreated = () => {
               // User bisa pindah percakapan selama pra-muat berjalan.
               if (selectedIdRef.current !== conversationId) return;
@@ -161,16 +172,24 @@ export function useLiveChatSse({
                     id: msg.id || next[tempIndex].id,
                     media: msg.media || next[tempIndex].media,
                   };
-                  return next;
+                  return mergeThreadMessagesChronologically(next);
                 }
 
-                // Dedupe berbasis identitas saja (pesan identik beruntun tetap tampil).
-                const merged = dedupeThreadMessages([...prev, msg]);
+                const lastPrev = prev.length > 0 ? prev[prev.length - 1] : null;
+                const lastPrevMs = lastPrev?.created_at ? new Date(lastPrev.created_at).getTime() : 0;
+                if (lastPrevMs > 0 && Number.isFinite(incomingMs) && incomingMs < lastPrevMs) {
+                  shouldAutoScroll = false;
+                }
+
+                // Dedupe berbasis identitas + urutkan kronologis agar pesan catch-up masuk di posisi waktunya.
+                const merged = mergeThreadMessagesChronologically([...prev, msg]);
                 if (merged.length === prev.length) return prev;
                 return merged;
               });
               optimisticMessageIdsRef.current.clear();
-              setTimeout(() => scrollToBottom(true), 50);
+              if (shouldAutoScroll) {
+                setTimeout(() => scrollToBottom(true), 50);
+              }
             };
 
             // Anti-flash: bubble optimis masih menampilkan blob lokal. Pra-muat
@@ -183,32 +202,37 @@ export function useLiveChatSse({
             }
           }
 
-          // Update preview daftar
+          // Update preview daftar secara monotonik (pesan catch-up lebih tua tidak menggeser urutan/preview)
           const current = chatsRef.current;
           const existing = current.find((c) => c.conversationId === conversationId);
           if (existing) {
             const isMsgInbound = msg.direction === 'INBOUND';
             const isAdminOutbound = msg.direction === 'OUTBOUND' && (msg.sender_type === 'ADMIN' || (msg as any).senderType === 'ADMIN');
+            const isAlreadyRead = Boolean(payload.readAt || payload.isRead);
             const isChatVisuallyActive = isDesktopRef.current || mobileViewRef.current === 'chat';
             const isCurrentOpen = selectedIdRef.current === conversationId && isChatVisuallyActive;
-            const nextUnread = (isCurrentOpen || isAdminOutbound) ? 0 : (existing.unreadCount || 0) + (isMsgInbound ? 1 : 0);
+            const nextUnread = (isCurrentOpen || isAdminOutbound)
+              ? 0
+              : (existing.unreadCount || 0) + (isMsgInbound && !isAlreadyRead ? 1 : 0);
 
-            const updated = current.map((c) =>
-              c.conversationId !== conversationId
-                ? c
-                : {
-                    ...c,
-                    lastMessageAt: msgTime,
-                    lastMessages: [...(c.lastMessages || []), msg].slice(-3),
-                    unreadCount: nextUnread,
-                    isAwaitingReply: isAdminOutbound ? false : (isCurrentOpen && isMsgInbound),
-                    isManualUnread: isAdminOutbound ? false : c.isManualUnread,
-                    // Pulse alert SLA: balasan admin (dari web mana pun) memadamkan badge seketika.
-                    isFrustrated: isAdminOutbound ? false : c.isFrustrated,
-                    frustratedAt: isAdminOutbound ? null : c.frustratedAt,
-                    frustratedReason: isAdminOutbound ? null : c.frustratedReason,
-                  }
-            );
+            const updated = current.map((c) => {
+              if (c.conversationId !== conversationId) return c;
+              const preview = mergeConversationPreview(c, msg, msgTime);
+              return {
+                ...c,
+                lastMessageAt: preview.lastMessageAt,
+                lastMessages: preview.lastMessages as any,
+                unreadCount: nextUnread,
+                isAwaitingReply: preview.isIncomingNewest
+                  ? (isAdminOutbound ? false : (isCurrentOpen && isMsgInbound))
+                  : c.isAwaitingReply,
+                isManualUnread: isAdminOutbound ? false : c.isManualUnread,
+                // Pulse alert SLA: balasan admin (dari web mana pun) memadamkan badge seketika.
+                isFrustrated: isAdminOutbound ? false : c.isFrustrated,
+                frustratedAt: isAdminOutbound ? null : c.frustratedAt,
+                frustratedReason: isAdminOutbound ? null : c.frustratedReason,
+              };
+            });
             const sorted = sortChats(updated);
             startTransition(() => setChats(sorted));
             chatsRef.current = sorted;

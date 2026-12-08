@@ -127,7 +127,10 @@ async function main(): Promise<void> {
 
   // Jalankan seluruh cron jobs dan periodic sweeps
   startBackgroundCrons();
-  console.log('🎯 [WORKER] Seluruh background cron & sweep worker telah aktif.');
+  console.log(
+    '🎯 [WORKER] Proses worker hidup. Status cron ditentukan oleh kepemilikan lease ' +
+      '(lihat log "[CRON RUNNER] Standby mode" bila tidak memegang lease).'
+  );
 }
 
 if (require.main === module) {

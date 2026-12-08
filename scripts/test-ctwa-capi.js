@@ -28,7 +28,7 @@ const args = Object.fromEntries(
 );
 
 const GRAPH_BASE = process.env.GRAPH_API_BASE_URL || 'https://graph.facebook.com';
-const GRAPH_VER = process.env.GRAPH_API_VERSION || 'v21.0';
+const GRAPH_VER = process.env.GRAPH_API_VERSION || 'v26.0';
 
 const pixelId = args.pixel || process.env.FB_PIXEL_ID;
 const accessToken = args.token || process.env.FB_CAPI_ACCESS_TOKEN;

@@ -2,6 +2,12 @@ import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { responseCacheService } from './response-cache.service';
 import { resolveReservationBilling, type CatalogPriceCache } from './reservation-billing.service';
+import { resolveRevenueAmounts } from './revenue-analytics.service';
+import {
+  DEFAULT_REVENUE_QUERY,
+  buildRevenueBasisMeta,
+  type RevenueBasisMeta,
+} from '../domain/analytics-contract';
 import { wibMonthBoundsUtc, shiftWibMonth, WIB_OFFSET_MS } from '../utils/wib-time';
 import { getPaymentDisplayStatus, type PaymentDisplayStatus } from '../domain/reservation-payment';
 import {
@@ -12,14 +18,47 @@ import {
   type BaselineMode,
 } from '../config/analytics-baseline';
 import {
+  getFinancialTargets,
+  type FinancialTargets,
+} from '../config/financial-targets';
+import {
   buildDailyBaseline,
   computeCumulativeAndForecast,
+  type AnalyticsProfiles,
   type BaselineReservationInput,
   type CumulativeTrendPoint,
   type DailyBaselineResult,
   type ForecastSummary,
   type MonthPosition,
+  wibDateParts,
 } from '../domain/daily-baseline';
+import { escapeCsvCell } from '../utils/spreadsheet-escape';
+
+export { escapeCsvCell };
+
+export interface MonthlyGrowthItem {
+  year: number;
+  month: number;
+  monthKey: string;
+  monthLabel: string;
+  monthShort: string;
+  bookings: number;
+  revenue: number;
+  daysInMonth: number;
+  avgDailyBookings: number;
+  momGrowthBookings: number | null;
+  momGrowthRevenue: number | null;
+}
+
+export interface MonthlyGrowthResponse {
+  monthsRequested: number;
+  monthsCount: number;
+  averageMonthlyBookings: number;
+  averageMonthlyRevenue: number;
+  averageDailyBookings: number;
+  items: MonthlyGrowthItem[];
+}
+
 export function buildMonthlyAnalyticsCacheKey(
   tenantId: string,
   year: number,
@@ -48,32 +87,28 @@ function isCancelledStatus(status: unknown): boolean {
 }
 
 /**
- * SEC-AUDIT-12: netralkan formula injection CSV (CWE-1236). Nilai yang diawali
- * = + - @ TAB CR diberi prefix kutip tunggal agar spreadsheet memperlakukannya
- * sebagai teks murni, lalu dibungkus kutip ganda dengan escape standar.
+ * SEC-AUDIT-12: netralkan formula injection CSV (CWE-1236).
+ * Implementasi kanonis ada di `src/utils/spreadsheet-escape.ts`; diekspor ulang
+ * di sini agar pemanggil lama tetap kompatibel.
  */
-export function escapeCsvCell(val: any): string {
-  let s = String(val ?? '');
-  if (/^[=+\-@\t\r]/.test(s)) {
-    s = `'${s}`;
-  }
-  s = s.replace(/"/g, '""');
-  return `"${s}"`;
-}
 
 export interface MonthlyKpiSummary {
   /** Omset bulan penuh (realisasi + jadwal yang belum terjadi), non-cancelled. */
   totalRevenue: number;
-  /** Omset yang sudah terjadi (booking_date <= hari ini WIB), non-cancelled. */
+  /** Omset yang sudah terjadi (hari booking <= hari ini WIB), non-cancelled. */
   realizedRevenue: number;
-  /** Omset terjadwal (booking_date > hari ini WIB), non-cancelled. */
+  /** Omset terjadwal (hari booking > hari ini WIB), non-cancelled. */
   scheduledRevenue: number;
-  /** Nilai layanan bersih (setelah diskon, tanpa ongkir) s/d hari ini. */
-  realizedServiceRevenue: number;
+  /** Nilai layanan bruto (sebelum diskon, tanpa ongkir), non-cancelled. */
+  grossRevenue: number;
+  /** Total diskon tercatat pada reservasi non-cancelled bulan ini. */
+  totalDiscount: number;
+  /** Alias dari `totalDiscount` (kontrak KPI 2026-12-08). */
+  discountTotal: number;
   /** Nilai layanan bersih (setelah diskon, tanpa ongkir) sebulan penuh. */
   serviceRevenue: number;
-  /** Total diskon tercatat pada reservasi non-cancelled bulan ini. */
-  discountTotal: number;
+  /** Nilai layanan bersih (setelah diskon, tanpa ongkir) s/d hari ini. */
+  realizedServiceRevenue: number;
   lunasRevenue: number;
   pendingRevenue: number;
   realizedLunasRevenue: number;
@@ -81,6 +116,8 @@ export interface MonthlyKpiSummary {
   /** Seluruh baris reservasi bulan ini (termasuk batal) — definisi legacy. */
   totalBookings: number;
   /** Reservasi non-cancelled (realisasi + terjadwal). */
+  activeBookings: number;
+  /** Alias eksplisit dari `activeBookings` untuk kontrak UI. */
   nonCancelledBookings: number;
   realizedBookings: number;
   scheduledBookings: number;
@@ -90,6 +127,7 @@ export interface MonthlyKpiSummary {
   /** Reservasi lampau yang belum selesai & belum batal (perlu ditindaklanjuti). */
   overdueBookings: number;
   cancelledBookings: number;
+  cancellationRate: number;
   /** AOV = nilai layanan bersih realisasi / reservasi realisasi (non-cancelled). */
   aov: number;
   repeatCustomersCount: number;
@@ -207,6 +245,8 @@ export interface MonthlyAnalyticsResponse {
   /** Proyeksi hanya mungkin untuk bulan berjalan yang belum berakhir. */
   isForecastAvailable: boolean;
   kpi: MonthlyKpiSummary;
+  revenueBasis: RevenueBasisMeta;
+  target?: FinancialTargets;
   dailyTrend: DailyRevenuePoint[];
   cumulativeTrend: CumulativeTrendPoint[];
   forecastSummary: ForecastSummary;
@@ -216,6 +256,7 @@ export interface MonthlyAnalyticsResponse {
   topServices: TopServiceItem[];
   transactions: TransactionLedgerItem[];
   baseline: BaselineMeta;
+  baselineProfiles: AnalyticsProfiles | null;
 }
 
 export class FinancialAnalyticsService {
@@ -283,8 +324,8 @@ export class FinancialAnalyticsService {
       const inputs: BaselineReservationInput[] = [];
       for (const r of rows) {
         if (isCancelledStatus(r.status)) continue;
-        const { totalFee } = await resolveReservationBilling(r as any, tenantId, cache);
-        inputs.push({ bookingDate: r.booking_date, revenue: totalFee, bookings: 1 });
+        const rev = await resolveRevenueAmounts(r as any, tenantId, { includeDeliveryFee: true }, cache);
+        inputs.push({ bookingDate: r.booking_date, revenue: rev.bookingValue, bookings: 1 });
       }
 
       const result = buildDailyBaseline({
@@ -301,6 +342,53 @@ export class FinancialAnalyticsService {
       console.warn('[ANALYTICS] baseline fallback:', err);
       return { result: null, settings };
     }
+  }
+
+  /**
+   * Rasio pembatalan historis 3 bulan (bulan tertutup) untuk risk-adjusted forecast.
+   * Cache 600s; fail-safe 0 saat DB offline.
+   */
+  private static async loadCancellationRate(
+    tenantId: string,
+    year: number,
+    month: number
+  ): Promise<number> {
+    const key = `analytics:cancellation-rate:${tenantId}:${year}:${month}`;
+    const cached = responseCacheService.get<number>(key);
+    if (cached !== undefined && cached !== null) return cached;
+
+    let cancelled = 0;
+    let total = 0;
+    try {
+      for (let offset = -3; offset <= -1; offset++) {
+        const ym = shiftWibMonth(year, month, offset);
+        const bounds = wibMonthBoundsUtc(ym.year, ym.month);
+        if (!bounds) continue;
+        const [c, t] = await Promise.all([
+          prisma.reservation.count({
+            where: {
+              tenant_id: tenantId,
+              booking_date: { gte: bounds.start, lte: bounds.end },
+              status: { in: ['cancelled', 'CANCELLED'] },
+            },
+          }),
+          prisma.reservation.count({
+            where: {
+              tenant_id: tenantId,
+              booking_date: { gte: bounds.start, lte: bounds.end },
+            },
+          }),
+        ]);
+        cancelled += Number(c) || 0;
+        total += Number(t) || 0;
+      }
+    } catch {
+      // DB offline / mock tanpa count -> tanpa adjustment
+    }
+
+    const rate = total > 0 ? Math.min(0.5, Math.max(0, cancelled / total)) : 0;
+    responseCacheService.set(key, rate, 600);
+    return rate;
   }
 
   /**
@@ -420,14 +508,15 @@ export class FinancialAnalyticsService {
     let totalRevenue = 0;
     let realizedRevenue = 0;
     let scheduledRevenue = 0;
-    let realizedServiceRevenue = 0;
+    let grossRevenue = 0;
+    let totalDiscount = 0;
     let serviceRevenue = 0;
-    let discountTotal = 0;
+    let realizedServiceRevenue = 0;
     let lunasRevenue = 0;
     let pendingRevenue = 0;
     let realizedLunasRevenue = 0;
     let realizedPendingRevenue = 0;
-    let nonCancelledBookings = 0;
+    let activeBookings = 0;
     let realizedBookings = 0;
     let scheduledBookings = 0;
     let completedBookings = 0;
@@ -449,15 +538,21 @@ export class FinancialAnalyticsService {
     const catalogPriceCache: CatalogPriceCache = new Map();
 
     for (const r of rows) {
-      const { treatmentFee, discount, netFee, deliveryFee, totalFee } = await resolveReservationBilling(
+      const rev = await resolveRevenueAmounts(
         r,
         tenantId,
+        { includeDeliveryFee: true },
         catalogPriceCache
       );
+      const treatmentFee = rev.treatmentGross;
+      const discount = rev.discount;
+      const treatmentNet = rev.treatmentNet;
+      const deliveryFee = rev.deliveryFee;
+      const totalFee = rev.bookingValue;
 
       const isCompleted = (r.status || '').toLowerCase() === 'completed';
       const isCancelled = isCancelledStatus(r.status);
-      const isLunas = Boolean(r.purchase_occurred_at);
+      const isLunas = rev.isPaid;
       // Seam kanonis: completed-tanpa-bayar ditampilkan sebagai
       // SELESAI_BELUM_VERIFIKASI, bukan "Tagih di Tempat" (menyesatkan).
       const paymentDisplayStatus = getPaymentDisplayStatus(r as any);
@@ -473,16 +568,17 @@ export class FinancialAnalyticsService {
       if (isCancelled) {
         cancelledBookings++;
       } else {
-        nonCancelledBookings++;
+        activeBookings++;
         totalRevenue += totalFee;
-        serviceRevenue += netFee;
-        discountTotal += discount;
+        grossRevenue += treatmentFee;
+        totalDiscount += discount;
+        serviceRevenue += treatmentNet;
         totalDeliveryFee += deliveryFee;
 
         if (hasHappened) {
           realizedBookings++;
           realizedRevenue += totalFee;
-          realizedServiceRevenue += netFee;
+          realizedServiceRevenue += treatmentNet;
         } else {
           scheduledBookings++;
           scheduledRevenue += totalFee;
@@ -511,8 +607,8 @@ export class FinancialAnalyticsService {
 
         // Daily trend bucket
         if (r.booking_date) {
-          const bookingWib = new Date(new Date(r.booking_date).getTime() + 7 * 3600 * 1000);
-          const dayNum = bookingWib.getUTCDate();
+          const bucketWib = new Date(new Date(r.booking_date).getTime() + WIB_OFFSET_MS);
+          const dayNum = bucketWib.getUTCDate();
           const bucket = dailyMap.get(dayNum);
           if (bucket) {
             bucket.revenue += totalFee;
@@ -609,7 +705,7 @@ export class FinancialAnalyticsService {
         location: locationParts.join(', ') || 'Alamat Belum Lengkap',
         treatmentFee,
         discountAmount: discount,
-        netFee,
+        netFee: treatmentNet,
         deliveryFee,
         totalFee,
         paymentMethod: isLunas ? r.payment_method || '' : paymentDisplayStatus,
@@ -624,9 +720,13 @@ export class FinancialAnalyticsService {
     // reservasi non-cancelled yang sudah terjadi. Penyebut TIDAK lagi memuat
     // reservasi batal maupun jadwal masa depan.
     const aov = realizedBookings > 0 ? Math.round(realizedServiceRevenue / realizedBookings) : 0;
-    const newCustomersCount = Math.max(0, nonCancelledBookings - repeatCount);
-    const repeatRatePercentage =
-      nonCancelledBookings > 0 ? parseFloat(((repeatCount / nonCancelledBookings) * 100).toFixed(1)) : 0;
+    const newCustomersCount = Math.max(0, activeBookings - repeatCount);
+    const repeatRatePercentage = activeBookings > 0
+      ? parseFloat(((repeatCount / activeBookings) * 100).toFixed(1))
+      : 0;
+    const cancellationRate = totalBookings > 0
+      ? parseFloat(((cancelledBookings / totalBookings) * 100).toFixed(1))
+      : 0;
 
     // Format daily trend points
     const dailyTrend: DailyRevenuePoint[] = [];
@@ -691,12 +791,21 @@ export class FinancialAnalyticsService {
         ? nowWib.getUTCDate()
         : 0;
 
+    const financialTargets = await getFinancialTargets(tenantId);
+    const historicalCancellationRate =
+      monthPosition === 'current'
+        ? await this.loadCancellationRate(tenantId, year, month)
+        : 0;
+
     const { points: cumulativeTrend, summary: forecastSummary } =
       computeCumulativeAndForecast({
         dailyPoints: dailyTrend,
         baseline: baselineResult,
         daysInMonth,
         context: { monthPosition, asOfDay },
+        targetRevenue: financialTargets.monthlyRevenueTarget,
+        targetBookings: financialTargets.monthlyBookingTarget,
+        cancellationRate: historicalCancellationRate,
       });
 
     // Format category breakdown
@@ -793,27 +902,33 @@ export class FinancialAnalyticsService {
         totalRevenue,
         realizedRevenue,
         scheduledRevenue,
-        realizedServiceRevenue,
+        grossRevenue,
+        totalDiscount,
+        discountTotal: totalDiscount,
         serviceRevenue,
-        discountTotal,
+        realizedServiceRevenue,
         lunasRevenue,
         pendingRevenue,
         realizedLunasRevenue,
         realizedPendingRevenue,
         totalBookings,
-        nonCancelledBookings,
+        activeBookings,
+        nonCancelledBookings: activeBookings,
         realizedBookings,
         scheduledBookings,
         completedBookings,
         upcomingBookings,
         overdueBookings,
         cancelledBookings,
+        cancellationRate,
         aov,
         repeatCustomersCount: repeatCount,
         newCustomersCount,
         repeatRatePercentage,
         totalDeliveryFee,
       },
+      revenueBasis: buildRevenueBasisMeta(DEFAULT_REVENUE_QUERY),
+      target: financialTargets,
       dailyTrend,
       cumulativeTrend,
       forecastSummary,
@@ -823,6 +938,8 @@ export class FinancialAnalyticsService {
       topServices,
       transactions,
       baseline: baselineMeta,
+      baselineProfiles:
+        baselineResult && baselineResult.monthsUsed > 0 ? baselineResult.profiles : null,
     };
 
     if (includeBaseline) {
@@ -896,5 +1013,176 @@ export class FinancialAnalyticsService {
     });
 
     return [headers.join(','), ...rows].join('\r\n');
+  }
+
+  /**
+   * Mengambil tren pertumbuhan performa bulanan (3, 6, atau 12 bulan terakhir) & rata-ratanya
+   */
+  static async getMonthlyGrowth(
+    tenantId = DEFAULT_TENANT_ID,
+    requestedMonths = 6
+  ): Promise<MonthlyGrowthResponse> {
+    const validMonths = [3, 6, 12].includes(requestedMonths) ? requestedMonths : 6;
+    const cacheKey = `analytics:growth:${tenantId}:${validMonths}`;
+    const cached = responseCacheService.get<MonthlyGrowthResponse>(cacheKey);
+    if (cached) return cached;
+
+    const nowWib = new Date(Date.now() + WIB_OFFSET_MS);
+    const currentYear = nowWib.getUTCFullYear();
+    const currentMonth = nowWib.getUTCMonth() + 1;
+
+    const monthList: Array<{
+      year: number;
+      month: number;
+      daysCount: number;
+      key: string;
+      start: Date;
+      end: Date;
+    }> = [];
+
+    for (let offset = -(validMonths - 1); offset <= 0; offset++) {
+      const ym = shiftWibMonth(currentYear, currentMonth, offset);
+      const bounds = wibMonthBoundsUtc(ym.year, ym.month);
+      if (bounds) {
+        monthList.push({
+          year: ym.year,
+          month: ym.month,
+          daysCount: bounds.daysInMonth,
+          key: `${ym.year}-${String(ym.month).padStart(2, '0')}`,
+          start: bounds.start,
+          end: bounds.end,
+        });
+      }
+    }
+
+    if (monthList.length === 0) {
+      return {
+        monthsRequested: validMonths,
+        monthsCount: 0,
+        averageMonthlyBookings: 0,
+        averageMonthlyRevenue: 0,
+        averageDailyBookings: 0,
+        items: [],
+      };
+    }
+
+    const overallStart = monthList[0].start;
+    const overallEnd = monthList[monthList.length - 1].end;
+
+    let rows: Array<{
+      booking_date: Date | null;
+      status: string;
+      purchase_value: unknown;
+      discount_amount: unknown;
+      delivery_fee: unknown;
+      treatment_detail: string | null;
+      customer: { ongkir: unknown } | null;
+      items: Array<{ price: unknown }>;
+    }> = [];
+
+    try {
+      rows = await prisma.reservation.findMany({
+        where: {
+          tenant_id: tenantId,
+          booking_date: { gte: overallStart, lte: overallEnd },
+        },
+        select: {
+          booking_date: true,
+          status: true,
+          purchase_value: true,
+          discount_amount: true,
+          delivery_fee: true,
+          treatment_detail: true,
+          customer: { select: { ongkir: true } },
+          items: { select: { price: true } },
+        },
+      });
+    } catch (err) {
+      console.warn('[ANALYTICS] monthly growth fallback:', err);
+    }
+
+    const cache: CatalogPriceCache = new Map();
+    const monthlyTotals = new Map<string, { bookings: number; revenue: number }>();
+    for (const m of monthList) {
+      monthlyTotals.set(m.key, { bookings: 0, revenue: 0 });
+    }
+
+    for (const r of rows) {
+      if (!r.booking_date || isCancelledStatus(r.status)) continue;
+      const parts = wibDateParts(r.booking_date);
+      if (!parts) continue;
+      const key = `${parts.year}-${String(parts.month).padStart(2, '0')}`;
+      const entry = monthlyTotals.get(key);
+      if (!entry) continue;
+
+      const rev = await resolveRevenueAmounts(r as any, tenantId, { includeDeliveryFee: true }, cache);
+      entry.bookings += 1;
+      entry.revenue += rev.bookingValue;
+    }
+
+    const ID_MONTH_LONG = new Intl.DateTimeFormat('id-ID', { month: 'long', timeZone: 'UTC' });
+    const ID_MONTH_SHORT = new Intl.DateTimeFormat('id-ID', { month: 'short', timeZone: 'UTC' });
+
+    let totalBookings = 0;
+    let totalRevenue = 0;
+    let totalDays = 0;
+
+    const items: MonthlyGrowthItem[] = [];
+    let prevBookings: number | null = null;
+    let prevRevenue: number | null = null;
+
+    for (const m of monthList) {
+      const data = monthlyTotals.get(m.key) || { bookings: 0, revenue: 0 };
+      totalBookings += data.bookings;
+      totalRevenue += data.revenue;
+      totalDays += m.daysCount;
+
+      const dateRef = new Date(Date.UTC(m.year, m.month - 1, 15));
+      const monthLong = ID_MONTH_LONG.format(dateRef);
+      const monthShort = ID_MONTH_SHORT.format(dateRef);
+
+      const momGrowthBookings =
+        prevBookings !== null && prevBookings > 0
+          ? Math.round(((data.bookings - prevBookings) / prevBookings) * 1000) / 10
+          : null;
+      const momGrowthRevenue =
+        prevRevenue !== null && prevRevenue > 0
+          ? Math.round(((data.revenue - prevRevenue) / prevRevenue) * 1000) / 10
+          : null;
+
+      prevBookings = data.bookings;
+      prevRevenue = data.revenue;
+
+      items.push({
+        year: m.year,
+        month: m.month,
+        monthKey: m.key,
+        monthLabel: `${monthLong} ${m.year}`,
+        monthShort: `${monthShort}`,
+        bookings: data.bookings,
+        revenue: data.revenue,
+        daysInMonth: m.daysCount,
+        avgDailyBookings: m.daysCount > 0 ? Math.round((data.bookings / m.daysCount) * 10) / 10 : 0,
+        momGrowthBookings,
+        momGrowthRevenue,
+      });
+    }
+
+    const nMonths = items.length;
+    const averageMonthlyBookings = nMonths > 0 ? Math.round((totalBookings / nMonths) * 10) / 10 : 0;
+    const averageMonthlyRevenue = nMonths > 0 ? Math.round(totalRevenue / nMonths) : 0;
+    const averageDailyBookings = totalDays > 0 ? Math.round((totalBookings / totalDays) * 10) / 10 : 0;
+
+    const result: MonthlyGrowthResponse = {
+      monthsRequested: validMonths,
+      monthsCount: nMonths,
+      averageMonthlyBookings,
+      averageMonthlyRevenue,
+      averageDailyBookings,
+      items,
+    };
+
+    responseCacheService.set(cacheKey, result, 60);
+    return result;
   }
 }

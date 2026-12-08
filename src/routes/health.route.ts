@@ -29,8 +29,13 @@ export async function healthRoutes(fastify: FastifyInstance) {
   /**
    * GET /ready
    * Readiness probe provider-aware. Memeriksa dependency eksternal sesuai provider aktif.
+   *
+   * M19-09: endpoint ini PUBLIK (probe orchestrator). Respons hanya `{ status }`;
+   * detail dependency/cron tidak boleh dibocorkan ke internet — detail tersedia di
+   * GET /api/admin/health (ber-auth). Secret tenant (waba_access_token) juga tidak
+   * boleh dibaca hanya untuk probe; keberadaan token dicek lewat COUNT di DB.
    */
-  fastify.get('/ready', async (request, reply) => {
+  fastify.get('/ready', async (_request, reply) => {
     const checks: Record<string, any> = {
       database: 'UNKNOWN',
     };
@@ -48,28 +53,27 @@ export async function healthRoutes(fastify: FastifyInstance) {
       isHealthy = false;
     }
 
-    // Ambil tenant aktif untuk deteksi provider
+    // Ambil tenant aktif untuk deteksi provider (TANPA secret).
     let tenants: Array<{
       id: string;
       whatsapp_provider?: string;
       waba_phone_number_id?: string | null;
-      waba_access_token?: string | null;
     }> = [];
 
     if (checks.database === 'CONNECTED') {
       try {
-        tenants = await withTimeout(
+        const rows = await withTimeout(
           prisma.tenant.findMany({
             select: {
               id: true,
               whatsapp_provider: true,
               waba_phone_number_id: true,
-              waba_access_token: true,
             },
           }),
           2000,
           'Tenants query timed out'
         );
+        tenants = Array.isArray(rows) ? rows : [];
       } catch (err: any) {
         console.warn('[READY CHECK] Gagal membaca konfigurasi tenant:', err?.message);
       }
@@ -93,16 +97,32 @@ export async function healthRoutes(fastify: FastifyInstance) {
       }
     }
 
-    // 3. WABA Credential Check (hanya jika ada tenant yang menggunakan WABA)
+    // 3. WABA Credential Check — COUNT langsung di DB; token tidak pernah ditarik
+    // ke memori proses hanya demi probe publik.
     if (hasWabaTenant) {
-      const invalidWaba = tenants.filter(
-        (t) => t.whatsapp_provider === 'WABA' && (!t.waba_phone_number_id || !t.waba_access_token)
-      );
-      if (invalidWaba.length > 0) {
-        checks.waba = `FAILED: Missing credentials for ${invalidWaba.length} WABA tenant(s)`;
+      try {
+        const rows = await withTimeout(
+          prisma.$queryRaw<Array<{ missing: number }>>`
+            SELECT COUNT(*)::int AS missing FROM tenants
+            WHERE whatsapp_provider::text = 'WABA'
+              AND (
+                waba_phone_number_id IS NULL OR waba_phone_number_id = ''
+                OR waba_access_token IS NULL OR waba_access_token = ''
+              )`,
+          2000,
+          'WABA credential check timed out'
+        );
+        const missing = Number(rows?.[0]?.missing || 0);
+        if (missing > 0) {
+          checks.waba = `FAILED: Missing credentials for ${missing} WABA tenant(s)`;
+          isHealthy = false;
+        } else {
+          checks.waba = 'CONFIGURED';
+        }
+      } catch (err: any) {
+        console.error('[READY CHECK] WABA credential check failed:', err?.message);
+        checks.waba = 'FAILED: Credential check unavailable';
         isHealthy = false;
-      } else {
-        checks.waba = 'CONFIGURED';
       }
     }
 
@@ -130,27 +150,58 @@ export async function healthRoutes(fastify: FastifyInstance) {
       }
     }
 
-    const statusCode = isHealthy ? 200 : 503;
+    let healthy = isHealthy;
 
-    // K-005: status cron bersifat informasional di readiness — kegagalan cron
+    // K-005: status cron bersifat informasional di readiness — kegagalan job
     // TIDAK boleh memicu restart container (cascade), tetapi wajib terlihat.
+    //
+    // Insiden 2026-12-01: sebelumnya DEGRADED job langsung membuat 503. Akibatnya
+    // satu heartbeat "in-flight" yang tertinggal pasca-crash memblokir readiness
+    // berjam-jam meski semua sistem lain sehat. Sekarang readiness hanya
+    // bergantung pada ADA/TIDAKNYA leader cron yang hidup (denyut
+    // `__cron_runner__`); status job individual tetap diekspos di
+    // /api/admin/health dan memicu alert.
     let cronHealth: any = 'UNKNOWN';
+    let cronLiveness: any = 'UNKNOWN';
     try {
-      const { getCronHealthSnapshot } = await import('../lifecycle/cron-health');
-      const snapshot = getCronHealthSnapshot();
+      const { getCronHealthSnapshotAsync, getCronRunnerLivenessAsync } = await import(
+        '../lifecycle/cron-health'
+      );
+      const snapshot = await getCronHealthSnapshotAsync();
       cronHealth = {
         status: snapshot.status,
         alertThreshold: snapshot.alertThreshold,
         failingJobs: snapshot.failingJobs,
       };
+      const liveness = await getCronRunnerLivenessAsync();
+      cronLiveness = { leader: liveness.leader, reason: liveness.reason, lastHeartbeatAt: liveness.lastHeartbeatAt };
     } catch (err: any) {
       cronHealth = `UNKNOWN: ${err?.message || 'gagal membaca status cron'}`;
+      cronLiveness = 'UNKNOWN';
     }
 
-    return reply.status(statusCode).send({
-      status: isHealthy ? 'READY' : 'NOT_READY',
-      timestamp: new Date().toISOString(),
-      checks: { ...checks, cron: cronHealth },
-    });
+    if (process.env.SEPARATE_WORKER === 'true') {
+      if (cronLiveness?.leader === false) {
+        // Worker hidup tapi tidak ada leader cron (standby/zombie) atau leader
+        // sudah basi → cron benar-benar mati.
+        healthy = false;
+      } else if (cronLiveness?.leader === null) {
+        // Delegate tidak mendukung pemeriksaan liveness → jatuh ke aturan lama.
+        if (cronHealth?.status === 'NO_JOBS' || cronHealth?.status === 'DEGRADED') {
+          healthy = false;
+        }
+      }
+    }
+
+    // Observabilitas internal (log), BUKAN respons publik.
+    if (!healthy) {
+      console.warn(
+        '[READY CHECK] NOT_READY',
+        JSON.stringify({ checks, cron: cronHealth, cronLeader: cronLiveness })
+      );
+    }
+
+    const statusCode = healthy ? 200 : 503;
+    return reply.status(statusCode).send({ status: healthy ? 'READY' : 'NOT_READY' });
   });
 }

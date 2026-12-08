@@ -21,6 +21,32 @@ export interface PreviousMonthSummary {
   byDay: Map<number, { revenue: number; bookings: number }>;
 }
 
+export interface WeekdayProfileItem {
+  dayOfWeek: number;   // 0=Minggu .. 6=Sabtu
+  dayName: string;     // nama panjang dari Intl id-ID ('Senin', ...)
+  avgRevenue: number;  // Rupiah, dibulatkan
+  avgBookings: number; // 1 desimal
+  samples: number;     // jumlah kemunculan hari ini di bulan-bulan terpakai
+}
+
+export interface DayOfMonthProfileItem {
+  day: number;         // 1..31 (hanya tanggal yang ada di minimal 1 bulan terpakai)
+  avgRevenue: number;
+  avgBookings: number;
+  samples: number;     // jumlah bulan terpakai yang punya tanggal ini
+}
+
+export interface AnalyticsProfiles {
+  monthsUsed: number;
+  weekday: WeekdayProfileItem[];       // urut Senin..Minggu: [1, 2, 3, 4, 5, 6, 0]
+  dayOfMonth: DayOfMonthProfileItem[]; // urut tanggal naik
+  dayOfMonth3m?: DayOfMonthProfileItem[];
+  dayOfMonth6m?: DayOfMonthProfileItem[];
+  overallAvgBookings?: number;
+  overallAvgBookings3m?: number;
+  overallAvgBookings6m?: number;
+}
+
 export interface DailyBaselineResult {
   available: boolean;
   reason?: 'INSUFFICIENT_HISTORY' | 'NO_HISTORY';
@@ -32,6 +58,7 @@ export interface DailyBaselineResult {
   windowEnd: { year: number; month: number };
   byDay: Map<number, DailyComparisonPoint>;
   previousMonth: PreviousMonthSummary;
+  profiles: AnalyticsProfiles;
 }
 
 export type MonthPosition = 'past' | 'current' | 'future';
@@ -71,6 +98,8 @@ export interface CumulativeTrendPoint {
 
   cumulativeForecastRevenue: number | null;
   cumulativeForecastBookings: number | null;
+
+  targetPaceRevenue: number | null;
 }
 
 export interface ForecastSummary {
@@ -81,6 +110,19 @@ export interface ForecastSummary {
   projectedEndRevenue: number | null;
   projectedEndBookings: number | null;
   scheduledFutureRevenue: number;
+
+  // Realisasi s/d hari ini (basis target & required pace)
+  revenueToDate: number;
+  bookingsToDate: number;
+
+  // Skenario berbasis risiko historis & gap target (Fase 6)
+  cancellationRate: number; // persen, historis 3 bulan
+  conservativeRevenue: number | null;
+  baseRevenue: number | null;
+  optimisticRevenue: number | null;
+  gapToTargetRevenue: number | null;
+  requiredDailyRevenue: number | null;
+  requiredDailyBookings: number | null;
 }
 
 export interface CumulativeForecastContext {
@@ -122,6 +164,143 @@ export function daysInMonth(year: number, month: number): number {
  */
 function weekdayWib(year: number, month: number, day: number): number {
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+const ID_WEEKDAY_LONG = new Intl.DateTimeFormat('id-ID', { weekday: 'long', timeZone: 'UTC' });
+
+/**
+ * Membangun profil analitik independen mode:
+ * 1. Profil hari-sepekan (Senin s/d Minggu)
+ * 2. Profil tanggal (1 s/d 31)
+ */
+function buildAnalyticsProfiles(
+  usedMonths: Array<{ year: number; month: number; daysCount: number; key: string }>,
+  dailyTotals: Map<string, { revenue: number; bookings: number }>
+): AnalyticsProfiles {
+  if (!usedMonths || usedMonths.length === 0) {
+    return {
+      monthsUsed: 0,
+      weekday: [],
+      dayOfMonth: [],
+    };
+  }
+
+  const weekdaySum = [0, 0, 0, 0, 0, 0, 0];
+  const weekdayBookingsSum = [0, 0, 0, 0, 0, 0, 0];
+  const weekdayCount = [0, 0, 0, 0, 0, 0, 0];
+
+  for (const um of usedMonths) {
+    for (let d = 1; d <= um.daysCount; d++) {
+      const wd = weekdayWib(um.year, um.month, d);
+      const dateKey = `${um.year}-${String(um.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const dayData = dailyTotals.get(dateKey);
+
+      if (dayData) {
+        weekdaySum[wd] += dayData.revenue;
+        weekdayBookingsSum[wd] += dayData.bookings;
+      }
+      weekdayCount[wd] += 1;
+    }
+  }
+
+  // Urutan Senin (1) .. Minggu (0)
+  const weekdayOrder = [1, 2, 3, 4, 5, 6, 0];
+  const weekday: WeekdayProfileItem[] = weekdayOrder.map((dow) => {
+    const samples = weekdayCount[dow];
+    const avgRevenue = samples > 0 ? Math.round(weekdaySum[dow] / samples) : 0;
+    const avgBookings = samples > 0 ? Math.round((weekdayBookingsSum[dow] / samples) * 10) / 10 : 0;
+    const dayName = ID_WEEKDAY_LONG.format(new Date(Date.UTC(2024, 0, 7 + dow))) || `H${dow === 0 ? 7 : dow}`;
+    return {
+      dayOfWeek: dow,
+      dayName,
+      avgRevenue,
+      avgBookings,
+      samples,
+    };
+  });
+
+  const computeDayOfMonthProfile = (
+    months: Array<{ year: number; month: number; daysCount: number; key: string }>
+  ) => {
+    const items: DayOfMonthProfileItem[] = [];
+    let totalBookings = 0;
+    let totalRevenue = 0;
+    let totalDays = 0;
+
+    for (const um of months) {
+      totalDays += um.daysCount;
+      for (let d = 1; d <= um.daysCount; d++) {
+        const dateKey = `${um.year}-${String(um.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const dayData = dailyTotals.get(dateKey);
+        if (dayData) {
+          totalRevenue += dayData.revenue;
+          totalBookings += dayData.bookings;
+        }
+      }
+    }
+
+    for (let d = 1; d <= 31; d++) {
+      let sumRev = 0;
+      let sumBook = 0;
+      let monthMatches = 0;
+
+      for (const um of months) {
+        if (d <= um.daysCount) {
+          monthMatches += 1;
+          const dateKey = `${um.year}-${String(um.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          const dayData = dailyTotals.get(dateKey);
+          if (dayData) {
+            sumRev += dayData.revenue;
+            sumBook += dayData.bookings;
+          }
+        }
+      }
+
+      if (monthMatches > 0) {
+        items.push({
+          day: d,
+          avgRevenue: Math.round(sumRev / monthMatches),
+          avgBookings: Math.round((sumBook / monthMatches) * 10) / 10,
+          samples: monthMatches,
+        });
+      }
+    }
+
+    const overallAvgBookings = totalDays > 0 ? Math.round((totalBookings / totalDays) * 10) / 10 : 0;
+    const overallAvgRevenue = totalDays > 0 ? Math.round(totalRevenue / totalDays) : 0;
+    return { items, overallAvgBookings, overallAvgRevenue };
+  };
+
+  const mainProfile = computeDayOfMonthProfile(usedMonths);
+  const dayOfMonth = mainProfile.items;
+  const overallAvgBookings = mainProfile.overallAvgBookings;
+
+  let dayOfMonth3m: DayOfMonthProfileItem[] | undefined;
+  let overallAvgBookings3m: number | undefined;
+  if (usedMonths.length >= 3) {
+    const p3m = computeDayOfMonthProfile(usedMonths.slice(-3));
+    dayOfMonth3m = p3m.items;
+    overallAvgBookings3m = p3m.overallAvgBookings;
+  }
+
+  let dayOfMonth6m: DayOfMonthProfileItem[] | undefined;
+  let overallAvgBookings6m: number | undefined;
+  if (usedMonths.length >= 6) {
+    const p6m = computeDayOfMonthProfile(usedMonths.slice(-6));
+    dayOfMonth6m = p6m.items;
+    overallAvgBookings6m = p6m.overallAvgBookings;
+  }
+
+  return {
+    monthsUsed: usedMonths.length,
+    weekday,
+    dayOfMonth,
+    dayOfMonth3m,
+    dayOfMonth6m,
+    overallAvgBookings,
+    overallAvgBookings3m,
+    overallAvgBookings6m,
+  };
 }
 
 /**
@@ -350,6 +529,8 @@ export function buildDailyBaseline(input: {
     }
   }
 
+  const profiles = buildAnalyticsProfiles(usedMonths, dailyTotals);
+
   return {
     available,
     reason,
@@ -361,6 +542,7 @@ export function buildDailyBaseline(input: {
     windowEnd,
     byDay,
     previousMonth,
+    profiles,
   };
 }
 
@@ -369,8 +551,21 @@ export function computeCumulativeAndForecast(input: {
   baseline: DailyBaselineResult | null;
   daysInMonth: number;
   context: CumulativeForecastContext;
+  targetRevenue?: number | null;
+  targetBookings?: number | null;
+  /** Rasio pembatalan historis 0..1 (bukan persen). */
+  cancellationRate?: number;
 }): { points: CumulativeTrendPoint[]; summary: ForecastSummary } {
-  const { dailyPoints, baseline, daysInMonth, context } = input;
+  const {
+    dailyPoints,
+    baseline,
+    daysInMonth,
+    context,
+    targetRevenue,
+    targetBookings,
+    cancellationRate,
+  } = input;
+  const cancelRate = Math.max(0, Math.min(0.5, Number(cancellationRate) || 0));
   const { monthPosition } = context;
   const isPast = monthPosition === 'past';
   const isFuture = monthPosition === 'future';
@@ -471,17 +666,19 @@ export function computeCumulativeAndForecast(input: {
     method = 'RUN_RATE_FLAT';
   }
 
-  // Proyeksi kumulatif untuk d > asOfDay
+  // Proyeksi kumulatif untuk d > asOfDay.
+  // Base = risk-adjusted: booking terjadwal dikurangi cancellation rate historis.
   const forecastRev = new Array<number | null>(daysInMonth + 1).fill(null);
   const forecastBook = new Array<number | null>(daysInMonth + 1).fill(null);
 
+  let baseCumRev = actualRevT;
+  let baseCumBook = actualBookT;
+  let conservativeCumRev = actualRevT;
+  let optimisticCumRev = actualRevT;
+
   if (monthPosition === 'current' && asOfDay < daysInMonth) {
-    let cumRev = actualRevT;
-    let cumBook = actualBookT;
-    if (asOfDay >= 0) {
-      forecastRev[asOfDay] = cumRev;
-      forecastBook[asOfDay] = cumBook;
-    }
+    forecastRev[asOfDay] = baseCumRev;
+    forecastBook[asOfDay] = baseCumBook;
 
     for (let d = asOfDay + 1; d <= daysInMonth; d++) {
       const p = byDay.get(d);
@@ -498,10 +695,19 @@ export function computeCumulativeAndForecast(input: {
           ? Math.round(b.avg6mBookings * pacingBook * 10) / 10
           : Math.round(flatBookRate * 10) / 10;
 
-      cumRev += Math.max(bookedRev, expectedRev);
-      cumBook += Math.max(bookedBook, expectedBook);
-      forecastRev[d] = cumRev;
-      forecastBook[d] = cumBook;
+      const baseScheduledRev = bookedRev * (1 - cancelRate);
+      const conservativeScheduledRev = bookedRev * (1 - Math.min(0.6, cancelRate * 1.5));
+      const optimisticScheduledRev = bookedRev * (1 - cancelRate * 0.5);
+
+      baseCumRev += Math.round(Math.max(baseScheduledRev, expectedRev));
+      conservativeCumRev += Math.round(Math.max(conservativeScheduledRev, expectedRev * 0.9));
+      optimisticCumRev += Math.round(Math.max(optimisticScheduledRev, expectedRev * 1.1));
+
+      const baseScheduledBook = bookedBook * (1 - cancelRate);
+      baseCumBook += Math.round(Math.max(baseScheduledBook, expectedBook) * 10) / 10;
+
+      forecastRev[d] = baseCumRev;
+      forecastBook[d] = baseCumBook;
     }
   }
 
@@ -536,6 +742,11 @@ export function computeCumulativeAndForecast(input: {
 
       cumulativeForecastRevenue: forecastRev[d],
       cumulativeForecastBookings: forecastBook[d],
+
+      targetPaceRevenue:
+        targetRevenue && targetRevenue > 0
+          ? Math.round((targetRevenue / daysInMonth) * d)
+          : null,
     });
   }
 
@@ -553,16 +764,60 @@ export function computeCumulativeAndForecast(input: {
       ? forecastBook[daysInMonth] ?? actualBookT
       : null;
 
+  const daysRemaining = Math.max(0, daysInMonth - asOfDay);
+
+  const baseRevenue = projectedEndRevenue;
+  const conservativeRevenue =
+    monthPosition === 'past'
+      ? projectedEndRevenue
+      : monthPosition === 'current'
+      ? Math.round(conservativeCumRev)
+      : null;
+  const optimisticRevenue =
+    monthPosition === 'past'
+      ? projectedEndRevenue
+      : monthPosition === 'current'
+      ? Math.round(optimisticCumRev)
+      : null;
+
+  const gapToTargetRevenue =
+    targetRevenue != null && targetRevenue > 0 && baseRevenue != null
+      ? Math.round(targetRevenue - baseRevenue)
+      : null;
+
+  const requiredDailyRevenue =
+    targetRevenue != null && targetRevenue > 0 && monthPosition !== 'future'
+      ? daysRemaining > 0
+        ? Math.round(Math.max(0, targetRevenue - actualRevT) / daysRemaining)
+        : 0
+      : null;
+
+  const requiredDailyBookings =
+    targetBookings != null && targetBookings > 0 && monthPosition !== 'future'
+      ? daysRemaining > 0
+        ? Math.round((Math.max(0, targetBookings - actualBookT) / daysRemaining) * 10) / 10
+        : 0
+      : null;
+
   return {
     points,
     summary: {
       method,
       asOfDay,
-      daysRemaining: Math.max(0, daysInMonth - asOfDay),
+      daysRemaining,
       pacingFactor: pacingRev,
       projectedEndRevenue,
       projectedEndBookings,
       scheduledFutureRevenue,
+      revenueToDate: actualRevT,
+      bookingsToDate: actualBookT,
+      cancellationRate: Math.round(cancelRate * 1000) / 10,
+      conservativeRevenue,
+      baseRevenue,
+      optimisticRevenue,
+      gapToTargetRevenue,
+      requiredDailyRevenue,
+      requiredDailyBookings,
     },
   };
 }

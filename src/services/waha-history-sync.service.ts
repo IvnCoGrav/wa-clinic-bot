@@ -8,6 +8,8 @@ import { getLiveChatHub } from './live-chat-hub.service';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { isGenericCustomerName } from '../utils/name-sanitizer';
+import { parseProviderTimestamp } from './ingress/inbound-guard.service';
+import { resolveChatIdentity } from '../domain/waha-chat-identity';
 
 export interface WahaHistorySyncResult {
   success: boolean;
@@ -244,32 +246,34 @@ export class WahaHistorySyncService {
           for (const chat of batch) {
             if (this.syncRunTokens.get(tenantId) !== runToken) break;
 
-            if (chat.id.includes('@g.us') || chat.id.includes('broadcast') || chat.id.includes('@newsletter')) {
-              initialProgress.skippedChats++;
-              continue;
-            }
-
-            let phone: string | null = null;
-            try {
-              if (chat.id.includes('@lid')) {
-                phone = await client.getPhoneNumberFromLid(chat.id);
+            // LID yang gagal dipetakan ke nomor HP WAJIB di-skip. Fallback ke
+            // digit LID pernah membuat 238 customer palsu (insiden 2026-12-01).
+            let resolvedPhone: string | null = null;
+            if (chat.id.includes('@lid')) {
+              try {
+                resolvedPhone = await client.getPhoneNumberFromLid(chat.id);
+              } catch (e) {
+                resolvedPhone = null;
               }
-            } catch (e) {
-              phone = null;
             }
-            if (!phone) {
-              phone = chat.id.replace(/@.*$/, '');
-            }
-            if (!phone || isDummyOrTestContact(phone, chat.name)) {
+            const identity = resolveChatIdentity({ chatId: chat.id, resolvedPhone });
+            if (identity.action === 'skip' || isDummyOrTestContact(identity.phone, chat.name)) {
               initialProgress.skippedChats++;
               continue;
             }
+            const phone = identity.phone;
+            const targetChatId = identity.targetChatId;
 
-            const targetChatId = chat.id.includes('@lid') ? chat.id : `${phone}@c.us`;
             const rawMessages = await client.getMessages(targetChatId, messagesPerChat);
             const validMessages = (rawMessages || [])
               .filter((m) => (m.body && typeof m.body === 'string' && m.body.trim().length > 0) || isMediaOrNonText(m))
               .sort((a, b) => ((a as any).timestamp || 0) - ((b as any).timestamp || 0));
+
+            // Jangan buat customer/conversation kosong untuk chat tanpa pesan valid.
+            if (validMessages.length === 0) {
+              initialProgress.skippedChats++;
+              continue;
+            }
 
             // Matching nama dari contacts buku telepon / pushname / chat name / form text
             let customerName = chat.name || contactMap.get(phone) || contactMap.get(chat.id) || undefined;
@@ -314,17 +318,11 @@ export class WahaHistorySyncService {
             for (const msg of validMessages) {
               if (!msg.id) continue;
 
-              let msgDate: Date | undefined = undefined;
               const rawTimestamp = (msg as any).timestamp ?? (msg as any).t ?? (msg as any)._data?.t ?? (msg as any).messageTimestamp;
-              if (rawTimestamp) {
-                const rawTs = Number(rawTimestamp);
-                if (!isNaN(rawTs) && rawTs > 0) {
-                  const ms = rawTs > 10000000000 ? rawTs : rawTs * 1000;
-                  msgDate = new Date(ms);
-                } else {
-                  const d = new Date(rawTimestamp);
-                  if (!isNaN(d.getTime())) msgDate = d;
-                }
+              let msgDate = parseProviderTimestamp(rawTimestamp);
+              if (!msgDate && rawTimestamp) {
+                const d = new Date(rawTimestamp);
+                if (!isNaN(d.getTime())) msgDate = d;
               }
               if (msgDate && (!latestMsgDate || msgDate > latestMsgDate)) {
                 latestMsgDate = msgDate;
@@ -496,34 +494,34 @@ export class WahaHistorySyncService {
           continue;
         }
 
-        // Resolusi nomor HP dari JID (@lid / @c.us / @s.whatsapp.net)
-        let phone: string | null = null;
-        try {
-          if (chat.id.includes('@lid')) {
-            phone = await client.getPhoneNumberFromLid(chat.id);
+        // LID yang gagal dipetakan ke nomor HP WAJIB di-skip. Fallback ke
+        // digit LID pernah membuat 238 customer palsu (insiden 2026-12-01).
+        let resolvedPhone: string | null = null;
+        if (chat.id.includes('@lid')) {
+          try {
+            resolvedPhone = await client.getPhoneNumberFromLid(chat.id);
+          } catch (e) {
+            resolvedPhone = null;
           }
-        } catch (e) {
-          phone = null;
         }
-        if (!phone) {
-          phone = chat.id.replace(/@.*$/, '');
-        }
-        if (!phone || !/^\d+$/.test(phone)) {
+        const identity = resolveChatIdentity({ chatId: chat.id, resolvedPhone });
+        if (identity.action === 'skip' || isDummyOrTestContact(identity.phone, chat.name)) {
           skippedChats++;
           continue;
         }
+        const phone = identity.phone;
+        const targetChatId = identity.targetChatId;
 
-        // Lewati nomor dummy sandbox/QA test (tidak mencemari data WhatsApp asli)
-        if (phone.startsWith('6289999')) {
-          skippedChats++;
-          continue;
-        }
-
-        const targetChatId = chat.id.includes('@lid') ? chat.id : `${phone}@c.us`;
         const rawMessages = await client.getMessages(targetChatId, messagesPerChat);
         const validMessages = (rawMessages || [])
           .filter((m) => (m.body && typeof m.body === 'string' && m.body.trim().length > 0) || isMediaOrNonText(m))
           .sort((a, b) => ((a as any).timestamp || 0) - ((b as any).timestamp || 0));
+
+        // Jangan buat customer/conversation kosong untuk chat tanpa pesan valid.
+        if (validMessages.length === 0) {
+          skippedChats++;
+          continue;
+        }
 
         // Matching nama dari contacts buku telepon / pushname / chat name / form text
         let customerName = chat.name || contactMap.get(phone) || contactMap.get(chat.id) || undefined;
@@ -568,17 +566,11 @@ export class WahaHistorySyncService {
         for (const msg of validMessages) {
           if (!msg.id) continue;
 
-          let msgDate: Date | undefined = undefined;
           const rawTimestamp = (msg as any).timestamp ?? (msg as any).t ?? (msg as any)._data?.t ?? (msg as any).messageTimestamp;
-          if (rawTimestamp) {
-            const rawTs = Number(rawTimestamp);
-            if (!isNaN(rawTs) && rawTs > 0) {
-              const ms = rawTs > 10000000000 ? rawTs : rawTs * 1000;
-              msgDate = new Date(ms);
-            } else {
-              const d = new Date(rawTimestamp);
-              if (!isNaN(d.getTime())) msgDate = d;
-            }
+          let msgDate = parseProviderTimestamp(rawTimestamp);
+          if (!msgDate && rawTimestamp) {
+            const d = new Date(rawTimestamp);
+            if (!isNaN(d.getTime())) msgDate = d;
           }
           if (msgDate && (!latestMsgDate || msgDate > latestMsgDate)) {
             latestMsgDate = msgDate;

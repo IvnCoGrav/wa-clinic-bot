@@ -10,16 +10,9 @@ import { messageService } from '../../services/message.service';
 import { staffDepartureWatchdogService } from '../../services/staff-departure-watchdog.service';
 import { responseCacheService } from '../../services/response-cache.service';
 import { ConversationState } from '@prisma/client';
-import { createMonotonicSseSequencer } from '../../utils/sse-sequence';
 import { encodeMessageCursor } from '../../utils/message-cursor';
 import { resolveSessionTenantId } from './route-helpers';
-
-/**
- * Fase 0.4: penomoran event SSE monotonik proses-wide (bukan acak). Klien admin
- * memakai id ini untuk mendeteksi gap saat tab tidur lalu bangun; bila gap
- * terdeteksi klien merekonsiliasi via loadChats/loadThread (lihat LiveChatMonitor).
- */
-const liveChatSseSeq = createMonotonicSseSequencer();
+import { registerLiveChatEventsRoute } from './livechat-events.route';
 
 /**
  * AUDIT FASE 2 (T-01): verifikasi kebenaran status baca SEBELUM menyiarkan
@@ -352,7 +345,10 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           GROUP BY conversation_id
         ) sub ON sub.conversation_id = c.id
         WHERE c.tenant_id = ${tenantId}
-          AND (c.last_message_at IS NULL OR c.last_message_at != sub.latest)
+          AND (
+            c.last_message_at IS NULL
+            OR ABS(EXTRACT(EPOCH FROM (c.last_message_at - sub.latest))) > 60
+          )
       `) as Array<{ count: bigint }>;
       const missingRows = (await prisma.$queryRaw`
         SELECT
@@ -454,15 +450,16 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
 
   /**
    * GET /api/admin/live-chat/conversations/:id/messages
-   * Thread pesan sebuah percakapan (kronologis) + cursor pagination opsional:
-   * ?limit=50&before=<ISO timestamp>. Tanpa param = 50 pesan terakhir (identik legacy).
+   * Thread pesan sebuah percakapan (kronologis) + cursor pagination dua arah:
+   * ?limit=50&before=<cursor> (riwayat lama) atau ?after=<cursor> (pesan lebih baru).
+   * Tanpa param = 50 pesan terakhir (identik legacy).
    */
   fastify.get(
     '/api/admin/live-chat/conversations/:id/messages',
     async (
       request: FastifyRequest<{
         Params: { id: string };
-        Querystring: { limit?: string; before?: string; focusMessageId?: string };
+        Querystring: { limit?: string; before?: string; after?: string; focusMessageId?: string };
       }>,
       reply
     ) => {
@@ -471,13 +468,15 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
       try {
         const limit = Math.min(Math.max(parseInt(request.query.limit || '50', 10) || 50, 1), 200);
         const before = request.query.before?.trim() || undefined;
+        const after = request.query.after?.trim() || undefined;
         const focusMessageId = request.query.focusMessageId?.trim() || undefined;
-        const { messages, hasMore, pinnedMessage } = await liveChatService.getConversationMessagesPaged(
+        const { messages, hasMore, hasNewer, newestCursor, pinnedMessage } = await liveChatService.getConversationMessagesPaged(
           id,
           tenantId,
           limit,
           before,
-          focusMessageId
+          focusMessageId,
+          after
         );
         // Cursor komposit (created_at|id) agar pesan bertimestamp sama tidak
         // terlewat di batas halaman (audit #316 / T-09).
@@ -487,6 +486,8 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           count: messages.length,
           data: messages,
           hasMore,
+          hasNewer: !!hasNewer,
+          newestCursor: newestCursor || null,
           oldestCursor: oldest ? encodeMessageCursor(oldest.created_at, oldest.id) : null,
           pinnedMessage: pinnedMessage || null,
         });
@@ -798,11 +799,8 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
     const { id, messageId } = request.params;
     const { isPinned } = request.body || {};
     const tenantId = resolveSessionTenantId(request);
-    const adminName =
-      (request.headers['x-admin-name'] as string) ||
-      (request.body as any)?.adminName ||
-      (request as any).adminIdentity ||
-      'Admin';
+    // Identitas audit WAJIB dari sesi server-side; header/body tidak boleh memalsukan.
+    const adminName = (request as any).adminIdentity || 'Admin';
     const apiKey = (request as any).adminKeyUsed || 'ADMIN_API';
     const ip = request.ip;
 
@@ -849,11 +847,8 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
     const { id, messageId } = request.params;
     const { isHidden } = request.body || {};
     const tenantId = resolveSessionTenantId(request);
-    const adminName =
-      (request.headers['x-admin-name'] as string) ||
-      (request.body as any)?.adminName ||
-      (request as any).adminIdentity ||
-      'Admin';
+    // Identitas audit WAJIB dari sesi server-side; header/body tidak boleh memalsukan.
+    const adminName = (request as any).adminIdentity || 'Admin';
     const apiKey = (request as any).adminKeyUsed || 'ADMIN_API';
     const ip = request.ip;
 
@@ -913,63 +908,11 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
   fastify.get('/api/admin/conversations/:id/pinned-message', getPinnedHandler);
 
   /**
-   * GET /api/admin/live-chat/events
-   * Server-Sent Events: stream real-time Live Chat (message.created & conversation.updated).
+   * GET /api/admin/live-chat/events — lihat `livechat-events.route.ts`
+   * (dipisah agar berkas ini tetap < 1500 baris; lifecycle SSE kanonis ada di
+   * `src/utils/sse-lifecycle.ts`). A-004: hanya klien menutup koneksi, bukan error.
    */
-  fastify.get('/api/admin/live-chat/events', async (request: FastifyRequest, reply: FastifyReply) => {
-    const tenantId = (request as any).adminSession?.tenant_id || resolveSessionTenantId(request);
-
-    reply.hijack();
-
-    reply.raw.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform, no-store',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    reply.raw.write('retry: 3000\n\n');
-
-    let closed = false;
-    let unsubscribe: (() => void) | null = null;
-
-    const sendEvent = (event: any) => {
-      if (closed) return;
-      try {
-        const eventId = liveChatSseSeq.next();
-        const data = JSON.stringify(event.payload || {});
-        reply.raw.write(`id: ${eventId}\nevent: ${event.type}\ndata: ${data}\n\n`);
-      } catch (err: any) {
-        console.error('[LIVE CHAT SSE] Failed to serialize event:', err.message);
-      }
-    };
-
-    const heartbeat = setInterval(() => {
-      if (closed) return;
-      try {
-        reply.raw.write('event: ping\ndata: {}\n\n');
-      } catch (err) {
-        cleanup();
-      }
-    }, 10000);
-    if ((heartbeat as any).unref) (heartbeat as any).unref();
-
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(heartbeat);
-      if (unsubscribe) unsubscribe();
-    };
-    request.raw.once('close', cleanup);
-    reply.raw.once('close', cleanup);
-
-    try {
-      unsubscribe = await getLiveChatHub().subscribe(tenantId, sendEvent);
-      if (closed) cleanup();
-    } catch (err: any) {
-      console.error('[LIVE CHAT SSE] Subscribe hub gagal:', err.message);
-      cleanup();
-    }
-  });
+  registerLiveChatEventsRoute(fastify);
 
   /**
    * PATCH /api/admin/live-chat/conversations/:id/release

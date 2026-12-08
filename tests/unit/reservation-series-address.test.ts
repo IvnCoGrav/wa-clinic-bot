@@ -113,6 +113,13 @@ const CARD = {
   lastUsedAt: '2026-01-01T00:00:00.000Z',
 };
 
+const futureDate = (daysAhead: number, hourUtc = 9): Date => {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + daysAhead);
+  d.setUTCHours(hourUtc, 0, 0, 0);
+  return d;
+};
+
 const BASE_PARAMS = {
   customerId: 'cust-series-address',
   treatmentName: 'Pijat Bayi',
@@ -120,8 +127,8 @@ const BASE_PARAMS = {
   totalSessions: 2,
   purchaseValue: 200000,
   sessions: [
-    { sessionNumber: 1, bookingDate: new Date('2026-12-01T09:00:00Z') },
-    { sessionNumber: 2, bookingDate: new Date('2026-12-02T09:00:00Z') },
+    { sessionNumber: 1, bookingDate: futureDate(1) },
+    { sessionNumber: 2, bookingDate: futureDate(2) },
   ],
 };
 
@@ -171,8 +178,8 @@ describe('ReservationSeriesService — kartu alamat level series', () => {
         {
           ...BASE_PARAMS,
           sessions: [
-            { sessionNumber: 1, bookingDate: new Date('2026-12-01T09:00:00Z'), customerAddressId: 'card-a' },
-            { sessionNumber: 2, bookingDate: new Date('2026-12-02T09:00:00Z'), customerAddressId: 'card-b' },
+            { sessionNumber: 1, bookingDate: futureDate(1), customerAddressId: 'card-a' },
+            { sessionNumber: 2, bookingDate: futureDate(2), customerAddressId: 'card-b' },
           ],
         } as any,
         'default-tenant'

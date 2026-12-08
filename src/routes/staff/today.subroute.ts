@@ -19,6 +19,7 @@ import { ensureStaffSignature } from '../../utils/staff-signature';
 import { EN_ROUTE_STATUS, canTransition } from '../../domain/reservation-status';
 import { reservationStatusService } from '../../services/reservation-status.service';
 import { createMonotonicSseSequencer } from '../../utils/sse-sequence';
+import { createSseCleanup } from '../../utils/sse-lifecycle';
 import { resolveSessionTenantId } from '../admin/route-helpers';
 import { logStaffRejection } from '../../utils/staff-rejection-log';
 import { loadAuthorizedReservation } from '../../services/staff-reservation-access.service';
@@ -1325,7 +1326,11 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
    * Server-Sent Events (SSE) stream khusus staff.
    * Melakukan filter server-side: hanya mem-broadcast event percakapan milik staff tersebut hari ini.
    */
-  fastify.get('/api/staff/live-chat/events', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get(
+    '/api/staff/live-chat/events',
+    // A-004: penutupan koneksi oleh klien bukan error server.
+    { logLevel: 'silent' },
+    async (request: FastifyRequest, reply: FastifyReply) => {
     const staffId = (request as any).staffId;
     const role = ((request as any).staffSession?.staff?.role || '').toLowerCase();
     const tenantId = resolveSessionTenantId(request);
@@ -1426,7 +1431,11 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
         // Zero Metadata Leak: sanitasi payload sebelum pancar ke browser.
         // Masking HP HANYA untuk terapis; supervisor (CS/SPV) melihat apa adanya.
         let payloadToSend: any = event.payload || {};
-        if (event.type === 'message.created' || event.type === 'message.updated') {
+        if (
+          event.type === 'message.created' ||
+          event.type === 'message.updated' ||
+          event.type === 'message.status_updated'
+        ) {
           payloadToSend = sanitizeStaffHubPayload(payloadToSend, event.type, { maskPhone: !isSupervisor });
         }
         // Pesan hidden: jangan bocorkan isi ke terapis biasa — samarkan content,
@@ -1463,14 +1472,17 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
     }, 15000);
     if ((heartbeat as any).unref) (heartbeat as any).unref();
 
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      clearInterval(heartbeat);
-      if (unsubscribe) unsubscribe();
-    };
+    const cleanup = createSseCleanup({
+      raw: reply.raw,
+      heartbeat,
+      unsubscribe: () => unsubscribe?.(),
+      onClose: () => {
+        closed = true;
+      },
+    });
     request.raw.once('close', cleanup);
     reply.raw.once('close', cleanup);
+    reply.raw.once('error', cleanup);
 
     try {
       unsubscribe = await getLiveChatHub().subscribe(tenantId, sendEvent);

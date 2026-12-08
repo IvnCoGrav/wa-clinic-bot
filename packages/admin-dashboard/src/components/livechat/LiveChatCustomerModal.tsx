@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatWhatsAppIdentity } from '../../utils/whatsappIdentity';
 import { Modal } from '../ui/Modal';
 import {
   Tag,
@@ -68,7 +69,7 @@ export const LiveChatCustomerModal: React.FC<LiveChatCustomerModalProps> = ({
           <span className="truncate">{customerDetailData?.name || selectedChat?.customerName || 'Customer'}</span>
         </span>
       }
-      subtitle={customerDetailData?.phone || selectedChat?.customerPhone || '-'}
+      subtitle={formatWhatsAppIdentity(customerDetailData?.phone || selectedChat?.customerPhone, '-')}
     >
 
         {/* Modal Body */}

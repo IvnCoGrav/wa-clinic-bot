@@ -7,6 +7,7 @@
  * dan urutan hasil dipertahankan persis — modul ini bukan refaktor semantik.
  */
 import { prisma } from '../db/client';
+import { CAPI_QUEUE_EXCLUDED_RESERVATION_STATUSES } from './capi-review-status';
 
 export interface AdClickListParams {
   where: any;
@@ -73,7 +74,19 @@ export async function getAttributionCounts(params: AttributionCountParams): Prom
     prisma.customer.count({ where: { tenant_id: tenantId, is_mql: true } }),
     prisma.reservation.count({ where: approvedWhere }),
     prisma.reservation.count({ where: { tenant_id: tenantId, purchase_review_status: 'approved' } }),
-    prisma.reservation.count({ where: { tenant_id: tenantId, purchase_review_status: 'pending' } }),
+    prisma.reservation.count({
+      where: {
+        tenant_id: tenantId,
+        purchase_review_status: 'pending',
+        status: { notIn: [...CAPI_QUEUE_EXCLUDED_RESERVATION_STATUSES] },
+        customer: { is_sandbox_test: false },
+        OR: [
+          { booking_date: { not: null } },
+          { purchase_occurred_at: { not: null } },
+          { status: 'completed' },
+        ],
+      },
+    }),
     prisma.reservation.count({ where: { tenant_id: tenantId, purchase_review_status: 'ignored_outlier' } }),
   ]);
   return {
