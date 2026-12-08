@@ -4,6 +4,16 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-08 - Feat [AG]: Sidebar Kanan Desktop Bertab di Live Chat Monitor (Detail Customer & Timeline Bidan)
+
+- **Konteks:** Pada layar desktop (`xl`), panel kanan Live Chat sebelumnya hanya terisi saat ada perjalanan OTW bidan (`LiveChatDispatchWidget`), sehingga kosong di kondisi normal dan memaksa CS membuka modal berulang untuk melihat detail customer atau jadwal bidan.
+- **Perubahan:**
+  1. **Fungsi Murni Timeline Bidan (`packages/admin-dashboard/src/utils/staffTimeline.ts`):** `buildStaffTimelineGroups()` mengelompokkan jadwal per bidan (WIB), memakai `durationCalculator.ts` (`resolveReservationDuration`), membaca `operationalHours` tenant-aware dari `/api/admin/tenant-settings`, dan menyelaraskan aturan kapasitas `slot-overlap.service.ts` (`pending` tampil sebagai info tanpa mengunci celah slot).
+  2. **Ekstraksi Komponen Bersama (`CustomerDetailPanel.tsx`):** Memisahkan isi detail customer dari `LiveChatCustomerModal.tsx` agar dipakai bersama oleh Modal dan Sidebar Kanan tanpa duplikasi UI.
+  3. **Auto-Sync Detail Customer (`useLiveChatReservations.ts`):** Mengekstrak `loadCustomerDetail(chat)` untuk sinkronisasi otomatis saat berpindah percakapan ketika tab `Customer` aktif (tetap dijaga `customerDetailRequestRef` anti-*race condition*).
+  4. **Tab Timeline Bidan (`LiveChatStaffTimelineTab.tsx`) & Sidebar Bertab (`LiveChatRightSidebar.tsx`):** Panel kanan `340px` yang dapat di-collapse/expand (`localStorage`), berisi tab `Customer` dan `Timeline Bidan` (hari ini / geser tanggal + filter bidan + indikator slot kosong), serta mempertahankan `LiveChatDispatchWidget` di bagian atas saat ada trip OTW aktif.
+- **Verifikasi:** `tests/unit/staff-timeline-slots.test.ts` (3/3 lulus), `npm run check:ui-reuse` (0 pelanggaran), build & typecheck dashboard hijau.
+
 #### 2026-12-02 - Fix: Upgrade WAHA NOWEB ke `2026.11.1` + `auto-web` (Atasi Loop `Stream Errored (ack)` #2346 & Inbound Mati)
 
 - **Konteks:** Insiden `WAHA_INBOUND_SILENCE` kembali berulang pada 2026-12-02 (inbound berhenti sejak ±10:24 WIB hingga 18:38 WIB / 472+ menit sunyi, `presence: "offline"`, pesan uji `6288235780925` masuk di WhatsApp Web tetapi tidak masuk WAHA/LiveChat, sedangkan outbound normal).
