@@ -1238,7 +1238,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                 isInternalNote
                                   ? 'bg-amber-50 dark:bg-amber-950/40 border border-dashed border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 rounded-tr-none'
                                   : isRevoked
-                                  ? `bg-slate-200/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 ${isCustomer ? 'rounded-tl-none' : 'rounded-tr-none'}`
+                                  ? `bg-slate-200/85 dark:bg-slate-800/85 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 ${isCustomer ? 'rounded-tl-none' : 'rounded-tr-none'}`
                                   : isMessageHidden
                                   ? isCustomer
                                     ? 'bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-tl-none'
@@ -1262,9 +1262,9 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                   <span>Catatan Internal: {msg.sender_name || 'Staf'}</span>
                                 </span>
                               )}
-                              {(!hasMediaOnly || (!isCustomer && !isAdmin)) && !isRevoked && !isInternalNote && (
+                              {(!hasMediaOnly || (!isCustomer && !isAdmin)) && !isInternalNote && (
                                 <span className={`block text-[10px] font-bold mb-0.5 flex items-center space-x-1 ${
-                                  isCustomer ? 'text-ink-2' : isAdmin ? 'text-accent' : 'text-accent'
+                                  isRevoked ? 'text-slate-500 dark:text-slate-400' : isCustomer ? 'text-ink-2' : isAdmin ? 'text-accent' : 'text-accent'
                                 }`}>
                                   {!isCustomer && !isAdmin && <Bot size={10} />}
                                   <span>{senderLabel(msg)}</span>
@@ -1272,7 +1272,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                               )}
 
                               {/* Quoted Message / WhatsApp Reply preview inside bubble */}
-                              {quotedMsg && !isRevoked && (
+                              {quotedMsg && (
                                 <LiveChatQuotedPreview
                                   quotedMsg={quotedMsg}
                                   customerName={selectedChat?.customerName}
@@ -1280,45 +1280,50 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                 />
                               )}
 
-                              {!isRevoked && (
-                                <>
-                                  <LiveChatMessageMedia
-                                    content={msg.content}
-                                    media={msg.media}
-                                    audioData={audioData}
-                                    docData={docData}
-                                    videoData={videoData}
-                                    contactData={contactData}
-                                    locData={locData}
-                                    hasMediaOnly={hasMediaOnly}
-                                    renderCaption={(text) => renderFormattedMessageContent(text, effectiveInChatQuery || searchQuery)}
-                                  />
+                              {(() => {
+                                // [AG] Pertahankan teks asli pesan walaupun sudah dihapus (termasuk fallback original_content historis)
+                                const effectiveContent =
+                                  isRevoked &&
+                                  (msg.content === '🚫 Pesan ini telah dihapus' || msg.content === '🚫 Pesan ini telah ditarik') &&
+                                  typeof (msg as any).payload_raw?.original_content === 'string'
+                                    ? (msg as any).payload_raw.original_content
+                                    : msg.content;
+                                const hasVisual = (hasMedia && !audioData && !docData && !videoData) || !!locData || !!audioData || !!docData || !!videoData || !!contactData;
+                                const displayText = resolveMessageDisplayText({ content: effectiveContent, media: msg.media });
+                                return (
+                                  <>
+                                    <LiveChatMessageMedia
+                                      content={effectiveContent}
+                                      media={msg.media}
+                                      audioData={audioData}
+                                      docData={docData}
+                                      videoData={videoData}
+                                      contactData={contactData}
+                                      locData={locData}
+                                      hasMediaOnly={hasMediaOnly}
+                                      renderCaption={(text) => renderFormattedMessageContent(text, effectiveInChatQuery || searchQuery)}
+                                    />
 
-                                  {/* 7. Text Content (Anti-Hollow Bubble: teks dirender TEPAT 1x via resolver terpusat) */}
-                                  {(() => {
-                                    const hasVisual = (hasMedia && !audioData && !docData && !videoData) || !!locData || !!audioData || !!docData || !!videoData || !!contactData;
-                                    const displayText = resolveMessageDisplayText({ content: msg.content, media: msg.media });
-                                    if (!displayText) {
-                                      if (hasVisual) return null;
-                                      return (
+                                    {/* 7. Text Content (Anti-Hollow Bubble: teks dirender TEPAT 1x via resolver terpusat) */}
+                                    {!displayText ? (
+                                      hasVisual ? null : (
                                         <p className="font-sans italic text-ink-2 py-0.5 text-[11px]">
                                           [Pesan tanpa teks]
                                         </p>
-                                      );
-                                    }
-                                    return (
+                                      )
+                                    ) : (
                                       <p className="font-sans whitespace-pre-wrap select-text cursor-text">
                                         {renderFormattedMessageContent(displayText, effectiveInChatQuery || searchQuery)}
                                       </p>
-                                    );
-                                  })()}
-                                </>
-                              )}
+                                    )}
+                                  </>
+                                );
+                              })()}
                               {isRevoked && (
-                                <p className="font-sans whitespace-pre-wrap italic text-slate-600 dark:text-slate-300 flex items-center space-x-1.5 py-0.5 select-none">
-                                  <Ban size={12} className="text-slate-500 dark:text-slate-400 shrink-0" />
-                                  <span>Pesan ini telah dihapus</span>
-                                </p>
+                                <div className="flex items-center gap-1 mt-1 pt-1 border-t border-slate-300/70 dark:border-slate-600/70 text-[10px] text-slate-500 dark:text-slate-400 italic select-none">
+                                  <Ban size={10} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                                  <span>Pesan ini dihapus</span>
+                                </div>
                               )}
                               {isMessageHidden && !isRevoked && (
                                 <div className="flex items-center justify-between gap-1.5 mt-1 pt-1 border-t border-slate-300/60 dark:border-slate-600/60 text-[10px] text-slate-500 dark:text-slate-400 select-none">

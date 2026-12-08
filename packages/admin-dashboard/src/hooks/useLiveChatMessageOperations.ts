@@ -83,11 +83,10 @@ export function useLiveChatMessageOperations({
 
       if (res?.success) {
         toast(res?.message || 'Pesan berhasil dihapus!', 'success');
+        // [AG] Pertahankan teks asli pesan saat ditandai dihapus (hanya ubah is_revoked = true)
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === msg.id
-              ? { ...m, content: '🚫 Pesan ini telah dihapus', is_revoked: true, revoked_by: 'ADMIN' }
-              : m
+            m.id === msg.id ? { ...m, is_revoked: true, revoked_by: 'ADMIN' } : m
           )
         );
       } else {

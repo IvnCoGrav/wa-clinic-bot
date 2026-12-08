@@ -134,7 +134,6 @@ describe('Vertical Message Operations Hardening (KNOWN #358 Fase 2)', () => {
         expect.objectContaining({
           where: { id: 'msg-uuid-1', tenant_id: TENANT },
           data: expect.objectContaining({
-            content: '🚫 Pesan ini telah dihapus',
             is_revoked: true,
             revoked_by: 'ADMIN',
             revoked_at: expect.any(Date),

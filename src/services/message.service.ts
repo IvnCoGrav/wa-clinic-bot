@@ -972,8 +972,7 @@ export class MessageService {
     tenantId: string,
     revokedBy: string = 'ADMIN'
   ): Promise<boolean> {
-    // [AG] Standarisasi teks pesan dihapus agar konsisten di LiveChat & sidebar
-    const revokedContent = '🚫 Pesan ini telah dihapus';
+    // [AG] Pertahankan teks asli pesan (jangan ditimpa) agar tetap terbaca di bubble abu-abu LiveChat
     const now = new Date();
     const nowIso = now.toISOString();
     let conversationId: string | null = null;
@@ -995,6 +994,7 @@ export class MessageService {
     // ID kanonik untuk SSE (lihat updateMessageContent): frontend match via id internal.
     let resolvedMessageId = messageId;
     let resolvedWaMessageId: string | null = null;
+    let preservedContent: string | undefined;
 
     try {
       const msg = await prisma.message.findFirst({
@@ -1009,11 +1009,13 @@ export class MessageService {
         wasPinned = !!(msg.payload_raw as any)?.is_pinned;
         const prevPayload =
           typeof msg.payload_raw === 'object' && msg.payload_raw ? (msg.payload_raw as any) : {};
+        preservedContent =
+          (msg.content === '🚫 Pesan ini telah dihapus' || msg.content === '🚫 Pesan ini telah ditarik') &&
+          typeof prevPayload.original_content === 'string'
+            ? prevPayload.original_content
+            : msg.content;
         const updatedPayload = {
           ...prevPayload,
-          ...(msg.content && !msg.is_revoked && !prevPayload.original_content
-            ? { original_content: msg.content }
-            : {}),
           is_revoked: true,
           revoked_at: nowIso,
           revoked_by: revokedBy,
@@ -1023,7 +1025,7 @@ export class MessageService {
         delete updatedPayload.pinned_at;
 
         await updateScopedMessage(msg.id, tenantId, {
-          content: revokedContent,
+          content: preservedContent,
           is_revoked: true,
           revoked_at: now,
           revoked_by: revokedBy,
@@ -1058,17 +1060,19 @@ export class MessageService {
       if (inMem) {
         found = true;
         if (inMem.payload_raw?.is_pinned) wasPinned = true;
+        preservedContent =
+          (inMem.content === '🚫 Pesan ini telah dihapus' || inMem.content === '🚫 Pesan ini telah ditarik') &&
+          typeof inMem.payload_raw?.original_content === 'string'
+            ? inMem.payload_raw.original_content
+            : inMem.content;
         inMem.payload_raw = {
           ...inMem.payload_raw,
-          ...(inMem.content && !inMem.is_revoked && !inMem.payload_raw?.original_content
-            ? { original_content: inMem.content }
-            : {}),
           is_revoked: true,
           revoked_at: nowIso,
           revoked_by: revokedBy,
           is_pinned: false,
         };
-        inMem.content = revokedContent;
+        inMem.content = preservedContent;
         inMem.is_revoked = true;
         inMem.revoked_at = now;
         inMem.revoked_by = revokedBy;
@@ -1116,7 +1120,7 @@ export class MessageService {
           conversationId,
           messageId: resolvedMessageId,
           waMessageId: resolvedWaMessageId,
-          content: revokedContent,
+          ...(preservedContent !== undefined ? { content: preservedContent } : {}),
           isRevoked: true,
           revokedBy,
           isMessagePinned: false,
