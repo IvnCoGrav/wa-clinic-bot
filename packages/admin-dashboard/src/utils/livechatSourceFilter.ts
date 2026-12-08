@@ -12,15 +12,17 @@
  * Catatan: `all | unread | reservation` semuanya memuat mode "real".
  */
 
-export type SourceFilter = 'all' | 'unread' | 'reservation' | 'sandbox';
+export type SourceFilter = 'all' | 'unread' | 'reservation' | 'staff' | 'sandbox';
 
 /** Apakah item percakapan termasuk mode filter yang aktif. */
 export function matchesSourceFilter(
-  chat: { isSandboxTest?: boolean } | null | undefined,
+  chat: { isSandboxTest?: boolean; isInternalStaff?: boolean } | null | undefined,
   filter: SourceFilter
 ): boolean {
   const isSandbox = Boolean(chat?.isSandboxTest);
-  return filter === 'sandbox' ? isSandbox : !isSandbox;
+  if (filter === 'sandbox') return isSandbox;
+  if (filter === 'staff') return !isSandbox && Boolean(chat?.isInternalStaff);
+  return !isSandbox;
 }
 
 /**
@@ -28,7 +30,7 @@ export function matchesSourceFilter(
  * Payload tanpa `isSandboxTest` dianggap mode real (fail-open ke perilaku lama).
  */
 export function shouldReloadForSseEvent(
-  payload: { isSandboxTest?: boolean } | null | undefined,
+  payload: { isSandboxTest?: boolean; isInternalStaff?: boolean } | null | undefined,
   filter: SourceFilter
 ): boolean {
   return matchesSourceFilter(payload, filter);
@@ -39,7 +41,7 @@ export function shouldReloadForSseEvent(
  * (mencegah "ghost chat": chat pasien real tetap tampil di panel saat filter sandbox).
  */
 export function shouldPreserveActiveChat(
-  chat: { isSandboxTest?: boolean } | null | undefined,
+  chat: { isSandboxTest?: boolean; isInternalStaff?: boolean } | null | undefined,
   filter: SourceFilter
 ): boolean {
   return matchesSourceFilter(chat, filter);

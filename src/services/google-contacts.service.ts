@@ -424,8 +424,8 @@ export class GoogleContactsService {
         return { success: false, error: 'Customer tidak ditemukan' };
       }
 
-      // 4. Guard: Lewati sandbox/QA customer
-      if (customer.is_sandbox_test) {
+      // 4. Guard: Lewati sandbox/QA customer & staf internal
+      if (customer.is_sandbox_test || (customer as any).is_internal_staff) {
         return { success: true, action: 'skipped' };
       }
 
@@ -538,6 +538,7 @@ export class GoogleContactsService {
       where: {
         tenant_id: tenantId,
         is_sandbox_test: false,
+        is_internal_staff: false,
       },
       select: { id: true },
     });

@@ -152,8 +152,8 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         const label = request.query.label?.trim();
         // Filter server-side (dihitung dari total di DB, bukan 50 item yang sudah ditarik browser).
         const filterRaw = request.query.filter?.trim();
-        const filter: 'all' | 'unread' | 'reservation' =
-          filterRaw === 'unread' || filterRaw === 'reservation' ? filterRaw : 'all';
+        const filter: 'all' | 'unread' | 'reservation' | 'staff' =
+          filterRaw === 'unread' || filterRaw === 'reservation' || filterRaw === 'staff' ? filterRaw : 'all';
         // Filter bidan bertugas — hanya relevan untuk filter=reservation.
         const staffId = filter === 'reservation' ? request.query.staffId?.trim() : undefined;
         const effectiveMode: 'all' | 'real' | 'sandbox' =

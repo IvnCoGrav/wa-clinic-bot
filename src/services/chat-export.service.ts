@@ -244,7 +244,7 @@ export class ChatExportService {
       if (!conv) continue;
       const customer = conv.customer;
       // Jangan ekspor customer QA/sandbox & nomor dummy sandbox.
-      if (!customer || customer.is_sandbox_test) continue;
+      if (!customer || customer.is_sandbox_test || (customer as any).is_internal_staff) continue;
 
       let exportConv = convMap.get(conv.id);
       if (!exportConv) {

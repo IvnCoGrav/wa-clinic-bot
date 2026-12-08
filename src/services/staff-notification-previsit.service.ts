@@ -66,7 +66,7 @@ export class StaffPreVisitBriefService {
       const staff: any = reservation.assigned_staff;
       if (!staff) return { sent: false, reason: 'Belum ada bidan yang ditugaskan' };
       const cust: any = reservation.customer;
-      if (cust?.is_sandbox_test || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
+      if (cust?.is_sandbox_test || (cust as any)?.is_internal_staff || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
         return { sent: false, reason: 'Sandbox test (notifikasi dinonaktifkan)' };
       }
 

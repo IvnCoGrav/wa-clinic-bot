@@ -4,6 +4,17 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-08 - Feat [AG]: Isolasi Menyeluruh Staf Internal (`is_internal_staff`) dari Fitur Pasien + Pemisahan Konteks LiveChat
+
+- **Konteks:** Nomor HP staf (`Staff`) yang berkomunikasi dengan owner/admin via WhatsApp/LiveChat sebelumnya masih diproses oleh sebagian pipeline pasien (auto-reservasi, GPS pin/enrichment, Vision bukti transfer, CAPI/atribusi iklan, follow-up, Google Contacts sync, dan statistik CRM).
+- **Perubahan Fondasional:**
+  1. **Kontrak `ContactPolicy` Tunggal (`src/utils/customer-bypass.ts`, `src/services/ingress/inbound-guard.service.ts`):** Menambahkan `resolveContactPolicy()` dan `isInternalStaffContact()` untuk memisahkan `INTERNAL_STAFF` dari `PATIENT`, serta menyertakan `is_internal_staff` pada `hasInboundBypassFlag()` dan `checkCustomerBypass()`.
+  2. **Sinkronisasi Otomatis & Cache Nomor Staf (`src/services/customer.service.ts`, `src/routes/admin/staff-management.subroute.ts`):** Menambahkan `isStaffPhoneInTenant()` (cache TTL 60 detik, fail-open saat DB offline), `syncInternalStaffCustomerFlag()`, dan `reconcileAllStaffCustomerFlags()`; `getOrCreateCustomer()` otomatis menandai `is_internal_staff = true` dan melewati pembuatan follow-up, sementara `POST`/`PATCH`/`DELETE /api/admin/staff` menyinkronkan perubahan nomor atau status nonaktif.
+  3. **Isolasi Ingress & Outbound (`webhook.route.ts`, `waba-webhook.route.ts`, `src/state-machine/machine.ts`, `src/services/live-chat.service.ts`):** Mematikan auto-reservasi, GPS choke point/enrichment, Vision bukti transfer, CAPI/CTWA attribution, abuse detection, dan AI bot untuk staf internal sambil tetap menjaga pesan masuk/keluar tampil normal di LiveChat.
+  4. **Deep Seam & Background Jobs (`reservation-core.service.ts`, `reservation-lifecycle.service.ts`, `purchase-detection.service.ts`, `ad-attribution.service.ts`, `customer-payment-proof.service.ts`, `follow-up-lifecycle.service.ts`, `follow-up-engine.service.ts`, `google-contacts.service.ts`, `chat-export.service.ts`, `copilot-tools.ts`, `daily-invariant-monitor.service.ts`, `staff-notification*.service.ts`):** Menambahkan guard `is_internal_staff` sebagai benteng terakhir dan mengecualikan staf dari statistik CRM.
+  5. **Pemisahan Konteks UI LiveChat (`live-chat.serializer.ts`, `live-chat.types.ts`, `conversation.service.ts`, `livechat.subroute.ts`, `livechatSourceFilter.ts`, `useLiveChatThreads.ts`, `LiveChatThreadList.tsx`, `LiveChatMessagePane.tsx`):** Mengekspos `isInternalStaff`, menambah filter tab **Staf**, badge **Staf**, dan banner informasi di LiveChat.
+- **Verifikasi:** `tests/unit/contact-policy-staff.test.ts` (6/6 lulus), `npm run build` & dashboard build hijau, `npm run check:reuse` (0 pelanggaran baru), dan full suite `npm test`.
+
 #### 2026-12-08 - Feat [AG]: Sidebar Kanan Desktop Bertab di Live Chat Monitor (Detail Customer & Timeline Bidan)
 
 - **Konteks:** Pada layar desktop (`xl`), panel kanan Live Chat sebelumnya hanya terisi saat ada perjalanan OTW bidan (`LiveChatDispatchWidget`), sehingga kosong di kondisi normal dan memaksa CS membuka modal berulang untuk melihat detail customer atau jadwal bidan.

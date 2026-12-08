@@ -135,6 +135,106 @@ export function hasBypassLabel(customerOrLabels: any): boolean {
   return false;
 }
 
+export type ContactClass =
+  | 'PATIENT'
+  | 'INTERNAL_STAFF'
+  | 'SANDBOX_QA'
+  | 'ADMIN_BYPASS'
+  | 'BLOCKED';
+
+export interface ContactCapabilities {
+  contactClass: ContactClass;
+  allowLiveChat: boolean;
+  allowAiBot: boolean;
+  allowAutoReservation: boolean;
+  allowLocationTracking: boolean;
+  allowPaymentProofVision: boolean;
+  allowAdAttributionAndCapi: boolean;
+  allowFollowUpAndMql: boolean;
+  allowGoogleContactsSync: boolean;
+  allowPatientAnalyticsAndExport: boolean;
+}
+
+/** Cek apakah objek customer berstatus staf internal (koordinasi CS/Bidan). */
+export function isInternalStaffContact(customer: any): boolean {
+  return Boolean(customer?.is_internal_staff);
+}
+
+/**
+ * Single Source of Truth kapabilitas kontak: memisahkan pasien riil dari
+ * staf internal, sandbox QA, admin bypass, dan kontak terblokir.
+ */
+export function resolveContactPolicy(customer: any): ContactCapabilities {
+  if (customer?.status === 'blocked') {
+    return {
+      contactClass: 'BLOCKED',
+      allowLiveChat: true,
+      allowAiBot: false,
+      allowAutoReservation: false,
+      allowLocationTracking: false,
+      allowPaymentProofVision: false,
+      allowAdAttributionAndCapi: false,
+      allowFollowUpAndMql: false,
+      allowGoogleContactsSync: false,
+      allowPatientAnalyticsAndExport: false,
+    };
+  }
+  if (isInternalStaffContact(customer)) {
+    return {
+      contactClass: 'INTERNAL_STAFF',
+      allowLiveChat: true,
+      allowAiBot: false,
+      allowAutoReservation: false,
+      allowLocationTracking: false,
+      allowPaymentProofVision: false,
+      allowAdAttributionAndCapi: false,
+      allowFollowUpAndMql: false,
+      allowGoogleContactsSync: false,
+      allowPatientAnalyticsAndExport: false,
+    };
+  }
+  if (customer?.is_sandbox_test) {
+    return {
+      contactClass: 'SANDBOX_QA',
+      allowLiveChat: true,
+      allowAiBot: true,
+      allowAutoReservation: true,
+      allowLocationTracking: true,
+      allowPaymentProofVision: true,
+      allowAdAttributionAndCapi: false,
+      allowFollowUpAndMql: false,
+      allowGoogleContactsSync: false,
+      allowPatientAnalyticsAndExport: false,
+    };
+  }
+  if (hasBypassLabel(customer)) {
+    return {
+      contactClass: 'ADMIN_BYPASS',
+      allowLiveChat: true,
+      allowAiBot: false,
+      allowAutoReservation: true,
+      allowLocationTracking: true,
+      allowPaymentProofVision: true,
+      allowAdAttributionAndCapi: false,
+      allowFollowUpAndMql: false,
+      allowGoogleContactsSync: true,
+      allowPatientAnalyticsAndExport: true,
+    };
+  }
+  return {
+    contactClass: 'PATIENT',
+    allowLiveChat: true,
+    allowAiBot: true,
+    allowAutoReservation: true,
+    allowLocationTracking: true,
+    allowPaymentProofVision: true,
+    allowAdAttributionAndCapi: true,
+    allowFollowUpAndMql: true,
+    allowGoogleContactsSync: true,
+    allowPatientAnalyticsAndExport: true,
+  };
+}
+
 /**
  * Pengecekan asinkron apakah customer memiliki label bypass di database / memory fallback.
  * Digunakan pada titik-titik krusial (misal CAPI, pembuatan follow-up, webhook) jika
@@ -160,6 +260,7 @@ export async function checkCustomerBypass(params: {
         id: true,
         phone: true,
         is_admin_labeled: true,
+        is_internal_staff: true,
         labels: {
           select: {
             label: {
@@ -171,6 +272,7 @@ export async function checkCustomerBypass(params: {
     });
 
     if (customer) {
+      if (customer.is_internal_staff === true) return true;
       if (customer.is_admin_labeled === true) return true;
       if (Array.isArray(customer.labels)) {
         return customer.labels.some((cl: any) => isBypassLabelName(cl.label?.name));
@@ -186,7 +288,7 @@ export async function checkCustomerBypass(params: {
     try {
       const { customerService } = await import('../services/customer.service');
       const memCust = customerService.getMemoryCustomers()?.get(phone);
-      if (memCust?.is_admin_labeled === true || hasBypassLabel(memCust)) {
+      if (memCust?.is_internal_staff === true || memCust?.is_admin_labeled === true || hasBypassLabel(memCust)) {
         return true;
       }
     } catch {}

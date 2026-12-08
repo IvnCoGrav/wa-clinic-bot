@@ -36,7 +36,7 @@ export class StaffNotificationEventsService {
       });
       if (!reservation) return { sent: false, reason: 'Reservasi tidak ditemukan' };
       const cust: any = reservation.customer;
-      if (cust?.is_sandbox_test || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
+      if (cust?.is_sandbox_test || (cust as any)?.is_internal_staff || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
         return { sent: false, reason: 'Sandbox test reservation (notifikasi dinonaktifkan)' };
       }
 
@@ -137,11 +137,11 @@ export class StaffNotificationEventsService {
       }
       const reservation = await prisma.reservation.findUnique({
         where: { id: reservationId },
-        include: { customer: { select: { name: true, phone: true, is_sandbox_test: true } } },
+        include: { customer: { select: { name: true, phone: true, is_sandbox_test: true, is_internal_staff: true } } },
       });
       if (!reservation) return { sent: false, reason: 'Reservasi tidak ditemukan' };
       const cust: any = reservation.customer;
-      if (cust?.is_sandbox_test || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
+      if (cust?.is_sandbox_test || (cust as any)?.is_internal_staff || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
         return { sent: false, reason: 'Sandbox test reservation (notifikasi dinonaktifkan)' };
       }
 

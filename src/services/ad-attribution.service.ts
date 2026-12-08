@@ -65,6 +65,10 @@ export async function matchAdClickAndFireContact(
 ): Promise<MatchAdClickResult> {
   const { bodyText, isNewCustomerRecord, customer, tenantId, referral } = params;
 
+  if (customer?.is_internal_staff) {
+    return { matched: false, strippedText: bodyText };
+  }
+
   const bracketMatch = bodyText ? bodyText.match(/\[\s*([\w\s-]{2,32}?)\s*\]/) : null;
   const rawBracketInner = bracketMatch ? bracketMatch[1].trim() : '';
   const trackingCode = rawBracketInner ? rawBracketInner.replace(/\s+/g, '') : undefined;

@@ -809,6 +809,23 @@ export class ReservationCoreService {
       items,
     } = params;
 
+    // Benteng invariant terakhir: staf internal tidak boleh dibuatkan reservasi pasien.
+    if (customerId) {
+      try {
+        const custCheck = await prisma.customer.findFirst({
+          where: { id: customerId, tenant_id: tenantId },
+          select: { is_internal_staff: true },
+        });
+        if (custCheck?.is_internal_staff) {
+          throw new Error('INTERNAL_STAFF_RESERVATION_BLOCKED: Kontak staf internal tidak dapat dibuatkan reservasi pasien.');
+        }
+      } catch (guardErr: any) {
+        if (String(guardErr?.message || '').includes('INTERNAL_STAFF_RESERVATION_BLOCKED')) {
+          throw guardErr;
+        }
+      }
+    }
+
     // A2 (KB-4): booking_date WAJIB untuk JALUR CUSTOMER (BOT/AGENT) — gerbang
     // deterministik fondasional. DILARANG menyimpan booking customer tanpa
     // tanggal (tidak bisa cek bentrok/kuota, tidak bisa dijadwalkan, memicu

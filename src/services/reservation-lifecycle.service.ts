@@ -672,6 +672,7 @@ export interface TryCaptureReservationResult {
 
 export async function tryCaptureReservationFormFromRaw(params: TryCaptureReservationParams): Promise<TryCaptureReservationResult> {
   const { tenantId, customerId, chatId, raw, history, source, customer } = params;
+  if (customer?.is_internal_staff) return { captured: false };
   if (!raw || !raw.trim()) return { captured: false };
 
   const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');

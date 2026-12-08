@@ -559,8 +559,10 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 }
               }
 
-              // 5. Admin Outbound Distance & Ongkir Capture Hook (0 LLM Cost)
-              if (adminReplyText.trim() && !isBotAutoReply) {
+              const isStaffOutbound = Boolean((customer as any)?.is_internal_staff) || await customerService.isStaffPhoneInTenant(phone, resolvedTenantId);
+
+              // 5. Admin Outbound Distance & Ongkir Capture Hook (0 LLM Cost) — skip staf internal
+              if (adminReplyText.trim() && !isBotAutoReply && !isStaffOutbound) {
                 try {
                   const { humanBackgroundEnrichmentService } = await import('../services/human-background-enrichment.service');
                   humanBackgroundEnrichmentService.enrichFromAdminOutboundAsync(adminReplyText, customer.id, resolvedTenantId);
@@ -641,7 +643,8 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 })();
               }
 
-              // 5. Background Auto-Capture Reservasi dari Konfirmasi Admin
+              // 5. Background Auto-Capture Reservasi dari Konfirmasi Admin (skip staf internal)
+              if (!isStaffOutbound) {
               try {
                 const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');
                 if (isReservationFormMessage(adminReplyText, { tenantId: resolvedTenantId })) {
@@ -674,8 +677,10 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               } catch (adminCaptureErr: any) {
                 console.warn('[ADMIN OUTBOUND AUTO-CAPTURE ERROR]', adminCaptureErr.message);
               }
+              }
 
-              // 6. CAPI Event Trigger dari Pesan Outbound WhatsApp HP (InitiateCheckout & Purchase)
+              // 6. CAPI Event Trigger dari Pesan Outbound WhatsApp HP (InitiateCheckout & Purchase) — skip staf internal
+              if (!isStaffOutbound) {
               try {
                 const { getTenantCapiFormats, fireCapiEvent } = await import('../services/capi.service');
                 const formats = await getTenantCapiFormats(resolvedTenantId);
@@ -713,6 +718,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 }
               } catch (capiErr: any) {
                 console.warn('[CAPI OUTBOUND ERROR]', capiErr.message);
+              }
               }
             }
           }
@@ -833,22 +839,25 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               caption: imageCaption || null,
             };
 
-            // Deteksi bukti bayar di background (fire-and-forget, tidak menahan webhook response)
-            import('../services/customer-payment-proof.service')
-              .then(({ attachFromInbound }) => {
-                void attachFromInbound({
-                  tenantId: resolvedTenantId,
-                  phone,
-                  contactName,
-                  mediaUrl: saved.hdUrl || saved.thumbUrl || '',
-                  buffer: buffer!,
-                  mimeType,
-                  waMessageId,
+            // Deteksi bukti bayar di background (fire-and-forget, tidak menahan webhook response; skip staf internal)
+            const isStaffSender = await customerService.isStaffPhoneInTenant(phone, resolvedTenantId);
+            if (!isStaffSender) {
+              import('../services/customer-payment-proof.service')
+                .then(({ attachFromInbound }) => {
+                  void attachFromInbound({
+                    tenantId: resolvedTenantId,
+                    phone,
+                    contactName,
+                    mediaUrl: saved.hdUrl || saved.thumbUrl || '',
+                    buffer: buffer!,
+                    mimeType,
+                    waMessageId,
+                  });
+                })
+                .catch((proofErr) => {
+                  console.warn('[PAYMENT PROOF HOOK] Background dispatch error:', proofErr?.message || proofErr);
                 });
-              })
-              .catch((proofErr) => {
-                console.warn('[PAYMENT PROOF HOOK] Background dispatch error:', proofErr?.message || proofErr);
-              });
+            }
           } else if (mediaUrlCandidate) {
             const rawUrl = String(mediaUrlCandidate);
             const urlPath = rawUrl.replace(/^https?:\/\/[^/]+/, '');
@@ -964,12 +973,18 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       const existingCustomer = await customerService.getCustomerByPhone(phone, resolvedTenantId);
       let labels: string[] | null = null;
 
+      const isInternalStaff =
+        Boolean((existingCustomer as any)?.is_internal_staff) ||
+        (await customerService.isStaffPhoneInTenant(phone, resolvedTenantId));
+
       // 1. Cek flag customer / relasi label di database (seam bersama ING-10)
-      let isBypassChat = await resolveInboundBypass({
-        customer: existingCustomer,
-        phone,
-        tenantId: resolvedTenantId,
-      });
+      let isBypassChat =
+        isInternalStaff ||
+        (await resolveInboundBypass({
+          customer: existingCustomer,
+          phone,
+          tenantId: resolvedTenantId,
+        }));
 
       // 2. Fallback jika customer baru atau belum tersinkronisasi labels_synced_at
       if (!isBypassChat && (!existingCustomer || existingCustomer.labels_synced_at === null)) {
@@ -994,7 +1009,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // global_bot_disabled di machine.ts dulu membuang GPS begitu saja) dan G2
       // (kegagalan tulis kini meninggalkan audit LOCATION_INGEST_FAILED persisten,
       // bukan console.warn yang hangus bersama log container saat recreate).
-      if (hasRealLocation) {
+      if (hasRealLocation && !isInternalStaff) {
         try {
           const { locationIngestService, buildPinIncomingMessage } = await import('../services/location-ingest.service');
           const ingestCustomer =
@@ -1110,19 +1125,21 @@ export async function webhookRoutes(fastify: FastifyInstance) {
         // nomor admin/test tetap tercatat ad click-nya). Gate HANYA `ctwaClid`:
         // pencocokan promo-code `[xx]` adalah tanggung jawab tunggal
         // matchAdClickAndFireContact (anti-duplikasi regex lintas jalur).
-        try {
-          const wahaReferral = extractWahaAdReferral(payload);
-          if (wahaReferral?.ctwaClid) {
-            await matchAdClickAndFireContact({
-              bodyText: inboundContent,
-              isNewCustomerRecord: false,
-              customer: adminCustomer,
-              tenantId: resolvedTenantId,
-              referral: wahaReferral,
-            });
+        if (!isInternalStaff && !(adminCustomer as any)?.is_internal_staff) {
+          try {
+            const wahaReferral = extractWahaAdReferral(payload);
+            if (wahaReferral?.ctwaClid) {
+              await matchAdClickAndFireContact({
+                bodyText: inboundContent,
+                isNewCustomerRecord: false,
+                customer: adminCustomer,
+                tenantId: resolvedTenantId,
+                referral: wahaReferral,
+              });
+            }
+          } catch (ctwaErr: any) {
+            console.warn('[BYPASS CTWA INGEST ERROR]', ctwaErr.message);
           }
-        } catch (ctwaErr: any) {
-          console.warn('[BYPASS CTWA INGEST ERROR]', ctwaErr.message);
         }
 
         await logInboundWithoutReply({

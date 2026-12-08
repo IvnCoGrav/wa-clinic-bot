@@ -393,12 +393,18 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
         continue;
       }
 
+      const isInternalStaff =
+        Boolean((existingCustomer as any)?.is_internal_staff) ||
+        (await customerService.isStaffPhoneInTenant(msg.fromNumber, tenantId));
+
       // ING-10: bypass admin/Skip memakai seam bersama WAHA.
-      const isBypass = await resolveInboundBypass({
-        customer: existingCustomer,
-        phone: msg.fromNumber,
-        tenantId,
-      });
+      const isBypass =
+        isInternalStaff ||
+        (await resolveInboundBypass({
+          customer: existingCustomer,
+          phone: msg.fromNumber,
+          tenantId,
+        }));
 
       // --- CHOKE POINT GPS PIN TUNGGAL (mirror WAHA — KNOWN_ISSUES #138) ---
       // WABA sebelumnya TIDAK punya sinkron GPS sama sekali: bypass, blocked,
@@ -406,7 +412,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
       // koordinat begitu saja. Ingest di sini berlaku untuk SEMUA return path
       // di bawah — kontrak tunggal location-ingest.service (idempoten + audit
       // LOCATION_INGEST_FAILED saat kegagalan tulis).
-      if (msg.location) {
+      if (msg.location && !isInternalStaff) {
         try {
           const { locationIngestService, buildPinIncomingMessage } = await import('../services/location-ingest.service');
           const ingestCustomer =

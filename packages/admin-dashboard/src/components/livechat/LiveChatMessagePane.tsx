@@ -329,6 +329,12 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
               <div className="bg-surface border-0 lg:border border-divider rounded-none lg:rounded-2xl p-1 sm:p-2 md:p-2.5 pb-0 sm:pb-0 md:pb-0 h-full flex flex-col justify-between shadow-none lg:shadow-xs overflow-hidden min-h-0">
                 {/* Header Info: Clickable Card to view full customer detail modal */}
                 <div className="border-b border-divider pb-1 sm:pb-1.5 space-y-1 shrink-0">
+                  {selectedChat.isInternalStaff && (
+                    <div className="flex items-center space-x-2 px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-[10px] font-bold uppercase tracking-wider">
+                      <User size={11} />
+                      <span>Staf Internal — fitur pasien (AI, auto-reservasi, tracking) dinonaktifkan</span>
+                    </div>
+                  )}
                   {selectedChat.isSandboxTest && (
                     <div className="flex items-center space-x-2 px-2 py-0.5 rounded-lg bg-violet-soft border border-violet-line text-violet text-[10px] font-bold uppercase tracking-wider">
                       <FlaskConical size={11} />
