@@ -379,6 +379,14 @@ export class ReservationLifecycleService {
       console.warn('[RESERVATION LIFECYCLE] onReservationCompleted createReservationFollowUps failed:', err?.message || err);
     }
 
+    // 1b. [AG] Konfirmasi klaim voucher loyalty PENDING -> CONFIRMED (idempoten)
+    try {
+      const { loyaltyService } = await import('./loyalty.service');
+      await loyaltyService.confirmLoyaltyForReservation(tenantId, reservationId);
+    } catch (err: any) {
+      console.warn('[RESERVATION LIFECYCLE] onReservationCompleted loyalty confirm failed:', err?.message || err);
+    }
+
     // 2. NEXT_TREATMENT (per-stage guard + WIB + SENT-aware ada di follow-up.service)
     // Anti-False Retention: jangan kirim repeat reminder jika reservasi ini bagian dari
     // paket berseri yang masih berjalan (sesi lain belum selesai).

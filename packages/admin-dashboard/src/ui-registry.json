@@ -291,6 +291,28 @@
       "reviewed": false
     },
     {
+      "name": "LoyaltyDiscountBanner",
+      "layer": "pattern",
+      "path": "src/components/loyalty/LoyaltyDiscountBanner.tsx",
+      "whenToUse": "[AG] Banner 1-klik terapkan diskon loyalty/ulang tahun pada modal buat/edit reservasi.",
+      "states": [
+        "default",
+        "applied"
+      ],
+      "reviewed": true
+    },
+    {
+      "name": "CustomerLoyaltyCard",
+      "layer": "pattern",
+      "path": "src/components/loyalty/CustomerLoyaltyCard.tsx",
+      "whenToUse": "[AG] Ringkasan kartu loyalty, salin link tracking, dan penyesuaian baseline kartu offline pada panel detail customer.",
+      "states": [
+        "default",
+        "editing"
+      ],
+      "reviewed": true
+    },
+    {
       "name": "ToggleSwitch",
       "layer": "pattern",
       "path": "src/components/common/ToggleSwitch.tsx",

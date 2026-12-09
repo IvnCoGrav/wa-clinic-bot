@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Kartu Loyalty Treatment</title>
+  <style>
+    :root {
+      --brand: #008069;
+      --brand-hover: #00a884;
+      --brand-mint: #e8f5f2;
+      --canvas: #f0f2f5;
+      --surface: #ffffff;
+      --border: #e9edef;
+      --border-strong: #d1d7db;
+      --text-primary: #111b21;
+      --text-secondary: #54656f;
+      --text-subtle: #667781;
+      --amber-bg: #fffbeb;
+      --amber-border: #fde68a;
+      --amber-text: #92400e;
+      --emerald-bg: #ecfdf5;
+      --emerald-border: #a7f3d0;
+      --emerald-text: #065f46;
+      --sky-bg: #f0f9ff;
+      --sky-border: #bae6fd;
+      --sky-text: #075985;
+      --rose-bg: #fff1f2;
+      --rose-border: #fecdd3;
+      --rose-text: #9f1239;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--canvas);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: clamp(14px, 2.5vw, 15px);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 14px 14px calc(88px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      min-width: 0;
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    /* Layout reflow: 1 kolom di mobile, 2 kolom di tablet/desktop */
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    @media (min-width: 768px) {
+      .app-shell {
+        padding: 24px 20px 40px;
+      }
+      .card {
+        padding: 20px;
+      }
+      .main-grid {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+        gap: 16px;
+        align-items: start;
+      }
+      .sticky-bottom-bar {
+        position: static !important;
+        padding: 0 !important;
+        background: transparent !important;
+        border-top: none !important;
+        box-shadow: none !important;
+        margin-top: 16px;
+      }
+    }
+
+    .header-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .clinic-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--brand-mint);
+      color: var(--brand);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .cycle-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--canvas);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    h1 {
+      margin: 0 0 4px;
+      font-size: clamp(1.2rem, 4vw, 1.55rem);
+      font-weight: 700;
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 13px;
+    }
+
+    .progress-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-top: 14px;
+      margin-bottom: 6px;
+    }
+
+    .progress-count {
+      font-size: clamp(1.1rem, 3.5vw, 1.35rem);
+      font-weight: 800;
+      color: var(--brand);
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      background: var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--brand);
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    .next-banner {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--emerald-border);
+      background: var(--emerald-bg);
+      color: var(--emerald-text);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .next-banner.birthday {
+      border-color: var(--amber-border);
+      background: var(--amber-bg);
+      color: var(--amber-text);
+    }
+
+    .section-title {
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+    }
+
+    /* Roadmap 12 step: 4x3 di ponsel, 4x3 atau 6x2 rapi tanpa overflow */
+    .roadmap-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    @media (min-width: 520px) and (max-width: 767px) {
+      .roadmap-grid {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+    }
+
+    .step-cell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 60px;
+      padding: 8px 4px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: #fafafa;
+      text-align: center;
+      min-width: 0;
+    }
+
+    .step-cell.completed {
+      background: var(--brand-mint);
+      border-color: #b7e4d8;
+      color: var(--brand);
+    }
+
+    .step-cell.next {
+      background: #ffffff;
+      border: 2px solid var(--brand);
+      color: var(--brand);
+    }
+
+    .step-cell.milestone:not(.completed) {
+      background: var(--amber-bg);
+      border-color: var(--amber-border);
+    }
+
+    .step-num {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .step-badge {
+      margin-top: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(0, 128, 105, 0.12);
+      color: var(--brand);
+      white-space: nowrap;
+    }
+
+    .step-cell.milestone:not(.completed) .step-badge {
+      background: #fef3c7;
+      color: var(--amber-text);
+    }
+
+    .pool-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      align-items: center;
+    }
+
+    .pool-chip {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--emerald-border);
+      background: var(--emerald-bg);
+      color: var(--emerald-text);
+    }
+
+    .pool-chip.used {
+      border-color: var(--border);
+      background: var(--canvas);
+      color: var(--text-subtle);
+      text-decoration: line-through;
+    }
+
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .info-row:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .history-item {
+      padding: 12px 0;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .history-item:first-child {
+      border-top: none;
+      padding-top: 2px;
+    }
+
+    .history-title {
+      font-weight: 600;
+      color: var(--text-primary);
+      font-size: 14px;
+      word-break: break-word;
+    }
+
+    .history-date {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .discount-tag {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--emerald-bg);
+      color: var(--emerald-text);
+      border: 1px solid var(--emerald-border);
+    }
+
+    .sticky-bottom-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-top: 1px solid var(--border);
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      z-index: 20;
+    }
+
+    .cta-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: none;
+      background: var(--brand);
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    .cta-btn:active {
+      transform: scale(0.98);
+    }
+
+    .cta-btn:hover {
+      background: var(--brand-hover);
+    }
+
+    .lookup-form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .lookup-input {
+      width: 100%;
+      min-height: 48px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      font-size: 16px;
+      color: var(--text-primary);
+      background: #ffffff;
+    }
+
+    .skeleton-box {
+      height: 18px;
+      background: #e5e7eb;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      animation: pulse 1.4s infinite ease-in-out;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 0.6; }
+      50% { opacity: 1; }
+    }
+
+    .state-box {
+      text-align: center;
+      padding: 28px 16px;
+    }
+
+    .state-title {
+      font-size: 17px;
+      font-weight: 700;
+      margin: 0 0 6px;
+    }
+
+    .state-desc {
+      margin: 0 0 16px;
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="app-shell" id="app">
+    <div class="card">
+      <div class="skeleton-box" style="width: 45%"></div>
+      <div class="skeleton-box" style="width: 75%; height: 26px"></div>
+      <div class="skeleton-box" style="width: 100%; height: 12px"></div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const appEl = document.getElementById('app');
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function parseRoute() {
+        const parts = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/');
+        // /loyalty -> lookup form
+        // /loyalty/:phone
+        // /loyalty/:tenantSlug/:phone
+        if (parts[0] !== 'loyalty') return { phone: null, tenantSlug: null };
+        if (parts.length === 2 && parts[1]) return { tenantSlug: null, phone: decodeURIComponent(parts[1]) };
+        if (parts.length >= 3 && parts[2]) {
+          return { tenantSlug: decodeURIComponent(parts[1]), phone: decodeURIComponent(parts[2]) };
+        }
+        return { tenantSlug: null, phone: null };
+      }
+
+      function renderLookupForm(message) {
+        appEl.innerHTML =
+          '<section class="card">' +
+            '<h1 style="margin-bottom:6px">Cek Kartu Loyalty Treatment</h1>' +
+            '<p class="subtitle">' + escapeHtml(message || 'Masukkan nomor WhatsApp yang digunakan saat reservasi.') + '</p>' +
+            '<form class="lookup-form" id="lookupForm">' +
+              '<input class="lookup-input" id="phoneInput" type="tel" inputmode="tel" placeholder="Contoh: 081234567890" required />' +
+              '<button class="cta-btn" type="submit">Lihat Progress Loyalty</button>' +
+            '</form>' +
+          '</section>';
+        const form = document.getElementById('lookupForm');
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          const val = document.getElementById('phoneInput').value.replace(/[^\d+]/g, '');
+          if (!val) return;
+          window.location.href = '/loyalty/' + encodeURIComponent(val);
+        });
+      }
+
+      function renderError(title, desc, showRetry) {
+        appEl.innerHTML =
+          '<section class="card state-box">' +
+            '<h2 class="state-title">' + escapeHtml(title) + '</h2>' +
+            '<p class="state-desc">' + escapeHtml(desc) + '</p>' +
+            (showRetry
+              ? '<button class="cta-btn" id="retryBtn" type="button">Coba Lagi</button>'
+              : '<a class="cta-btn" href="/loyalty">Cek Nomor Lain</a>') +
+          '</section>';
+        const retryBtn = document.getElementById('retryBtn');
+        if (retryBtn) retryBtn.addEventListener('click', load);
+      }
+
+      function renderData(data) {
+        const s = data.state;
+        const pctWidth = Math.min(100, Math.round((s.completedInCycle / Math.max(1, s.cycleLength)) * 100));
+
+        let nextBannerHtml = '';
+        if (s.nextDiscount) {
+          const isBday = s.nextDiscount.redemptionType === 'birthday';
+          nextBannerHtml =
+            '<div class="next-banner ' + (isBday ? 'birthday' : '') + '">' +
+              (isBday ? '🎂 ' : '🎁 ') +
+              'Kunjungan berikutnya (ke-' + s.nextTreatmentNumber + ') berhak mendapat <strong>Diskon ' +
+              s.nextDiscount.discountPct + '%</strong> (' + escapeHtml(s.nextDiscount.reason) + ')' +
+            '</div>';
+        } else {
+          nextBannerHtml =
+            '<div class="next-banner" style="background:#f8fafc;border-color:#e2e8f0;color:#334155">' +
+              'Kunjungan berikutnya adalah treatment <strong>ke-' + s.nextTreatmentNumber + '</strong> di siklus ini.' +
+            '</div>';
+        }
+
+        const roadmapHtml = s.roadmap.map(function (step) {
+          const cls = ['step-cell'];
+          if (step.status === 'completed') cls.push('completed');
+          if (step.status === 'next') cls.push('next');
+          if (step.isMilestone) cls.push('milestone');
+
+          let badge = '';
+          if (step.status === 'completed') {
+            badge = step.redeemedPct
+              ? '<span class="step-badge">✓ ' + step.redeemedPct + '%</span>'
+              : '<span class="step-badge">✓ Selesai</span>';
+          } else if (step.discountPct) {
+            badge = '<span class="step-badge">' + step.discountPct + '%</span>';
+          } else if (step.status === 'next') {
+            badge = '<span class="step-badge">Berikutnya</span>';
+          }
+
+          return (
+            '<div class="' + cls.join(' ') + '">' +
+              '<span class="step-num">#' + step.stepNumber + '</span>' +
+              badge +
+            '</div>'
+          );
+        }).join('');
+
+        const allSlots = [10, 20, 30];
+        const poolHtml = allSlots.map(function (pct) {
+          const available = s.remainingPool.indexOf(pct) !== -1;
+          return '<span class="pool-chip ' + (available ? '' : 'used') + '">Diskon ' + pct + '% ' + (available ? 'Tersedia' : 'Terpakai') + '</span>';
+        }).join('');
+
+        const historyHtml = data.history.length
+          ? data.history.map(function (item) {
+              const disc = item.loyaltyDiscountPct
+                ? '<span class="discount-tag">Diskon ' + item.loyaltyDiscountPct + '%</span>'
+                : '';
+              return (
+                '<div class="history-item">' +
+                  '<div style="min-width:0">' +
+                    '<div class="history-title">' + escapeHtml(item.treatmentName) + '</div>' +
+                    '<div class="history-date">' + escapeHtml(item.dateLabel) + '</div>' +
+                  '</div>' +
+                  disc +
+                '</div>'
+              );
+            }).join('')
+          : '<p class="subtitle" style="margin-top:4px">Belum ada riwayat treatment selesai di sistem.</p>';
+
+        const waPhone = data.clinicWhatsappPhone;
+        const waHref = waPhone
+          ? 'https://wa.me/' + encodeURIComponent(waPhone) + '?text=' + encodeURIComponent('Halo Bidan, saya ingin booking treatment berikutnya.')
+          : null;
+
+        appEl.innerHTML =
+          '<section class="header-card">' +
+            '<div class="brand-row">' +
+              '<span class="clinic-pill">' + escapeHtml(data.clinicName) + '</span>' +
+              '<span class="cycle-pill">Siklus ke-' + s.currentCycle + '</span>' +
+            '</div>' +
+            '<h1>Halo, ' + escapeHtml(data.customerGreeting) + '</h1>' +
+            '<p class="subtitle">Kartu Loyalty Digital &amp; Roadmap Diskon Treatment</p>' +
+            '<div class="progress-header">' +
+              '<span class="subtitle">Progress Siklus Saat Ini</span>' +
+              '<span class="progress-count">' + s.completedInCycle + ' / ' + s.cycleLength + '</span>' +
+            '</div>' +
+            '<div class="progress-track"><div class="progress-fill" style="width:' + pctWidth + '%"></div></div>' +
+            nextBannerHtml +
+          '</section>' +
+          '<div class="main-grid">' +
+            '<section class="card">' +
+              '<h2 class="section-title">Roadmap Diskon (Ke-4, Ke-8, Ke-12)</h2>' +
+              '<div class="roadmap-grid">' + roadmapHtml + '</div>' +
+              '<div class="pool-row">' +
+                '<span class="subtitle" style="width:100%;font-weight:600">Sisa Jatah Diskon Siklus Ini:</span>' +
+                poolHtml +
+              '</div>' +
+            '</section>' +
+            '<div class="stack">' +
+              '<section class="card">' +
+                '<h2 class="section-title">Info Diskon Ulang Tahun Anak</h2>' +
+                '<div class="info-row"><span>Bulan Ulang Tahun</span><strong>' + escapeHtml(s.birthdayDisplay || '-') + '</strong></div>' +
+                '<div class="info-row"><span>Syarat Minimal</span><strong>Treatment ke-4</strong></div>' +
+                '<div class="info-row"><span>Status Bulan Ini</span><strong>' +
+                  (s.birthdayEligible ? '🎉 Aktif (Diskon 30%)' : (s.birthdayDisplay === '-' ? '-' : 'Menunggu syarat')) +
+                '</strong></div>' +
+              '</section>' +
+              '<section class="card">' +
+                '<h2 class="section-title">Riwayat Treatment Selesai (' + data.history.length + ')</h2>' +
+                '<div class="history-list">' + historyHtml + '</div>' +
+              '</section>' +
+            '</div>' +
+          '</div>' +
+          (waHref
+            ? '<div class="sticky-bottom-bar"><a class="cta-btn" href="' + waHref + '" target="_blank" rel="noopener noreferrer">Booking Treatment via WhatsApp</a></div>'
+            : '');
+      }
+
+      async function load() {
+        const route = parseRoute();
+        if (!route.phone) {
+          renderLookupForm();
+          return;
+        }
+        const endpoint = route.tenantSlug
+          ? '/api/public/loyalty/' + encodeURIComponent(route.tenantSlug) + '/' + encodeURIComponent(route.phone)
+          : '/api/public/loyalty/' + encodeURIComponent(route.phone);
+        try {
+          const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+          const body = await res.json().catch(function () { return {}; });
+          if (!res.ok || !body.success) {
+            if (res.status === 503) {
+              renderError('Layanan Sedang Sibuk', body.message || 'Data sedang tidak tersedia, silakan coba beberapa saat lagi.', true);
+            } else if (res.status === 400) {
+              renderLookupForm(body.message || 'Format nomor WhatsApp tidak valid.');
+            } else {
+              renderError('Data Tidak Ditemukan', body.message || 'Nomor belum terdaftar di riwayat treatment.', false);
+            }
+            return;
+          }
+          renderData(body.data);
+        } catch (err) {
+          renderError('Koneksi Bermasalah', 'Tidak dapat memuat data loyalty saat ini. Silakan coba lagi.', true);
+        }
+      }
+
+      load();
+    })();
+  </script>
+</body>
+</html>

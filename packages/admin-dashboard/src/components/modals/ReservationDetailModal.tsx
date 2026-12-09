@@ -37,6 +37,7 @@ import { extractBabiesFromRawText } from '../../utils/reservationBabies';
 import { resolveReservationAddress } from '../../utils/reservationAddress';
 import { resolveChildAgeRows, momGestationalBadge } from '../../utils/clinicalAge';
 import { generateReservationInvoiceText } from '../../utils/paymentInvoiceFormatter';
+import { buildLoyaltyTrackingUrl } from '../../utils/loyaltyUrl';
 import { Reservation } from '../../types';
 import { CreateReservationModal } from '../calendar/CreateReservationModal';
 import { AddressBookDrawer } from '../customer/AddressBookDrawer';
@@ -421,9 +422,11 @@ export const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
 
   const handleCopyInvoice = async () => {
     try {
+      const loyaltyUrl = buildLoyaltyTrackingUrl((displayReservation.customer as any)?.phone);
       const text = generateReservationInvoiceText({
         reservation,
         customer: displayReservation.customer as any,
+        loyaltyTrackingUrl: loyaltyUrl,
       });
       await navigator.clipboard.writeText(text);
       setCopiedInvoice(true);

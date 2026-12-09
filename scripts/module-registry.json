@@ -1099,6 +1099,39 @@
         "src/utils/sse-lifecycle.ts"
       ],
       "test": "tests/unit/sse-lifecycle.test.ts"
+    },
+    {
+      "id": "loyalty.calculator",
+      "title": "Kalkulator domain murni Loyalty Program",
+      "description": "Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment.",
+      "canonical": "src/domain/loyalty-calculator.ts",
+      "exports": [
+        "computeLoyaltyState",
+        "calculateLoyaltyDiscountAmount",
+        "normalizeLoyaltyPhone"
+      ],
+      "forbiddenDeclarations": [
+        "computeLoyaltyState",
+        "calculateLoyaltyDiscountAmount"
+      ],
+      "allowedFiles": [
+        "src/domain/loyalty-calculator.ts"
+      ],
+      "test": "tests/unit/loyalty-calculator.test.ts"
+    },
+    {
+      "id": "loyalty.service",
+      "title": "Service Layer & Ledger Loyalty Program",
+      "description": "Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty.",
+      "canonical": "src/services/loyalty.service.ts",
+      "exports": [
+        "loyaltyService"
+      ],
+      "forbiddenDeclarations": [],
+      "allowedFiles": [
+        "src/services/loyalty.service.ts"
+      ],
+      "test": "tests/unit/loyalty-service.test.ts"
     }
   ]
 }

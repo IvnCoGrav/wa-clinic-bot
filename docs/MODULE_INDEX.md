@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **56 modul**.
+Total kapabilitas terdaftar: **58 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -40,6 +40,8 @@ Total kapabilitas terdaftar: **56 modul**.
 | `location.trust_verification` | **Verifikasi lapangan lokasi (field_verified)**<br>Kontrak derivasi field_verified dari bukti GPS lapangan nyata (foto + GPS segar/valid + rumah sama) dan riwayat verifikasi. | [`src/domain/location-trust.ts`](../src/domain/location-trust.ts) | `deriveFieldVerification`, `hasFieldVerifiedGpsHistory` | [`staff-task-location-precedence.test.ts`](../tests/unit/staff-task-location-precedence.test.ts) |
 | `log.date_key` | **Kunci tanggal nama file log harian**<br>Menghasilkan tanggal YYYY-MM-DD dari komponen lokal server untuk penamaan file log harian (llm-*.jsonl, app-*.log). | [`src/utils/log-date.ts`](../src/utils/log-date.ts) | `getLogDateString` | [`log-date.test.ts`](../tests/unit/log-date.test.ts) |
 | `log.staff_rejection` | **Logging penolakan bisnis rute staf**<br>Logging terstruktur ke console.warn untuk penolakan bisnis (HTTP 400) rute staf agar otomatis diserap ke logs/app-YYYY-MM-DD.log. | [`src/utils/staff-rejection-log.ts`](../src/utils/staff-rejection-log.ts) | `logStaffRejection` | [`staff-rejection-log.test.ts`](../tests/unit/staff-rejection-log.test.ts) |
+| `loyalty.calculator` | **Kalkulator domain murni Loyalty Program**<br>Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment. | [`src/domain/loyalty-calculator.ts`](../src/domain/loyalty-calculator.ts) | `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`, `normalizeLoyaltyPhone` | [`loyalty-calculator.test.ts`](../tests/unit/loyalty-calculator.test.ts) |
+| `loyalty.service` | **Service Layer & Ledger Loyalty Program**<br>Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty. | [`src/services/loyalty.service.ts`](../src/services/loyalty.service.ts) | `loyaltyService` | [`loyalty-service.test.ts`](../tests/unit/loyalty-service.test.ts) |
 | `migration.staging` | **Akses data staging migrasi & FAQ**<br>Query tenant-scoped untuk antrean staging migrasi legacy, LTV customer, serta staging FAQ medis/umum (termasuk batch chunk anti N+1). | [`src/services/migration-staging.service.ts`](../src/services/migration-staging.service.ts) | `listLegacyStaging`, `listLegacyStagingByStatus`, `updateLegacyStagingStatus`, `bulkApproveStagingPurchases`, `countTenantConversations`, `clearPendingFaqStaging`, `deleteAllFaqStaging`, `listFaqStaging`, `reviewMedicalFaqStaging`, `reviewGeneralFaqStaging` | [`migration-staging.test.ts`](../tests/unit/migration-staging.test.ts) |
 | `phone.normalize` | **Normalisasi nomor telepon Indonesia**<br>Normalisasi nomor HP format Indonesia (08x, +628x, 628x) ke format 628x standar atau E164. | [`src/utils/phone-normalizer.ts`](../src/utils/phone-normalizer.ts) | `normalizePhoneID`, `normalizePhoneToE164` | [`security-and-parsing-helpers.test.ts`](../tests/unit/security-and-parsing-helpers.test.ts) |
 | `pii.mask_phone` | **Masking nomor telepon (PII)**<br>Menyensor nomor HP untuk log internal, audit trail, dan tampilan staf. | [`src/utils/pii-masker.ts`](../src/utils/pii-masker.ts) | `maskPhoneNumber`, `maskPhoneInText`, `maskPhoneWithTenantSuffix` | [`staff-chat-pii-masker.test.ts`](../tests/unit/staff-chat-pii-masker.test.ts) |
@@ -330,6 +332,24 @@ Total kapabilitas terdaftar: **56 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `logStaffRejection`
 - **File yang Diizinkan:** `src/utils/staff-rejection-log.ts`
 - **File Test:** [`tests/unit/staff-rejection-log.test.ts`](../tests/unit/staff-rejection-log.test.ts)
+
+### `loyalty.calculator` — Kalkulator domain murni Loyalty Program
+
+- **Deskripsi:** Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment.
+- **File Kanonis:** [`src/domain/loyalty-calculator.ts`](../src/domain/loyalty-calculator.ts)
+- **Ekspor Kanonis:** `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`, `normalizeLoyaltyPhone`
+- **Simbol Terlarang di Luar Kanonis:** `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`
+- **File yang Diizinkan:** `src/domain/loyalty-calculator.ts`
+- **File Test:** [`tests/unit/loyalty-calculator.test.ts`](../tests/unit/loyalty-calculator.test.ts)
+
+### `loyalty.service` — Service Layer & Ledger Loyalty Program
+
+- **Deskripsi:** Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty.
+- **File Kanonis:** [`src/services/loyalty.service.ts`](../src/services/loyalty.service.ts)
+- **Ekspor Kanonis:** `loyaltyService`
+- **Simbol Terlarang di Luar Kanonis:** 
+- **File yang Diizinkan:** `src/services/loyalty.service.ts`
+- **File Test:** [`tests/unit/loyalty-service.test.ts`](../tests/unit/loyalty-service.test.ts)
 
 ### `migration.staging` — Akses data staging migrasi & FAQ
 
