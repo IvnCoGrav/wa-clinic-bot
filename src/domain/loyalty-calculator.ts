@@ -137,7 +137,9 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
   );
 
   const usedInCycle: Array<{ treatmentNumber: number; discountPct: number; redemptionType: string }> = [];
+  const redeemedStepNumbers = new Set<number>();
   for (const r of activeInCycle) {
+    redeemedStepNumbers.add(r.treatmentNumber);
     usedInCycle.push({
       treatmentNumber: r.treatmentNumber,
       discountPct: r.discountPct,
@@ -146,6 +148,23 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
     const idx = remainingPool.indexOf(r.discountPct);
     if (idx !== -1) {
       remainingPool.splice(idx, 1);
+    }
+  }
+
+  // Milestone yang sudah terlewati (step <= completedInCycle) dianggap jatahnya
+  // sudah terpakai/lewat bila jumlah milestone terlewati melebihi jumlah
+  // redemption eksplisit (misal histori lama sebelum fitur rilis / offset kartu).
+  const passedMilestones = sortedMilestones.filter((m) => m.treatmentNumber <= completedInCycle);
+  const explicitCount = activeInCycle.filter((r) => r.treatmentNumber <= completedInCycle).length;
+  let implicitToConsume = Math.max(0, passedMilestones.length - explicitCount);
+  for (const m of passedMilestones) {
+    if (implicitToConsume <= 0) break;
+    if (!redeemedStepNumbers.has(m.treatmentNumber)) {
+      const idx = remainingPool.indexOf(m.discountPct);
+      if (idx !== -1) {
+        remainingPool.splice(idx, 1);
+      }
+      implicitToConsume--;
     }
   }
 
