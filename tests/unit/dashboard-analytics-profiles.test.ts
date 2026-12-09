@@ -139,8 +139,8 @@ describe('Dashboard Analytics Profiles & Chart Series Helpers (Fase 3)', () => {
       expect(keys.lastMonth).toBe('lastMonthRevenue');
       expect(keys.baseline).toBe('avg6mRevenue');
       expect(keys.unitLabel).toBe('Rp');
-      expect(keys.axisTick(1500000)).toBe('1500k');
-      expect(keys.axisTick(200000)).toBe('200k');
+      expect(keys.axisTick(1500000)).toBe('Rp 1,5 jt');
+      expect(keys.axisTick(200000)).toBe('Rp 200 rb');
     });
 
     it('mengembalikan key dan formatter yang tepat untuk mode bookings', () => {

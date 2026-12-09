@@ -279,7 +279,7 @@ export const FinancialAnalytics: React.FC = () => {
   });
 
   const [baselineMonths, setBaselineMonths] = useState<3 | 6 | 12 | 'auto'>('auto');
-  const [metricType, setMetricType] = useState<DailyMetricType>('bookings');
+  const [metricType, setMetricType] = useState<DailyMetricType>('revenue');
   const dailyKeys = useMemo(() => resolveDailyComparisonKeys(metricType), [metricType]);
   const profiles = useMemo(() => mapAnalyticsProfiles(data?.baselineProfiles), [data?.baselineProfiles]);
 
@@ -327,7 +327,11 @@ export const FinancialAnalytics: React.FC = () => {
   };
 
   // Series visibility toggles for cumulative chart (Q6)
-  const { visible: cumulativeVisible, toggle: toggleCumulativeSeries } = useChartSeriesToggles(
+  const {
+    visible: cumulativeVisible,
+    toggle: toggleCumulativeSeries,
+    setAll: setCumulativeAll,
+  } = useChartSeriesToggles(
     'fin-analytics:cumulative-series',
     { total: true, new: false, repeat: false, last: true, avg: true, forecast: true, targetPace: true }
   );
@@ -344,10 +348,20 @@ export const FinancialAnalytics: React.FC = () => {
   const asOfDay = data?.asOfDay ?? data?.forecastSummary?.asOfDay ?? 0;
   const daysInMonth = data?.daysInMonth ?? (asOfDay + (data?.forecastSummary?.daysRemaining ?? 0) || 0);
   const monthPosition = data?.monthPosition;
-  // Toggle "Total" tidak berefek saat breakdown aktif (area total memang
-  // disembunyikan agar stack baru+repeat = total). Jadikan disabled, bukan
-  // tombol yang tampak aktif tapi tidak mengubah apa pun.
+  // Toggle "Total" dulu tampak aktif tapi tidak bisa diklik saat breakdown
+  // menyala (klik = tidak ada efek). Sekarang klik "Total" mengembalikan
+  // grafik ke mode total: matikan Pasien Baru & Repeat sekaligus.
   const breakdownActive = Boolean(cumulativeVisible.new || cumulativeVisible.repeat);
+  const handleCumulativeToggle = useCallback(
+    (key: string) => {
+      if (key === 'total' && breakdownActive) {
+        setCumulativeAll({ total: true, new: false, repeat: false });
+        return;
+      }
+      toggleCumulativeSeries(key);
+    },
+    [breakdownActive, setCumulativeAll, toggleCumulativeSeries]
+  );
 
   const currentMonthLabel = data?.monthName
     ? `${capitalizeMonthName(data.monthName)} ${selectedYear}`
@@ -414,9 +428,6 @@ export const FinancialAnalytics: React.FC = () => {
         label: `${currentMonthLabel} (Total)`,
         color: chartTheme.accent,
         shape: 'area',
-        disabled: breakdownActive,
-        disabledReason:
-          'Total disembunyikan saat breakdown Pasien Baru/Repeat aktif — jumlah kedua area sudah sama dengan total.',
       },
       {
         key: 'new',
@@ -442,7 +453,7 @@ export const FinancialAnalytics: React.FC = () => {
       {
         key: 'avg',
         label: data?.baseline
-          ? `Rata-rata ${data.baseline.monthsUsed} Bln`
+          ? baselineLabel
           : 'Rata-rata Historis',
         color: 'rgb(var(--c-warning))',
         shape: 'line',
@@ -470,7 +481,9 @@ export const FinancialAnalytics: React.FC = () => {
             ? 'Bulan sudah mencapai hari terakhir — tidak ada sisa hari untuk diproyeksikan'
             : 'Proyeksi belum tersedia',
       },
-      ...(data?.target?.monthlyRevenueTarget
+      // Target pace hanya bermakna untuk metrik rupiah; grafik reservasi tidak
+      // merender garis ini, jadi tombolnya tidak boleh muncul di mode PAX.
+      ...(data?.target?.monthlyRevenueTarget && metricType === 'revenue'
         ? [
             {
               key: 'targetPace',
@@ -485,10 +498,11 @@ export const FinancialAnalytics: React.FC = () => {
     [
       currentMonthLabel,
       prevMonthLabel,
+      baselineLabel,
       baselineAvailable,
       data?.baseline,
       data?.target,
-      breakdownActive,
+      metricType,
       isForecastAvailable,
       monthPosition,
       asOfDay,
@@ -809,14 +823,22 @@ export const FinancialAnalytics: React.FC = () => {
               <span className="text-ink-2">Terjadwal sisa bulan</span>
               <span className="font-semibold text-info">{formatRupiah(kpi.scheduledRevenue)}</span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-ink-2">Total bulan (realisasi + terjadwal)</span>
-              <span className="font-bold text-ink">{formatRupiah(kpi.totalRevenue)}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-ink-2"
+                title="Realisasi s/d hari ini + reservasi yang sudah terjadwal; belum termasuk proyeksi sisa hari"
+              >
+                Tercatat (+ terjadwal)
+              </span>
+              <span className="font-bold text-ink whitespace-nowrap">{formatRupiah(kpi.totalRevenue)}</span>
             </div>
             <div className="flex items-center justify-between pt-1 border-t border-divider/60">
               <span className="text-accent font-bold">✓ Lunas: {formatRupiah(kpi.realizedLunasRevenue)}</span>
               <span className="text-warning font-semibold">Tagih: {formatRupiah(kpi.realizedPendingRevenue)}</span>
             </div>
+            <p className="text-[10px] text-ink-3 pt-1">
+              Belum termasuk proyeksi sisa hari (lihat blok Target &amp; Proyeksi).
+            </p>
           </div>
         </div>
 
@@ -903,10 +925,10 @@ export const FinancialAnalytics: React.FC = () => {
             </div>
             <div>
               <h2 className="text-sm font-bold text-ink flex items-center gap-2">
-                <span>Target Bulanan &amp; Proyeksi Risiko ({data?.monthName} {selectedYear})</span>
+                <span>Target Bulanan &amp; Proyeksi Risiko ({currentMonthLabel})</span>
               </h2>
               <p className="text-[11px] text-ink-3">
-                Monitoring laju harian vs target omset serta skenario probabilistik pembatalan.
+                Realisasi berjalan vs target omset, proyeksi tutup bulan, dan skenario risiko pembatalan.
               </p>
             </div>
           </div>
@@ -994,21 +1016,97 @@ export const FinancialAnalytics: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="p-3 rounded-xl bg-fill-1 border border-divider text-xs text-ink-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <span>
-              Target bulanan belum ditetapkan. Atur target omset &amp; jumlah reservasi untuk memantau gap dan laju pace harian secara otomatis.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setTargetRevenueInput('');
-                setTargetBookingInput('');
-                setIsTargetModalOpen(true);
-              }}
-              className="px-3 py-1.5 rounded-lg bg-accent text-accent-ink font-bold text-xs shrink-0 self-start sm:self-auto cursor-pointer"
-            >
-              Tetapkan Target Sekarang
-            </button>
+          <div className="space-y-3">
+            {/* Target belum diatur, tetapi proyeksi tutup bulan tetap dihitung
+                dari baseline+pace. Dulu seluruh angka proyeksi disembunyikan
+                di kondisi ini sehingga angkanya hilang tanpa penjelasan. */}
+            <div className="p-3 rounded-xl bg-fill-1 border border-divider text-xs text-ink-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span>
+                Target bulanan belum ditetapkan, jadi kolom capaian target tidak bisa dihitung. Proyeksi
+                tutup bulan di bawah tetap memakai baseline historis + pace bulan berjalan.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTargetRevenueInput('');
+                  setTargetBookingInput('');
+                  setIsTargetModalOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-accent text-accent-ink font-bold text-xs shrink-0 self-start sm:self-auto cursor-pointer"
+              >
+                Tetapkan Target Sekarang
+              </button>
+            </div>
+
+            {isForecastAvailable && data?.forecastSummary ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* Kolom 1: Proyeksi Tutup Bulan */}
+                <div className="p-3 rounded-xl bg-fill-1 border border-divider space-y-1">
+                  <span className="text-[11px] font-bold text-ink-2 uppercase tracking-wider">
+                    Proyeksi Tutup Bulan
+                  </span>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-lg font-black text-accent">
+                      {formatRupiah(data.forecastSummary.projectedEndRevenue ?? 0)}
+                    </span>
+                    <span className="text-xs text-ink-3 font-medium">
+                      ± {Math.round(data.forecastSummary.projectedEndBookings ?? 0)} reservasi
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-ink-2">
+                    Realisasi <b className="text-ink">{formatRupiah(realizedRevenue)}</b> s/d Tgl{' '}
+                    {data.forecastSummary.asOfDay} · sisa{' '}
+                    <span className="font-semibold text-ink">
+                      {data.forecastSummary.daysRemaining} hari
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-ink-3">
+                    Basis baseline {data.baseline?.monthsUsed ?? 0} bulan × pace{' '}
+                    {(data.forecastSummary.pacingFactor ?? 0).toFixed(2)}×
+                  </p>
+                </div>
+
+                {/* Kolom 2: Skenario Risk-Adjusted */}
+                <div className="p-3 rounded-xl bg-fill-1 border border-divider space-y-1">
+                  <span className="text-[11px] font-bold text-ink-2 uppercase tracking-wider">
+                    Proyeksi Berbasis Risiko
+                  </span>
+                  <div className="space-y-1 text-xs pt-0.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink-2">
+                        Konservatif ({data.forecastSummary.cancellationRate ?? 0}% batal historis):
+                      </span>
+                      <span className="font-bold text-ink">
+                        {data.forecastSummary.conservativeRevenue
+                          ? formatRupiah(data.forecastSummary.conservativeRevenue)
+                          : '-'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink-2">Base (Pacing Normal):</span>
+                      <span className="font-bold text-accent">
+                        {data.forecastSummary.baseRevenue
+                          ? formatRupiah(data.forecastSummary.baseRevenue)
+                          : '-'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink-2">Optimis (+5% pace):</span>
+                      <span className="font-bold text-success">
+                        {data.forecastSummary.optimisticRevenue
+                          ? formatRupiah(data.forecastSummary.optimisticRevenue)
+                          : '-'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-ink-3 px-1">
+                Proyeksi tutup bulan belum bisa dihitung untuk periode ini (baseline historis belum
+                mencukupi atau bulan belum berjalan).
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -1041,7 +1139,12 @@ export const FinancialAnalytics: React.FC = () => {
             </p>
             {chartMode === 'cumulative' && (
               <p className="text-[11px] text-ink-3 mt-1">
-                {describeForecastMethod(data?.forecastSummary?.method, data?.forecastSummary?.pacingFactor)}
+                {describeForecastMethod(
+                  data?.forecastSummary?.method,
+                  metricType === 'revenue'
+                    ? data?.forecastSummary?.pacingFactor
+                    : data?.forecastSummary?.pacingFactorBookings
+                )}
                 {monthPosition === 'current' && isForecastAvailable && (
                   <>
                     {' '}· Data realisasi s/d Tgl {asOfDay} · sisa {data?.forecastSummary?.daysRemaining ?? 0} hari
@@ -1065,7 +1168,11 @@ export const FinancialAnalytics: React.FC = () => {
                     : 'text-ink-2 hover:text-ink'
                 }`}
               >
-                Akumulasi MTD
+                {monthPosition === 'past'
+                  ? 'Akumulasi Penuh'
+                  : monthPosition === 'future'
+                  ? 'Belum Berjalan'
+                  : 'Akumulasi MTD'}
               </button>
               <button
                 type="button"
@@ -1140,6 +1247,56 @@ export const FinancialAnalytics: React.FC = () => {
           </div>
         </div>
 
+        {/* Ringkasan proyeksi: angka tutup bulan harus terlihat tanpa membuka tooltip. */}
+        {chartMode === 'cumulative' &&
+          monthPosition === 'current' &&
+          isForecastAvailable &&
+          data?.forecastSummary && (
+            <div
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-fill-1 border border-divider px-3 py-2 text-xs"
+              aria-label="Ringkasan proyeksi akhir bulan"
+            >
+              <span className="font-bold text-ink">Proyeksi tutup bulan</span>
+              <span className="text-accent font-bold">
+                {metricType === 'revenue'
+                  ? formatCompactRupiah(data.forecastSummary.projectedEndRevenue ?? 0)
+                  : `${Math.round(data.forecastSummary.projectedEndBookings ?? 0)} reservasi`}
+              </span>
+              {metricType === 'revenue' ? (
+                <>
+                  <span className="text-ink-2">
+                    Konservatif{' '}
+                    <b className="text-ink">
+                      {formatCompactRupiah(data.forecastSummary.conservativeRevenue ?? 0)}
+                    </b>
+                  </span>
+                  <span className="text-ink-2">
+                    Optimis{' '}
+                    <b className="text-ink">
+                      {formatCompactRupiah(data.forecastSummary.optimisticRevenue ?? 0)}
+                    </b>
+                  </span>
+                </>
+              ) : (
+                <span className="text-ink-2">
+                  Realisasi <b className="text-ink">{Math.round(data.forecastSummary.bookingsToDate ?? 0)}</b>
+                  {' + '}terjadwal <b className="text-ink">{data.kpi?.scheduledBookings ?? 0}</b> reservasi
+                </span>
+              )}
+              <span className="text-ink-3">
+                dasar: baseline {data.baseline?.monthsUsed ?? 0} bln × pace{' '}
+                {(metricType === 'revenue'
+                  ? data.forecastSummary.pacingFactor
+                  : data.forecastSummary.pacingFactorBookings
+                )?.toFixed(2) ?? '—'}
+                ×
+                {metricType === 'revenue'
+                  ? ` · batal historis ${data.forecastSummary.cancellationRate ?? 0}%`
+                  : ' · skenario risiko hanya untuk metrik rupiah'}
+              </span>
+            </div>
+          )}
+
         {/* Chart Rendering: Cumulative vs Daily */}
         {chartMode === 'cumulative' ? (
           <CumulativeTrendChart
@@ -1147,12 +1304,13 @@ export const FinancialAnalytics: React.FC = () => {
             metricType={metricType}
             visible={cumulativeVisible}
             toggleItems={cumulativeToggleItems}
-            onToggle={toggleCumulativeSeries}
+            onToggle={handleCumulativeToggle}
             labels={chartLabels}
             baselineAvailable={baselineAvailable}
             monthsUsed={data?.baseline?.monthsUsed ?? 0}
             monthsRequested={data?.baseline?.monthsRequested ?? 0}
             forecastSummary={data?.forecastSummary}
+            scheduledBookings={data?.kpi?.scheduledBookings ?? 0}
           />
         ) : (
           <div className="space-y-4">
@@ -1179,6 +1337,7 @@ export const FinancialAnalytics: React.FC = () => {
                     tickLine={false}
                     stroke={chartTheme.axis.stroke}
                     fontSize={11}
+                    width={72}
                     tickFormatter={dailyKeys.axisTick}
                   />
                   <Tooltip

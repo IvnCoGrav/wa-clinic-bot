@@ -4,6 +4,24 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-09 - Fix: Audit UI Blok Akumulasi MTD & Proyeksi (Live Des 2026)
+
+- **Konteks:** audit lanjutan di `app.kalababyspa.online/admin/financial-analytics` (Desember 2026, asOfDay 9) menemukan tombol/angka yang masih tidak sinkron: kartu target menyembunyikan seluruh angka proyeksi saat target belum diatur, toggle "Total" tampak aktif tetapi tidak berefek, label metrik tidak sesuai seri, dan lebar halaman meluber 284px di viewport 1440.
+- **Perbaikan UI:**
+  1. **Proyeksi tidak lagi hilang saat target kosong:** blok "Target Bulanan & Proyeksi Risiko" kini tetap menampilkan Proyeksi Tutup Bulan + skenario konservatif/base/optimis (basis baseline × pace), dengan banner terpisah yang menjelaskan bahwa capaian target belum bisa dihitung.
+  2. **Toggle "Total" berfungsi:** klik "Total" saat breakdown aktif mengembalikan grafik ke mode total (mematikan Pasien Baru & Repeat) alih-alih menjadi tombol disabled tanpa umpan balik.
+  3. **Target Pace hanya di metrik rupiah:** item toggle tidak lagi muncul pada mode Reservasi (Pax) karena garisnya memang tidak dirender.
+  4. **Label metrik jujur:** "Nilai Booking (Rp)"/"Treatment (Pax)" → "Nilai (Rp)"/"Reservasi (Pax)"; tooltip & catatan kaki memakai satuan "reservasi".
+  5. **Metrik default = rupiah:** halaman tidak lagi terbuka di mode PAX sehingga KPI rupiah dan grafik PAX tidak lagi tampak bertentangan.
+  6. **Pace per metrik:** `ForecastSummaryDto.pacingFactorBookings` baru (dihitung dari `actualBookings ÷ baselineBookings`); catatan kaki, ringkasan, dan tooltip tidak lagi memakai pace rupiah untuk proyeksi jumlah reservasi.
+  7. **KPI "Total bulan" diperjelas:** label menjadi "Tercatat (+ terjadwal)" + catatan bahwa angka belum termasuk proyeksi sisa hari.
+  8. **Judul dinamis:** "Target Bulanan & Proyeksi Risiko (Desember 2026)" memakai nama bulan terkapitalisasi.
+- **Perbaikan layout & sumbu (seluruh grafik halaman):**
+  1. **Overflow horizontal 284px** di `/financial-analytics` diperbaiki dengan `min-w-0` pada kolom konten `Layout.tsx` (akar masalah: flex item tidak boleh menyusut di bawah lebar tabel).
+  2. Sumbu Y grafik akumulasi, harian, pertumbuhan bulanan, dan profil tanggal diberi lebar tetap + formatter rupiah ringkas agar label tidak terpotong ("Rp 16,5 jt", bukan "1000k").
+  3. Label garis rata-rata di grafik Growth digambar setelah `<Bar>` dan diposisikan `insideTopLeft` agar tidak tertutup batang.
+- **Pengujian:** `tests/unit/daily-baseline-cumulative.test.ts` +1 kasus (`pacingFactorBookings` terpisah dari pace rupiah); ekspektasi formatter sumbu di `dashboard-analytics-profiles.test.ts` diselaraskan ke format rupiah ringkas. Backend & dashboard typecheck hijau, build dashboard hijau, 54 test analytics hijau, `check:ui-reuse` 0 pelanggaran baru, `check:architecture` 58 (baseline, 0 baru).
+
 #### 2026-12-08 - Fix: Kontrak Angka & Tombol Transaksi/Pendapatan (Lanjutan #378, P0+P1)
 
 - **Konteks:** Audit marketing & business development menemukan tiga angka "omset" berbeda di satu layar tanpa penjelasan (KPI = realisasi + jadwal masa depan, kurva = realisasi s/d hari ini, proyeksi = estimasi), serta tombol/legenda blok "Akumulasi MTD & Proyeksi" yang tidak mencerminkan logika render. Perbaikan ini menyatukan definisi tanpa mengubah skema DB.
