@@ -341,7 +341,16 @@ class LoyaltyService {
 
       const cleanTreatmentName = (detail?: string | null, category?: string | null) => {
         const rawName = detail?.trim() || `Treatment ${category || 'Homecare'}`;
-        return rawName.replace(/\s*\[Total\s+\d+\s*m(?:nt|enit)?\]\s*$/i, '').trim() || rawName;
+        const withoutDuration = rawName
+          .replace(/\s*\[Total\s*\d+m.*?\]/gi, '')
+          .replace(/\s*\[\s*\d+\s*m(?:\s*Addon)?\s*\]/gi, '')
+          .replace(/\s*\(\s*\d+\s*(?:menit|mins?|m)\s*\)/gi, '')
+          .trim();
+        const cleanedSegments = withoutDuration
+          .split(/\s+\+\s+/)
+          .map((seg) => seg.replace(/\s*\([^)]*$/g, '').trim())
+          .filter(Boolean);
+        return cleanedSegments.join(' + ') || rawName;
       };
 
       const upcomingReservation = upcomingRow
