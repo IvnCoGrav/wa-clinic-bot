@@ -137,7 +137,7 @@
 
     .confetti-piece {
       position: fixed;
-      bottom: 18%;
+      top: -18px;
       width: 8px;
       height: 12px;
       border-radius: 2px;
@@ -145,31 +145,20 @@
       will-change: transform, opacity;
     }
 
-    @keyframes confettiLeft {
+    @keyframes confettiRain {
       0% {
-        opacity: 1;
-        transform: translate(0, 0) rotate(0deg) scale(0.9);
+        opacity: 0;
+        transform: translate3d(0, -10px, 0) rotate(0deg);
       }
-      25% {
-        opacity: 1;
+      12% {
+        opacity: 0.95;
+      }
+      85% {
+        opacity: 0.9;
       }
       100% {
         opacity: 0;
-        transform: translate(var(--tx, 140px), var(--ty, -320px)) rotate(var(--rot, 540deg)) scale(0.75);
-      }
-    }
-
-    @keyframes confettiRight {
-      0% {
-        opacity: 1;
-        transform: translate(0, 0) rotate(0deg) scale(0.9);
-      }
-      25% {
-        opacity: 1;
-      }
-      100% {
-        opacity: 0;
-        transform: translate(var(--tx, -140px), var(--ty, -320px)) rotate(var(--rot, -540deg)) scale(0.75);
+        transform: translate3d(var(--drift, 24px), 105vh, 0) rotate(var(--rot, 540deg));
       }
     }
 
@@ -684,44 +673,54 @@
         });
 
         if (s.birthdayEligible) {
-          launchBirthdayConfetti();
+          startBirthdayConfettiRain();
         }
       }
 
-      function launchBirthdayConfetti() {
-        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-        const layer = document.createElement('div');
-        layer.className = 'confetti-layer';
-        const colors = ['#FFBE9C', '#A8461F', '#FFD9C4', '#0F7A40', '#F59E0B', '#FB7185'];
-        const countPerSide = 14;
+      let confettiTimer = null;
 
-        for (let i = 0; i < countPerSide * 2; i++) {
-          const isLeft = i < countPerSide;
+      function spawnConfettiWave(layer) {
+        if (document.hidden) return;
+        const colors = ['#FFBE9C', '#A8461F', '#FFD9C4', '#0F7A40', '#F59E0B', '#FB7185'];
+        const count = 16;
+
+        for (let i = 0; i < count; i++) {
           const piece = document.createElement('span');
           piece.className = 'confetti-piece';
           piece.style.background = colors[i % colors.length];
-          if (isLeft) {
-            piece.style.left = (2 + (i % 4) * 4) + '%';
-          } else {
-            piece.style.right = (2 + (i % 4) * 4) + '%';
-          }
-          piece.style.bottom = (10 + (i % 5) * 8) + '%';
-          const tx = (isLeft ? 1 : -1) * (80 + Math.round(Math.random() * 140));
-          const ty = -(180 + Math.round(Math.random() * 220));
-          const rot = (isLeft ? 1 : -1) * (320 + Math.round(Math.random() * 360));
-          const delay = (Math.random() * 0.35).toFixed(2) + 's';
-          const dur = (1.6 + Math.random() * 0.8).toFixed(2) + 's';
-          piece.style.setProperty('--tx', tx + 'px');
-          piece.style.setProperty('--ty', ty + 'px');
-          piece.style.setProperty('--rot', rot + 'deg');
-          piece.style.animation = (isLeft ? 'confettiLeft' : 'confettiRight') + ' ' + dur + ' cubic-bezier(0.16, 1, 0.3, 1) ' + delay + ' forwards';
-          layer.appendChild(piece);
-        }
+          piece.style.left = Math.round(Math.random() * 96 + 2) + '%';
+          piece.style.width = (6 + (i % 3) * 2) + 'px';
+          piece.style.height = (9 + (i % 3) * 3) + 'px';
 
-        document.body.appendChild(layer);
-        setTimeout(function () {
-          if (layer.parentNode) layer.parentNode.removeChild(layer);
-        }, 2800);
+          const drift = Math.round((Math.random() - 0.5) * 90);
+          const rot = (Math.random() > 0.5 ? 1 : -1) * (360 + Math.round(Math.random() * 360));
+          const delay = (Math.random() * 0.6).toFixed(2) + 's';
+          const dur = (2.4 + Math.random() * 0.8).toFixed(2) + 's';
+
+          piece.style.setProperty('--drift', drift + 'px');
+          piece.style.setProperty('--rot', rot + 'deg');
+          piece.style.animation = 'confettiRain ' + dur + ' linear ' + delay + ' forwards';
+          layer.appendChild(piece);
+
+          setTimeout(function () {
+            if (piece.parentNode) piece.parentNode.removeChild(piece);
+          }, 3900);
+        }
+      }
+
+      function startBirthdayConfettiRain() {
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        let layer = document.querySelector('.confetti-layer');
+        if (!layer) {
+          layer = document.createElement('div');
+          layer.className = 'confetti-layer';
+          document.body.appendChild(layer);
+        }
+        if (confettiTimer) clearInterval(confettiTimer);
+        spawnConfettiWave(layer);
+        confettiTimer = setInterval(function () {
+          spawnConfettiWave(layer);
+        }, 3000);
       }
 
       async function load() {
