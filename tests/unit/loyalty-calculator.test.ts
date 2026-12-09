@@ -151,13 +151,26 @@ describe('[AG] loyalty-calculator (domain murni + adversarial)', () => {
     expect(withOfflineRedemption.nextTreatmentNumber).toBe(8);
     expect(withOfflineRedemption.nextDiscount?.discountPct).toBe(20);
 
-    // Jika kartu offline belum pernah pakai 10%, pool masih [10,20,30] -> ke-8 mendapat 10%
+    // Jika kartu offline belum pernah input redemption, milestone ke-4 yang sudah lewat tetap dianggap terpakai -> ke-8 mendapat 20%
     const withoutOfflineRedemption = computeLoyaltyState({
       completedCount: 2,
       offset: 5,
       config: ENABLED_CONFIG,
     });
-    expect(withoutOfflineRedemption.nextDiscount?.discountPct).toBe(10);
+    expect(withoutOfflineRedemption.nextDiscount?.discountPct).toBe(20);
+  });
+
+  it('histori lama tanpa LoyaltyRedemption: jika sudah 6 treatment selesai + ultah di ke-7, ke-4 dianggap lewat, ke-8 tidak diskon, ke-12 jadi 20%', () => {
+    const yanti = computeLoyaltyState({
+      completedCount: 6, // next ke-7
+      children: [{ id: 'c1', name: 'Lorenzo', birthDate: new Date('2025-12-04T00:00:00Z') }],
+      now: new Date('2026-12-09T03:00:00Z'),
+      config: ENABLED_CONFIG,
+    });
+    expect(yanti.nextTreatmentNumber).toBe(7);
+    expect(yanti.nextDiscount?.discountPct).toBe(30);
+    expect(yanti.roadmap.find((s) => s.stepNumber === 8)?.discountPct).toBeNull();
+    expect(yanti.roadmap.find((s) => s.stepNumber === 12)?.discountPct).toBe(20);
   });
 
   it('adversarial: VOIDED redemption dikembalikan ke remainingPool', () => {

@@ -235,7 +235,6 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      margin-top: 5px;
       font-size: 11px;
       font-weight: 600;
       padding: 2px 8px;
@@ -243,6 +242,15 @@
       background: var(--cream);
       color: var(--muted);
       border: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    .history-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      flex-shrink: 0;
     }
 
     .header-card {
@@ -718,16 +726,18 @@
                 ? '<span class="discount-tag">Diskon ' + item.loyaltyDiscountPct + '%</span>'
                 : '';
               const staff = item.staffName
-                ? '<div><span class="staff-pill">👩‍⚕️ ' + escapeHtml(item.staffName) + '</span></div>'
+                ? '<span class="staff-pill">👩‍⚕️ ' + escapeHtml(item.staffName) + '</span>'
+                : '';
+              const rightCol = (staff || disc)
+                ? '<div class="history-right">' + staff + disc + '</div>'
                 : '';
               return (
                 '<div class="history-item">' +
                   '<div style="min-width:0">' +
                     '<div class="history-title">' + escapeHtml(item.treatmentName) + '</div>' +
                     '<div class="history-date">' + escapeHtml(item.dateLabel) + '</div>' +
-                    staff +
                   '</div>' +
-                  disc +
+                  rightCol +
                 '</div>'
               );
             }).join('')
@@ -856,6 +866,7 @@
         launchSideBurst(layer);
         spawnConfettiWave(layer);
         confettiTimer = setInterval(function () {
+          launchSideBurst(layer);
           spawnConfettiWave(layer);
         }, 3000);
       }
