@@ -4,6 +4,24 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-09 - Fix: Audit UI Blok Akumulasi MTD & Proyeksi (Live Des 2026)
+
+- **Konteks:** audit lanjutan di `app.kalababyspa.online/admin/financial-analytics` (Desember 2026, asOfDay 9) menemukan tombol/angka yang masih tidak sinkron: kartu target menyembunyikan seluruh angka proyeksi saat target belum diatur, toggle "Total" tampak aktif tetapi tidak berefek, label metrik tidak sesuai seri, dan lebar halaman meluber 284px di viewport 1440.
+- **Perbaikan UI:**
+  1. **Proyeksi tidak lagi hilang saat target kosong:** blok "Target Bulanan & Proyeksi Risiko" kini tetap menampilkan Proyeksi Tutup Bulan + skenario konservatif/base/optimis (basis baseline × pace), dengan banner terpisah yang menjelaskan bahwa capaian target belum bisa dihitung.
+  2. **Toggle "Total" berfungsi:** klik "Total" saat breakdown aktif mengembalikan grafik ke mode total (mematikan Pasien Baru & Repeat) alih-alih menjadi tombol disabled tanpa umpan balik.
+  3. **Target Pace hanya di metrik rupiah:** item toggle tidak lagi muncul pada mode Reservasi (Pax) karena garisnya memang tidak dirender.
+  4. **Label metrik jujur:** "Nilai Booking (Rp)"/"Treatment (Pax)" → "Nilai (Rp)"/"Reservasi (Pax)"; tooltip & catatan kaki memakai satuan "reservasi".
+  5. **Metrik default = rupiah:** halaman tidak lagi terbuka di mode PAX sehingga KPI rupiah dan grafik PAX tidak lagi tampak bertentangan.
+  6. **Pace per metrik:** `ForecastSummaryDto.pacingFactorBookings` baru (dihitung dari `actualBookings ÷ baselineBookings`); catatan kaki, ringkasan, dan tooltip tidak lagi memakai pace rupiah untuk proyeksi jumlah reservasi.
+  7. **KPI "Total bulan" diperjelas:** label menjadi "Tercatat (+ terjadwal)" + catatan bahwa angka belum termasuk proyeksi sisa hari.
+  8. **Judul dinamis:** "Target Bulanan & Proyeksi Risiko (Desember 2026)" memakai nama bulan terkapitalisasi.
+- **Perbaikan layout & sumbu (seluruh grafik halaman):**
+  1. **Overflow horizontal 284px** di `/financial-analytics` diperbaiki dengan `min-w-0` pada kolom konten `Layout.tsx` (akar masalah: flex item tidak boleh menyusut di bawah lebar tabel).
+  2. Sumbu Y grafik akumulasi, harian, pertumbuhan bulanan, dan profil tanggal diberi lebar tetap + formatter rupiah ringkas agar label tidak terpotong ("Rp 16,5 jt", bukan "1000k").
+  3. Label garis rata-rata di grafik Growth digambar setelah `<Bar>` dan diposisikan `insideTopLeft` agar tidak tertutup batang.
+- **Pengujian:** `tests/unit/daily-baseline-cumulative.test.ts` +1 kasus (`pacingFactorBookings` terpisah dari pace rupiah); ekspektasi formatter sumbu di `dashboard-analytics-profiles.test.ts` diselaraskan ke format rupiah ringkas. Backend & dashboard typecheck hijau, build dashboard hijau, 54 test analytics hijau, `check:ui-reuse` 0 pelanggaran baru, `check:architecture` 58 (baseline, 0 baru).
+
 #### 2026-12-08 - Feat [AG]: Soft-Delete & Bubble Abu-Abu "Pesan Ini Telah Dihapus" di LiveChat (Customer & Admin)
 
 - **Konteks:** Admin sebelumnya tidak bisa menghapus pesan dari customer (`INBOUND`), catatan internal, maupun pesan non-WAHA di LiveChat; selain itu bubble `is_revoked` masih memakai latar `bg-fill-1` yang samar dengan teks `"Pesan ini telah ditarik"`, serta event `message.any` revoke dari WAHA belum tertangkap di webhook.
@@ -13,37 +31,25 @@ dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.
   3. **UI Bubble Abu-Abu, Teks Asli & Label Kecil (`LiveChatMessagePane.tsx`, `LiveChatMessageActions.tsx`, `useLiveChatMessageOperations.ts`, `useLiveChatSse.ts`, `StaffChatBubble.tsx`, `StaffToday.tsx`, `types/livechat.ts`):** Mengaktifkan tombol hapus untuk pesan customer maupun admin (`canRevoke = !isRevoked`), merender bubble `isRevoked` dengan latar abu-abu (`bg-slate-200/85 dark:bg-slate-800/85`), **tetap menampilkan teks/media asli** (dengan fallback `payload_raw.original_content` untuk data yang sempat tertimpa), serta menambahkan label kecil `"Pesan ini dihapus"` di bagian bawah bubble.
 - **Verifikasi:** `tests/unit/message-actions-vertical.test.ts` & `tests/unit/live-chat-pin-hide.test.ts` (28/28 lulus), `npm run typecheck` hijau, dan `npm --prefix packages/admin-dashboard run build` hijau.
 
-#### 2026-12-08 - Feat [AG]: Isolasi Menyeluruh Staf Internal (`is_internal_staff`) dari Fitur Pasien + Pemisahan Konteks LiveChat
+#### 2026-12-08 - Fix: Kontrak Angka & Tombol Transaksi/Pendapatan (Lanjutan #378, P0+P1)
 
-- **Konteks:** Nomor HP staf (`Staff`) yang berkomunikasi dengan owner/admin via WhatsApp/LiveChat sebelumnya masih diproses oleh sebagian pipeline pasien (auto-reservasi, GPS pin/enrichment, Vision bukti transfer, CAPI/atribusi iklan, follow-up, Google Contacts sync, dan statistik CRM).
-- **Perubahan Fondasional:**
-  1. **Kontrak `ContactPolicy` Tunggal (`src/utils/customer-bypass.ts`, `src/services/ingress/inbound-guard.service.ts`):** Menambahkan `resolveContactPolicy()` dan `isInternalStaffContact()` untuk memisahkan `INTERNAL_STAFF` dari `PATIENT`, serta menyertakan `is_internal_staff` pada `hasInboundBypassFlag()` dan `checkCustomerBypass()`.
-  2. **Sinkronisasi Otomatis & Cache Nomor Staf (`src/services/customer.service.ts`, `src/routes/admin/staff-management.subroute.ts`):** Menambahkan `isStaffPhoneInTenant()` (cache TTL 60 detik, fail-open saat DB offline), `syncInternalStaffCustomerFlag()`, dan `reconcileAllStaffCustomerFlags()`; `getOrCreateCustomer()` otomatis menandai `is_internal_staff = true` dan melewati pembuatan follow-up, sementara `POST`/`PATCH`/`DELETE /api/admin/staff` menyinkronkan perubahan nomor atau status nonaktif.
-  3. **Isolasi Ingress & Outbound (`webhook.route.ts`, `waba-webhook.route.ts`, `src/state-machine/machine.ts`, `src/services/live-chat.service.ts`):** Mematikan auto-reservasi, GPS choke point/enrichment, Vision bukti transfer, CAPI/CTWA attribution, abuse detection, dan AI bot untuk staf internal sambil tetap menjaga pesan masuk/keluar tampil normal di LiveChat.
-  4. **Deep Seam & Background Jobs (`reservation-core.service.ts`, `reservation-lifecycle.service.ts`, `purchase-detection.service.ts`, `ad-attribution.service.ts`, `customer-payment-proof.service.ts`, `follow-up-lifecycle.service.ts`, `follow-up-engine.service.ts`, `google-contacts.service.ts`, `chat-export.service.ts`, `copilot-tools.ts`, `daily-invariant-monitor.service.ts`, `staff-notification*.service.ts`):** Menambahkan guard `is_internal_staff` sebagai benteng terakhir dan mengecualikan staf dari statistik CRM.
-  5. **Pemisahan Konteks UI LiveChat (`live-chat.serializer.ts`, `live-chat.types.ts`, `conversation.service.ts`, `livechat.subroute.ts`, `livechatSourceFilter.ts`, `useLiveChatThreads.ts`, `LiveChatThreadList.tsx`, `LiveChatMessagePane.tsx`):** Mengekspos `isInternalStaff`, menambah filter tab **Staf**, badge **Staf**, dan banner informasi di LiveChat.
-- **Verifikasi:** `tests/unit/contact-policy-staff.test.ts` (6/6 lulus), `npm run build` & dashboard build hijau, `npm run check:reuse` (0 pelanggaran baru), dan full suite `npm test`.
-
-#### 2026-12-08 - Feat [AG]: Sidebar Kanan Desktop Bertab di Live Chat Monitor (Detail Customer & Timeline Bidan)
-
-- **Konteks:** Pada layar desktop (`xl`), panel kanan Live Chat sebelumnya hanya terisi saat ada perjalanan OTW bidan (`LiveChatDispatchWidget`), sehingga kosong di kondisi normal dan memaksa CS membuka modal berulang untuk melihat detail customer atau jadwal bidan.
-- **Perubahan:**
-  1. **Fungsi Murni Timeline Bidan (`packages/admin-dashboard/src/utils/staffTimeline.ts`):** `buildStaffTimelineGroups()` mengelompokkan jadwal per bidan (WIB), memakai `durationCalculator.ts` (`resolveReservationDuration`), membaca `operationalHours` tenant-aware dari `/api/admin/tenant-settings`, dan menyelaraskan aturan kapasitas `slot-overlap.service.ts` (`pending` tampil sebagai info tanpa mengunci celah slot).
-  2. **Ekstraksi Komponen Bersama (`CustomerDetailPanel.tsx`):** Memisahkan isi detail customer dari `LiveChatCustomerModal.tsx` agar dipakai bersama oleh Modal dan Sidebar Kanan tanpa duplikasi UI.
-  3. **Auto-Sync Detail Customer (`useLiveChatReservations.ts`):** Mengekstrak `loadCustomerDetail(chat)` untuk sinkronisasi otomatis saat berpindah percakapan ketika tab `Customer` aktif (tetap dijaga `customerDetailRequestRef` anti-*race condition*).
-  4. **Tab Timeline Bidan (`LiveChatStaffTimelineTab.tsx`) & Sidebar Bertab (`LiveChatRightSidebar.tsx`):** Panel kanan desktop menggunakan **Vertical Icon Rail (`44px`)** permanen di tepi kanan + panel konten `320px` collapsible (`localStorage`) agar skalabel ke banyak tool tanpa slider; tab `Timeline Bidan` berbentuk jadwal harian vertikal (WIB, warna per bidan, lane side-by-side) dengan garis penanda **waktu sekarang** (`computeNowTopPx`) + auto-scroll + keep-alive saat pindah tab + background auto-refresh via SSE (`timelineRefreshKey`), serta mempertahankan `LiveChatDispatchWidget` di bagian atas saat ada trip OTW aktif.
-  5. **Perapian Redundansi Desktop (`LiveChatMonitor.tsx` & `useLiveChatReservations.ts`):** Di layar desktop (`xl`), klik header nama customer dan menu "Cek Jadwal Harian" diarahkan langsung ke tab Sidebar Kanan (tanpa modal duplikat; `< xl` tetap membuka modal), `savedAddressCount` dilengkapi guard anti-*race condition*, dan `onRefreshFollowUp` disatukan lewat `loadCustomerDetail`.
-- **Verifikasi:** `tests/unit/staff-timeline-slots.test.ts` (3/3 lulus), `npm run check:ui-reuse` (0 pelanggaran), build & typecheck dashboard hijau.
-
-#### 2026-12-02 - Fix: Upgrade WAHA NOWEB ke `2026.11.1` + `auto-web` (Atasi Loop `Stream Errored (ack)` #2346 & Inbound Mati)
-
-- **Konteks:** Insiden `WAHA_INBOUND_SILENCE` kembali berulang pada 2026-12-02 (inbound berhenti sejak ±10:24 WIB hingga 18:38 WIB / 472+ menit sunyi, `presence: "offline"`, pesan uji `6288235780925` masuk di WhatsApp Web tetapi tidak masuk WAHA/LiveChat, sedangkan outbound normal).
-- **Akar masalah:** Bug upstream `devlikeapro/waha#2346` / `WhiskeySockets/Baileys#2858` pada image `noweb-2026.7.2`: WhatsApp mulai menggulirkan top-level `<status>` stanza per akun yang tidak memiliki handler `ack` di Baileys lama → server WhatsApp menahan antrean inbound dan memutus koneksi tepat setiap 50 menit (`Error: Stream Errored (ack)` pada `ack class="status"`), membuat sesi tetap `WORKING` namun tuli inbound meski baru re-pair QR.
-- **Perbaikan:**
-  1. Upgrade image WAHA di `docker-compose.yml` dari `devlikeapro/waha:noweb-2026.7.2` ke `devlikeapro/waha:noweb-2026.11.1@sha256:64aa714ae0c25441e2e94f2bcc91ad2174656c5598d7861be4052c9fe5b53022` (rilis resmi 2026-12-02 yang menutup `#2346` dengan handler `CB:status` & proto `2.3000.1056179073`).
-  2. Mengaktifkan `WAHA_NOWEB_WA_VERSION=auto-web` (`WAHA_NOWEB_WA_VERSION_FORCE=false`) di `docker-compose.yml` dan `.env` live server (efektif fetch versi `2.3000.1056908692`).
-  3. Update test guard `tests/unit/f7-image-digest-pinning.test.ts` agar memvalidasi tag `noweb-2026.11.1` beserta digest sha256.
-- **Verifikasi Live Server (2026-12-02 ~18:38 WIB):** Backup `.env` & volume `waha_sessions` (9,2 MB) + prune 7,97 GB Docker build cache (disk `/` 96% → 90%); recreate **hanya container `waha`** tanpa scan ulang QR → `status: WORKING`, `presence: online`, **95 pesan inbound** tertunda (10:25–18:22 WIB, termasuk pesan uji `6288235780925`) langsung masuk LiveChat dengan timestamp asli (`drift_over_60s = 0`). Test lokal `tests/unit/f7-image-digest-pinning.test.ts` lulus (6/6).
+- **Konteks:** Audit marketing & business development menemukan tiga angka "omset" berbeda di satu layar tanpa penjelasan (KPI = realisasi + jadwal masa depan, kurva = realisasi s/d hari ini, proyeksi = estimasi), serta tombol/legenda blok "Akumulasi MTD & Proyeksi" yang tidak mencerminkan logika render. Perbaikan ini menyatukan definisi tanpa mengubah skema DB.
+- **P0 — Kepercayaan angka:**
+  1. **KPI realisasi vs pipeline (`src/services/financial-analytics.service.ts`):** `MonthlyKpiSummary` diperluas dengan `realizedRevenue`, `scheduledRevenue`, `realizedServiceRevenue`, `serviceRevenue`, `discountTotal`, `realizedLunasRevenue`/`realizedPendingRevenue`, `nonCancelledBookings`, `realizedBookings`, `scheduledBookings`, dan `overdueBookings`. "Sudah terjadi" memakai batas hari WIB yang sama dengan `isPastOrToday`.
+  2. **Partisi status kanonis:** `completed + upcoming + overdue + cancelled = totalBookings`; `upcomingBookings` kini hanya jadwal masa depan, reservasi lampau-belum-selesai dipindah ke `overdueBookings`.
+  3. **AOV:** nilai layanan bersih (setelah diskon, tanpa ongkir) ÷ reservasi realisasi non-batal — tidak lagi memakai penyebut yang memuat reservasi batal.
+  4. **Metode Pembayaran:** item diberi `kind: 'INSTRUMENT' | 'STATUS'`; reservasi belum lunas tidak lagi dihitung sebagai instrumen Transfer/QRIS/Cash.
+  5. **Top Layanan:** diberi `basis: 'ITEM' | 'BOOKING'`, nominal memakai nilai layanan (bukan `totalFee` yang memuat ongkir), dan diurut kontribusi omset.
+  6. **Diskon transparan:** `TransactionLedgerItem.discountAmount`/`netFee` tampil di tabel, modal rincian, dan CSV (kolom Diskon + Nilai Layanan Bersih) sehingga `Layanan − Diskon + Ongkir = Total` balance.
+  7. **Export CSV:** memakai `apiFetchRaw` (tenant header + cookie sesi) dan label tombol diperbaiki dari "Export Excel" menjadi "Export CSV".
+- **P1 — Tombol & logika blok Akumulasi MTD:**
+  1. **Disabled state eksplisit:** toggle Proyeksi (bulan lampau/masa depan/hari terakhir), Bulan Lalu (M-1 kosong), dan Total (saat breakdown Baru/Repeat aktif) memakai `disabled` + `disabledReason` yang sudah ada di `ChartSeriesToggle`.
+  2. **Warna & zona:** Total vs Reservasi Repeat tidak lagi berbagi warna; garis proyeksi memakai warna berbeda + `ReferenceArea` abu-abu untuk sisa bulan.
+  3. **Judul & konteks dinamis:** "Akumulasi MTD & Proyeksi" hanya untuk bulan berjalan; bulan lampau → "Akumulasi Penuh", bulan depan → "Belum Berjalan"; nama bulan dikapitalisasi; `method`, `pacingFactor`, `scheduledFutureRevenue`, `asOfDay`, dan sisa hari ditampilkan.
+  4. **Tooltip:** "Terjadwal hari ini" → "Terjadwal pada tanggal ini"; "Estimasi Tutup Bulan" dipindah ke header (tidak berulang di setiap titik); badge MoM tersedia di titik proyeksi; footer menampilkan data s/d tanggal & sisa hari.
+  5. **Konsistensi metrik harian:** `mapDailyTrendToChart` men-`null`-kan `bookings` untuk hari mendatang, sama seperti `revenue`, sehingga metrik Reservasi tidak menampilkan jadwal masa depan sebagai realisasi.
+  6. **Cache:** kunci bulanan memuat `mode`, `smoothingWindowDays`, dan `minMonths` agar perubahan setelan baseline tidak tertahan cache 30 detik.
+- **Pengujian & Kualitas:** `tests/unit/financial-analytics-kpi-contract.test.ts` (9 kasus kontrak) + perluasan `dashboard-metrics.test.ts`; typecheck backend & dashboard, build dashboard, dan `check:ui-reuse` hijau. `check:design` hijau pada berkas yang disentuh; dua kartu profil dari commit live (`DayOfMonthProfileCard`, `MultiMonthGrowthCard`) — lihat catatan: gagal `check:tokens`/`check:dark-parity` dan dicatat sebagai debt pre-existing di `docs/KNOWN_ISSUES.md` §316. Kontrak AOV baru diselaraskan dengan `tests/unit/analytics-daily-baseline-service.test.ts` (150k → 140k). Kesenjangan keputusan komersial (target/quota, kanal akuisisi + CAC/ROAS, aging piutang, no-show KPI) tetap tercatat OPEN di `docs/KNOWN_ISSUES.md` §378(g).
 
 #### 2026-12-01 - Fix: Label Kontak LID di LiveChat & Perbaikan Test Time-Bomb
 

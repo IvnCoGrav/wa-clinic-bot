@@ -36,6 +36,8 @@ export interface CumulativeTrendChartProps {
   monthsUsed: number;
   monthsRequested: number;
   forecastSummary?: ForecastSummaryDto | null;
+  /** Jumlah reservasi terjadwal sisa bulan (untuk metrik Reservasi). */
+  scheduledBookings?: number;
 }
 
 function formatCompactRupiah(amount: number): string {
@@ -53,8 +55,21 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
   monthsUsed,
   monthsRequested,
   forecastSummary,
+  scheduledBookings = 0,
 }) => {
   const gridStroke = chartTheme.grid.stroke;
+  // Pace & sisa terjadwal harus mengikuti satuan metrik aktif: angka pace
+  // rupiah tidak boleh dipakai untuk menjelaskan proyeksi jumlah reservasi.
+  const activePacing =
+    metricType === 'revenue'
+      ? forecastSummary?.pacingFactor
+      : forecastSummary?.pacingFactorBookings ?? null;
+  const scheduledRemaining =
+    metricType === 'revenue'
+      ? forecastSummary?.scheduledFutureRevenue ?? 0
+      : scheduledBookings;
+  const scheduledLabel =
+    metricType === 'revenue' ? 'Terjadwal sisa bulan' : 'Reservasi terjadwal sisa bulan';
 
   const keys =
     metricType === 'revenue'
@@ -138,6 +153,7 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
               tickLine={false}
               stroke={chartTheme.axis.stroke}
               fontSize={11}
+              width={72}
               tickFormatter={yTickFormatter}
             />
 
@@ -262,18 +278,25 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
 
       {/* Catatan Kaki Baseline & Forecasting */}
       <div className="pt-2 flex flex-col sm:flex-row sm:items-start justify-between text-[11px] text-ink-3 border-t border-divider gap-1">
-        <span className="space-x-1">
+        <span>
           <span>
             * {baselineAvailable
               ? `Basis baseline ${monthsUsed} bulan historis (diminta ${monthsRequested})`
               : 'Baseline historis dinonaktifkan (data belum cukup)'}
           </span>
-          <span>· {describeForecastMethod(forecastSummary?.method, forecastSummary?.pacingFactor)}</span>
-          {forecastSummary && forecastSummary.scheduledFutureRevenue > 0 && (
-            <span>· Terjadwal sisa bulan: {formatRupiahRingkas(forecastSummary.scheduledFutureRevenue)}</span>
+          <span>{' · '}{describeForecastMethod(forecastSummary?.method, activePacing)}</span>
+          {scheduledRemaining > 0 && (
+            <span>
+              {' · '}{scheduledLabel}:{' '}
+              {metricType === 'revenue'
+                ? formatRupiahRingkas(scheduledRemaining)
+                : `${Math.round(scheduledRemaining)} reservasi`}
+            </span>
           )}
-          {forecastSummary?.cancellationRate ? (
-            <span>· Base forecast memakai cancellation rate historis {forecastSummary.cancellationRate}%</span>
+          {metricType === 'revenue' && forecastSummary?.cancellationRate ? (
+            <span>
+              {' · '}Base forecast memakai cancellation rate historis {forecastSummary.cancellationRate}%
+            </span>
           ) : null}
         </span>
         <span className="italic">

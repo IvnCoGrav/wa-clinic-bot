@@ -37,7 +37,7 @@ export const ChartSeriesToggle: React.FC<ChartSeriesToggleProps> = ({
           <button
             key={it.key}
             type="button"
-            aria-pressed={isVisible}
+            aria-pressed={isVisible && !isDisabled}
             disabled={isDisabled}
             title={isDisabled ? it.disabledReason : `Klik untuk ${isVisible ? 'sembunyikan' : 'tampilkan'} ${it.label}`}
             onClick={() => onToggle(it.key)}

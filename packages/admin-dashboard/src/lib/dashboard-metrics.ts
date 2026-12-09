@@ -75,6 +75,7 @@ export interface ForecastSummaryDto {
   asOfDay: number;
   daysRemaining: number;
   pacingFactor: number | null;
+  pacingFactorBookings?: number | null;
   projectedEndRevenue: number | null;
   projectedEndBookings: number | null;
   scheduledFutureRevenue: number;
