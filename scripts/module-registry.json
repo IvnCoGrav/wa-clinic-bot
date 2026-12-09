@@ -1132,6 +1132,24 @@
         "src/services/loyalty.service.ts"
       ],
       "test": "tests/unit/loyalty-service.test.ts"
+    },
+    {
+      "id": "loyalty.guidance",
+      "title": "Pemilih Panduan Artikel KalaWeb Berbasis Usia",
+      "description": "Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam.",
+      "canonical": "src/domain/loyalty-guidance.ts",
+      "exports": [
+        "computeChildAgeMonths",
+        "selectGuidanceArticles"
+      ],
+      "forbiddenDeclarations": [
+        "computeChildAgeMonths",
+        "selectGuidanceArticles"
+      ],
+      "allowedFiles": [
+        "src/domain/loyalty-guidance.ts"
+      ],
+      "test": "tests/unit/loyalty-guidance.test.ts"
     }
   ]
 }

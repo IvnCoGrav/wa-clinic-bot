@@ -68,6 +68,14 @@ export interface LoyaltySettings {
   birthdayDiscountPct: number;
   birthdayMinTreatmentCount: number;
   includeLinkInInvoice: boolean;
+  /** [AG] Aktifkan section panduan artikel KalaWeb di halaman /loyalty/:phone */
+  guidanceEnabled?: boolean;
+  /** [AG] URL internal CMS KalaWeb (default env KALAWEB_CMS_INTERNAL_URL) */
+  guidanceCmsUrl?: string | null;
+  /** [AG] Base URL publik blog KalaWeb (default env KALAWEB_PUBLIC_BASE_URL) */
+  guidancePublicBaseUrl?: string | null;
+  /** [AG] Jumlah maksimal artikel panduan yang tampil (1..3, default 2) */
+  guidanceMaxArticles?: number;
 }
 
 export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
@@ -82,6 +90,10 @@ export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
   birthdayDiscountPct: 30,
   birthdayMinTreatmentCount: 4,
   includeLinkInInvoice: true,
+  guidanceEnabled: true,
+  guidanceCmsUrl: null,
+  guidancePublicBaseUrl: null,
+  guidanceMaxArticles: 2,
 };
 
 export interface TenantSettingsView {
@@ -153,6 +165,10 @@ const LOYALTY_KEYS = [
   'birthdayDiscountPct',
   'birthdayMinTreatmentCount',
   'includeLinkInInvoice',
+  'guidanceEnabled',
+  'guidanceCmsUrl',
+  'guidancePublicBaseUrl',
+  'guidanceMaxArticles',
 ] as const;
 const MAX_TEXT_LENGTH = 200;
 const MAX_LOGO_URL_LENGTH = 500;
@@ -503,6 +519,33 @@ export function parseTenantSettingsPatch(raw: unknown): ParseResult {
           errors.push('loyalty.includeLinkInInvoice harus boolean.');
         } else dst.includeLinkInInvoice = src.includeLinkInInvoice;
       }
+      if (src.guidanceEnabled !== undefined) {
+        if (typeof src.guidanceEnabled !== 'boolean') {
+          errors.push('loyalty.guidanceEnabled harus boolean.');
+        } else dst.guidanceEnabled = src.guidanceEnabled;
+      }
+      if (src.guidanceCmsUrl !== undefined) {
+        if (src.guidanceCmsUrl === null) dst.guidanceCmsUrl = null;
+        else if (typeof src.guidanceCmsUrl !== 'string' || src.guidanceCmsUrl.trim().length > MAX_LOGO_URL_LENGTH) {
+          errors.push('loyalty.guidanceCmsUrl tidak valid.');
+        } else dst.guidanceCmsUrl = src.guidanceCmsUrl.trim() || null;
+      }
+      if (src.guidancePublicBaseUrl !== undefined) {
+        if (src.guidancePublicBaseUrl === null) dst.guidancePublicBaseUrl = null;
+        else if (typeof src.guidancePublicBaseUrl !== 'string' || src.guidancePublicBaseUrl.trim().length > MAX_LOGO_URL_LENGTH) {
+          errors.push('loyalty.guidancePublicBaseUrl tidak valid.');
+        } else dst.guidancePublicBaseUrl = src.guidancePublicBaseUrl.trim() || null;
+      }
+      if (src.guidanceMaxArticles !== undefined) {
+        if (
+          !isFiniteNumber(src.guidanceMaxArticles) ||
+          !Number.isInteger(src.guidanceMaxArticles) ||
+          src.guidanceMaxArticles < 1 ||
+          src.guidanceMaxArticles > 3
+        ) {
+          errors.push('loyalty.guidanceMaxArticles harus bilangan bulat 1..3.');
+        } else dst.guidanceMaxArticles = src.guidanceMaxArticles;
+      }
       if (src.policyVersion !== undefined) {
         if (!isFiniteNumber(src.policyVersion) || !Number.isInteger(src.policyVersion) || src.policyVersion < 1) {
           errors.push('loyalty.policyVersion harus bilangan bulat >= 1.');
@@ -783,6 +826,25 @@ export async function getLoyaltySettings(
         typeof raw.includeLinkInInvoice === 'boolean'
           ? raw.includeLinkInInvoice
           : DEFAULT_LOYALTY_SETTINGS.includeLinkInInvoice,
+      guidanceEnabled:
+        typeof raw.guidanceEnabled === 'boolean'
+          ? raw.guidanceEnabled
+          : DEFAULT_LOYALTY_SETTINGS.guidanceEnabled,
+      guidanceCmsUrl:
+        typeof raw.guidanceCmsUrl === 'string' && raw.guidanceCmsUrl.trim()
+          ? raw.guidanceCmsUrl.trim()
+          : DEFAULT_LOYALTY_SETTINGS.guidanceCmsUrl,
+      guidancePublicBaseUrl:
+        typeof raw.guidancePublicBaseUrl === 'string' && raw.guidancePublicBaseUrl.trim()
+          ? raw.guidancePublicBaseUrl.trim()
+          : DEFAULT_LOYALTY_SETTINGS.guidancePublicBaseUrl,
+      guidanceMaxArticles:
+        isFiniteNumber(raw.guidanceMaxArticles) &&
+        Number.isInteger(raw.guidanceMaxArticles) &&
+        raw.guidanceMaxArticles >= 1 &&
+        raw.guidanceMaxArticles <= 3
+          ? raw.guidanceMaxArticles
+          : DEFAULT_LOYALTY_SETTINGS.guidanceMaxArticles,
     };
   } catch {
     return {

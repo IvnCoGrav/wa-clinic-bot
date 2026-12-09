@@ -10,6 +10,8 @@ import {
 } from '../domain/loyalty-calculator';
 import { formatWibTime } from '../utils/wib-time';
 import { computeCurrentAge } from '../utils/age-calculator';
+import { selectGuidanceArticles, type SelectedGuidanceArticle } from '../domain/loyalty-guidance';
+import { fetchPublishedGuidanceArticles } from './loyalty-guidance.service';
 
 export interface LoyaltyHistoryItem {
   id: string;
@@ -39,6 +41,7 @@ export interface PublicLoyaltyPayload {
     name: string;
     ageLabel: string;
   }>;
+  guidanceArticles: SelectedGuidanceArticle[];
   state: LoyaltyState;
   upcomingReservation: {
     treatmentName: string;
@@ -289,6 +292,7 @@ class LoyaltyService {
           created_at: true,
           treatment_detail: true,
           treatment_category: true,
+          mom_stage: true,
           loyalty_discount_pct: true,
           loyalty_redemption_type: true,
           assigned_staff: { select: { name: true } },
@@ -308,6 +312,7 @@ class LoyaltyService {
           status: true,
           treatment_detail: true,
           treatment_category: true,
+          mom_stage: true,
           assigned_staff: { select: { name: true } },
         },
         orderBy: [{ booking_date: 'asc' }, { created_at: 'asc' }],
@@ -385,6 +390,43 @@ class LoyaltyService {
           }
         : null;
 
+      const mappedChildren = (customer.children ?? []).map((c: any) => {
+        const age = computeCurrentAge({
+          birthDate: c.birth_date ?? null,
+          rawAgeText: c.raw_age_text ?? null,
+          ageMonthsAtRegistration: c.age_months_at_registration ?? null,
+          registeredAt: c.created_at ?? undefined,
+        });
+        return {
+          name: c.name || '-',
+          ageLabel: age || '-',
+          birthDate: c.birth_date ?? null,
+          ageMonthsAtRegistration: c.age_months_at_registration ?? null,
+          rawAgeText: c.raw_age_text ?? null,
+          registeredAt: c.created_at ?? null,
+        };
+      });
+
+      const latestMomStage =
+        (upcomingRow as any)?.mom_stage ??
+        completedReservations.find((r: any) => r.mom_stage)?.mom_stage ??
+        null;
+
+      let guidanceArticles: SelectedGuidanceArticle[] = [];
+      if (config.guidanceEnabled !== false) {
+        const rawArticles = await fetchPublishedGuidanceArticles({
+          cmsBaseUrl: config.guidanceCmsUrl,
+          publicBaseUrl: config.guidancePublicBaseUrl,
+        });
+        guidanceArticles = selectGuidanceArticles({
+          articles: rawArticles,
+          children: mappedChildren,
+          momStage: latestMomStage,
+          maxArticles: config.guidanceMaxArticles ?? 2,
+          publicBaseUrl: config.guidancePublicBaseUrl || undefined,
+        });
+      }
+
       return {
         ok: true,
         data: {
@@ -392,18 +434,8 @@ class LoyaltyService {
           clinicName: brand?.businessName || tenantRow?.name || 'Klinik',
           clinicLogoUrl: brand?.logoUrl || '/assets/kala-logo.svg',
           clinicWhatsappPhone: tenantRow?.phone_number ? normalizeLoyaltyPhone(tenantRow.phone_number) : null,
-          children: (customer.children ?? []).map((c: any) => {
-            const age = computeCurrentAge({
-              birthDate: c.birth_date ?? null,
-              rawAgeText: c.raw_age_text ?? null,
-              ageMonthsAtRegistration: c.age_months_at_registration ?? null,
-              registeredAt: c.created_at ?? undefined,
-            });
-            return {
-              name: c.name || '-',
-              ageLabel: age || '-',
-            };
-          }),
+          children: mappedChildren.map((c) => ({ name: c.name, ageLabel: c.ageLabel })),
+          guidanceArticles,
           state,
           upcomingReservation,
           history: completedReservations.map((r) => {
