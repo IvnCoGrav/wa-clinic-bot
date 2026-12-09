@@ -121,6 +121,56 @@
       .progress-fill {
         transition: none !important;
       }
+      .confetti-layer {
+        display: none !important;
+      }
+    }
+
+    /* Lightweight left/right confetti burst for birthday */
+    .confetti-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 40;
+    }
+
+    .confetti-piece {
+      position: fixed;
+      bottom: 18%;
+      width: 8px;
+      height: 12px;
+      border-radius: 2px;
+      opacity: 0;
+      will-change: transform, opacity;
+    }
+
+    @keyframes confettiLeft {
+      0% {
+        opacity: 1;
+        transform: translate(0, 0) rotate(0deg) scale(0.9);
+      }
+      25% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+        transform: translate(var(--tx, 140px), var(--ty, -320px)) rotate(var(--rot, 540deg)) scale(0.75);
+      }
+    }
+
+    @keyframes confettiRight {
+      0% {
+        opacity: 1;
+        transform: translate(0, 0) rotate(0deg) scale(0.9);
+      }
+      25% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+        transform: translate(var(--tx, -140px), var(--ty, -320px)) rotate(var(--rot, -540deg)) scale(0.75);
+      }
     }
 
     .header-card {
@@ -523,18 +573,18 @@
           if (s.nextDiscount.redemptionType === 'birthday') {
             nextBannerHtml =
               '<div class="next-banner">' +
-                '🎂 Dapatkan <strong>Diskon ' + s.nextDiscount.discountPct + '%</strong> Ulang Tahun Anak untuk treatment ke-' + s.nextTreatmentNumber + ' selanjutnya!' +
+                '🎂 Spesial ulang tahun si kecil! Bunda berhak <strong>Diskon ' + s.nextDiscount.discountPct + '%</strong> di kunjungan berikutnya.' +
               '</div>';
           } else {
             nextBannerHtml =
               '<div class="next-banner">' +
-                '🎁 Dapatkan <strong>Diskon ' + s.nextDiscount.discountPct + '%</strong> untuk treatment ke-' + s.nextTreatmentNumber + ' selanjutnya!' +
+                '🎁 Hadiah loyalitas untuk Bunda! Nikmati <strong>Diskon ' + s.nextDiscount.discountPct + '%</strong> di treatment ke-' + s.nextTreatmentNumber + ' berikutnya.' +
               '</div>';
           }
         } else {
           nextBannerHtml =
             '<div class="next-banner">' +
-              'Treatment selanjutnya adalah treatment <strong>ke-' + s.nextTreatmentNumber + '</strong>.' +
+              'Kunjungan berikutnya adalah treatment <strong>ke-' + s.nextTreatmentNumber + '</strong> bersama kami.' +
             '</div>';
         }
 
@@ -564,11 +614,11 @@
         }).join('');
 
         // Tampilkan card diskon ulang tahun HANYA jika eligible
+        const childLabel = s.birthdayChildName ? escapeHtml(s.birthdayChildName) : 'si kecil';
         const birthdayCardHtml = s.birthdayEligible
           ? '<section class="birthday-card anim-in delay-2">' +
-              '<span class="birthday-badge">🎂 Spesial Ulang Tahun Anak</span>' +
-              '<p class="birthday-text">Dapatkan Diskon 30% untuk treatment selanjutnya' +
-                (s.birthdayChildName ? ' (' + escapeHtml(s.birthdayChildName) + ')' : '') + '!</p>' +
+              '<span class="birthday-badge">🎂 Hadiah Ulang Tahun Si Kecil</span>' +
+              '<p class="birthday-text">Selamat ulang tahun untuk ' + childLabel + '! Nikmati potongan spesial 30% pada kunjungan berikutnya ya, Bunda.</p>' +
             '</section>'
           : '';
 
@@ -632,6 +682,46 @@
             if (fillEl) fillEl.style.width = pctWidth + '%';
           });
         });
+
+        if (s.birthdayEligible) {
+          launchBirthdayConfetti();
+        }
+      }
+
+      function launchBirthdayConfetti() {
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const layer = document.createElement('div');
+        layer.className = 'confetti-layer';
+        const colors = ['#FFBE9C', '#A8461F', '#FFD9C4', '#0F7A40', '#F59E0B', '#FB7185'];
+        const countPerSide = 14;
+
+        for (let i = 0; i < countPerSide * 2; i++) {
+          const isLeft = i < countPerSide;
+          const piece = document.createElement('span');
+          piece.className = 'confetti-piece';
+          piece.style.background = colors[i % colors.length];
+          if (isLeft) {
+            piece.style.left = (2 + (i % 4) * 4) + '%';
+          } else {
+            piece.style.right = (2 + (i % 4) * 4) + '%';
+          }
+          piece.style.bottom = (10 + (i % 5) * 8) + '%';
+          const tx = (isLeft ? 1 : -1) * (80 + Math.round(Math.random() * 140));
+          const ty = -(180 + Math.round(Math.random() * 220));
+          const rot = (isLeft ? 1 : -1) * (320 + Math.round(Math.random() * 360));
+          const delay = (Math.random() * 0.35).toFixed(2) + 's';
+          const dur = (1.6 + Math.random() * 0.8).toFixed(2) + 's';
+          piece.style.setProperty('--tx', tx + 'px');
+          piece.style.setProperty('--ty', ty + 'px');
+          piece.style.setProperty('--rot', rot + 'deg');
+          piece.style.animation = (isLeft ? 'confettiLeft' : 'confettiRight') + ' ' + dur + ' cubic-bezier(0.16, 1, 0.3, 1) ' + delay + ' forwards';
+          layer.appendChild(piece);
+        }
+
+        document.body.appendChild(layer);
+        setTimeout(function () {
+          if (layer.parentNode) layer.parentNode.removeChild(layer);
+        }, 2800);
       }
 
       async function load() {
