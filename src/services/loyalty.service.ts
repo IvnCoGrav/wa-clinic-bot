@@ -348,8 +348,18 @@ class LoyaltyService {
           .trim();
         const cleanedSegments = withoutDuration
           .split(/\s+\+\s+/)
-          .map((seg) => seg.replace(/\s*\([^)]*$/g, '').trim())
-          .filter(Boolean);
+          .map((seg) => {
+            // Buang potongan nama anak tak tertutup seperti " (Kaysan" / " (keysha"
+            let s = seg.replace(/\s*\([A-Za-z]{2,20}$/, '').trim();
+            // Tutup kurung yang terpotong pada label multi-kata seperti "(Terapi Bapil / Kembung" atau "(Add-on"
+            const openCount = (s.match(/\(/g) || []).length;
+            const closeCount = (s.match(/\)/g) || []).length;
+            if (openCount > closeCount) {
+              s = s + ')'.repeat(openCount - closeCount);
+            }
+            return s;
+          })
+          .filter((seg) => seg.length > 0 && seg !== '-');
         return cleanedSegments.join(' + ') || rawName;
       };
 
