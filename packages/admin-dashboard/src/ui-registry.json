@@ -313,6 +313,17 @@
       "reviewed": true
     },
     {
+      "name": "LoyaltySettingsPanel",
+      "layer": "pattern",
+      "path": "src/components/loyalty/LoyaltySettingsPanel.tsx",
+      "whenToUse": "[AG] Panel pengaturan Loyalty Program pada halaman Settings (toggle aktif/nonaktif, siklus, diskon ultah).",
+      "states": [
+        "default",
+        "loading"
+      ],
+      "reviewed": true
+    },
+    {
       "name": "ToggleSwitch",
       "layer": "pattern",
       "path": "src/components/common/ToggleSwitch.tsx",

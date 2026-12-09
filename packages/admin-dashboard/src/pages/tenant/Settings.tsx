@@ -20,6 +20,7 @@ import { GoogleIntegrationPanel } from '../../components/settings/GoogleIntegrat
 import { PaymentInfoPanel } from '../../components/settings/PaymentInfoPanel';
 import { PricelistPromoPanel } from '../../components/settings/PricelistPromoPanel';
 import { DelayWatchdogSettingsPanel } from '../../components/settings/DelayWatchdogSettingsPanel';
+import { LoyaltySettingsPanel } from '../../components/loyalty/LoyaltySettingsPanel';
 import { ToggleSwitch } from '../../components/common/ToggleSwitch';
 
 // Mask penanda token CAPI sudah ter-input (token asli tidak pernah disimpan di UI/state)
@@ -1124,6 +1125,9 @@ export const Settings: React.FC = () => {
 
           {/* Panel Delay Watchdog & Peringatan Keberangkatan */}
           <DelayWatchdogSettingsPanel />
+
+          {/* [AG] Panel Loyalty Program & Tracking Link */}
+          <LoyaltySettingsPanel />
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Left column: Install App, Appearance, & Media Retention */}
