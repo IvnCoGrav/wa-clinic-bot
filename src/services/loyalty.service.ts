@@ -9,6 +9,7 @@ import {
   type LoyaltyState,
 } from '../domain/loyalty-calculator';
 import { formatWibTime } from '../utils/wib-time';
+import { computeCurrentAge } from '../utils/age-calculator';
 
 export interface LoyaltyHistoryItem {
   id: string;
@@ -34,6 +35,10 @@ export interface PublicLoyaltyPayload {
   clinicName: string;
   clinicLogoUrl: string | null;
   clinicWhatsappPhone: string | null;
+  children: Array<{
+    name: string;
+    ageLabel: string;
+  }>;
   state: LoyaltyState;
   upcomingReservation: {
     treatmentName: string;
@@ -242,7 +247,14 @@ class LoyaltyService {
           name: true,
           loyalty_offset: true,
           children: {
-            select: { id: true, name: true, birth_date: true },
+            select: {
+              id: true,
+              name: true,
+              birth_date: true,
+              raw_age_text: true,
+              age_months_at_registration: true,
+              created_at: true,
+            },
             orderBy: { created_at: 'asc' },
           },
           loyalty_redemptions: {
@@ -361,6 +373,18 @@ class LoyaltyService {
           clinicName: brand?.businessName || tenantRow?.name || 'Klinik',
           clinicLogoUrl: brand?.logoUrl || '/assets/kala-logo.svg',
           clinicWhatsappPhone: tenantRow?.phone_number ? normalizeLoyaltyPhone(tenantRow.phone_number) : null,
+          children: (customer.children ?? []).map((c: any) => {
+            const age = computeCurrentAge({
+              birthDate: c.birth_date ?? null,
+              rawAgeText: c.raw_age_text ?? null,
+              ageMonthsAtRegistration: c.age_months_at_registration ?? null,
+              registeredAt: c.created_at ?? undefined,
+            });
+            return {
+              name: c.name || '-',
+              ageLabel: age || '-',
+            };
+          }),
           state,
           upcomingReservation,
           history: completedReservations.map((r) => {

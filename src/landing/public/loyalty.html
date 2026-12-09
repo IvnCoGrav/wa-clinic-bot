@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
   <meta name="theme-color" content="#FFBE9C" />
+  <link rel="icon" type="image/svg+xml" href="/assets/kala-logo.svg" />
+  <link rel="apple-touch-icon" href="/assets/kala-logo.svg" />
   <title>Kartu Loyalty Treatment</title>
   <style>
     :root {
@@ -288,6 +290,26 @@
       margin: 0;
       color: var(--muted);
       font-size: 13px;
+    }
+
+    .children-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .child-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--cream);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
     }
 
     .progress-header {
@@ -748,6 +770,15 @@
           ? 'https://wa.me/' + encodeURIComponent(waPhone) + '?text=' + encodeURIComponent('Halo Bidan, saya ingin booking treatment berikutnya.')
           : null;
 
+        const childrenList = Array.isArray(data.children) ? data.children : [];
+        const childrenHtml = childrenList.length > 0
+          ? '<div class="children-row">' +
+              childrenList.map(function (c) {
+                return '<span class="child-chip">👶 ' + escapeHtml(c.name) + ' • ' + escapeHtml(c.ageLabel || '-') + '</span>';
+              }).join('') +
+            '</div>'
+          : '';
+
         appEl.innerHTML =
           '<section class="header-card anim-in">' +
             '<div class="brand-row">' +
@@ -755,6 +786,7 @@
             '</div>' +
             '<h1>Halo, ' + escapeHtml(data.customerGreeting) + '</h1>' +
             '<p class="subtitle">Kartu Loyalty Digital</p>' +
+            childrenHtml +
             '<div class="progress-header">' +
               '<span class="subtitle">Progress Treatment</span>' +
               '<span class="progress-count">' + s.completedInCycle + ' / ' + s.cycleLength + '</span>' +
