@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **58 modul**.
+Total kapabilitas terdaftar: **59 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -41,6 +41,7 @@ Total kapabilitas terdaftar: **58 modul**.
 | `log.date_key` | **Kunci tanggal nama file log harian**<br>Menghasilkan tanggal YYYY-MM-DD dari komponen lokal server untuk penamaan file log harian (llm-*.jsonl, app-*.log). | [`src/utils/log-date.ts`](../src/utils/log-date.ts) | `getLogDateString` | [`log-date.test.ts`](../tests/unit/log-date.test.ts) |
 | `log.staff_rejection` | **Logging penolakan bisnis rute staf**<br>Logging terstruktur ke console.warn untuk penolakan bisnis (HTTP 400) rute staf agar otomatis diserap ke logs/app-YYYY-MM-DD.log. | [`src/utils/staff-rejection-log.ts`](../src/utils/staff-rejection-log.ts) | `logStaffRejection` | [`staff-rejection-log.test.ts`](../tests/unit/staff-rejection-log.test.ts) |
 | `loyalty.calculator` | **Kalkulator domain murni Loyalty Program**<br>Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment. | [`src/domain/loyalty-calculator.ts`](../src/domain/loyalty-calculator.ts) | `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`, `normalizeLoyaltyPhone` | [`loyalty-calculator.test.ts`](../tests/unit/loyalty-calculator.test.ts) |
+| `loyalty.guidance` | **Pemilih Panduan Artikel KalaWeb Berbasis Usia**<br>Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam. | [`src/domain/loyalty-guidance.ts`](../src/domain/loyalty-guidance.ts) | `computeChildAgeMonths`, `selectGuidanceArticles` | [`loyalty-guidance.test.ts`](../tests/unit/loyalty-guidance.test.ts) |
 | `loyalty.service` | **Service Layer & Ledger Loyalty Program**<br>Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty. | [`src/services/loyalty.service.ts`](../src/services/loyalty.service.ts) | `loyaltyService` | [`loyalty-service.test.ts`](../tests/unit/loyalty-service.test.ts) |
 | `migration.staging` | **Akses data staging migrasi & FAQ**<br>Query tenant-scoped untuk antrean staging migrasi legacy, LTV customer, serta staging FAQ medis/umum (termasuk batch chunk anti N+1). | [`src/services/migration-staging.service.ts`](../src/services/migration-staging.service.ts) | `listLegacyStaging`, `listLegacyStagingByStatus`, `updateLegacyStagingStatus`, `bulkApproveStagingPurchases`, `countTenantConversations`, `clearPendingFaqStaging`, `deleteAllFaqStaging`, `listFaqStaging`, `reviewMedicalFaqStaging`, `reviewGeneralFaqStaging` | [`migration-staging.test.ts`](../tests/unit/migration-staging.test.ts) |
 | `phone.normalize` | **Normalisasi nomor telepon Indonesia**<br>Normalisasi nomor HP format Indonesia (08x, +628x, 628x) ke format 628x standar atau E164. | [`src/utils/phone-normalizer.ts`](../src/utils/phone-normalizer.ts) | `normalizePhoneID`, `normalizePhoneToE164` | [`security-and-parsing-helpers.test.ts`](../tests/unit/security-and-parsing-helpers.test.ts) |
@@ -341,6 +342,15 @@ Total kapabilitas terdaftar: **58 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`
 - **File yang Diizinkan:** `src/domain/loyalty-calculator.ts`
 - **File Test:** [`tests/unit/loyalty-calculator.test.ts`](../tests/unit/loyalty-calculator.test.ts)
+
+### `loyalty.guidance` — Pemilih Panduan Artikel KalaWeb Berbasis Usia
+
+- **Deskripsi:** Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam.
+- **File Kanonis:** [`src/domain/loyalty-guidance.ts`](../src/domain/loyalty-guidance.ts)
+- **Ekspor Kanonis:** `computeChildAgeMonths`, `selectGuidanceArticles`
+- **Simbol Terlarang di Luar Kanonis:** `computeChildAgeMonths`, `selectGuidanceArticles`
+- **File yang Diizinkan:** `src/domain/loyalty-guidance.ts`
+- **File Test:** [`tests/unit/loyalty-guidance.test.ts`](../tests/unit/loyalty-guidance.test.ts)
 
 ### `loyalty.service` — Service Layer & Ledger Loyalty Program
 

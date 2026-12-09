@@ -4,6 +4,15 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-09 - Feat [AG]: Integrasi Panduan Artikel KalaWeb Berbasis Usia Anak & Tahap Ibu ke Kartu Loyalty
+
+- **Konteks:** Customer di halaman `/loyalty/:phone` membutuhkan panduan edukatif yang relevan dengan usia si kecil atau tahap ibu (bukan artikel marketing/akuisisi umum yang terasa seperti spam). Kedua layanan (`wa-clinic-bot-app-1` & `kala-cms-app`) sudah berada dalam jaringan Docker internal `wa-clinic-bot_default`.
+- **Perubahan:**
+  1. **KalaWeb CMS (`/opt/kalaweb/apps/cms`):** Menambahkan field opt-in `showInLoyaltyGuidance`, `minAgeMonths`, `maxAgeMonths`, dan `targetMomStage` pada `Articles.ts` beserta migrasi `20261209_144500_add_article_loyalty_guidance.ts`.
+  2. **Config & Domain Matcher (`tenant-settings.config.ts`, `src/domain/loyalty-guidance.ts`):** Menambahkan setelan `guidanceEnabled`, `guidanceCmsUrl`, `guidancePublicBaseUrl`, `guidanceMaxArticles` serta `selectGuidanceArticles()` dengan *Strict Relevance Gate* (hanya artikel opt-in yang cocok usia anak / `mom_stage`; mengembalikan `[]` jika tidak ada yang cocok).
+  3. **CMS Fetcher & UI (`src/services/loyalty-guidance.service.ts`, `src/services/loyalty.service.ts`, `src/landing/public/loyalty.html`):** Mengambil artikel dari `http://kala-cms-app:3000/api/articles` dengan cache memori 15 menit (fail-safe `[]`) dan merender maksimal 2 kartu panduan berlabel alasan personal di halaman loyalty (tersembunyi otomatis bila kosong).
+- **Verifikasi:** `loyalty-guidance.test.ts` (5/5), `loyalty-calculator.test.ts` (12/12), `loyalty-service.test.ts` (5/5), `loyalty-route.test.ts` (3/3), `tenant-settings-endpoint.test.ts` (21/21), `npm run build`, `npm run docs:modules`, dan `npm run check:reuse` hijau.
+
 #### 2026-12-09 - Feat [AG]: Sistem Loyalty Program (Ke-4/8/12 + Diskon Ultah 30%), Halaman Tracking Mobile-First (`/loyalty/:phone`), Sisip Invoice & Integrasi Dashboard/AI
 
 - **Konteks:** Mengdigitalisasi sistem kartu loyalty offline klinik (diskon 10%/20%/30% di treatment ke-4, ke-8, dan ke-12) beserta aturan diskon ulang tahun anak 30% (minimal mulai treatment ke-4 dalam siklus berjalan; jika 30% terambil saat ultah, sisa pool bergeser urut naik ke `10%` lalu `20%`), plus halaman tracking URL *mobile-first* untuk customer.
