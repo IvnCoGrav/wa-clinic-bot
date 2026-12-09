@@ -137,12 +137,19 @@
 
     .confetti-piece {
       position: fixed;
-      top: -18px;
       width: 8px;
       height: 12px;
       border-radius: 2px;
       opacity: 0;
       will-change: transform, opacity;
+    }
+
+    .confetti-rain {
+      top: -18px;
+    }
+
+    .confetti-burst {
+      bottom: 18%;
     }
 
     @keyframes confettiRain {
@@ -160,6 +167,82 @@
         opacity: 0;
         transform: translate3d(var(--drift, 24px), 105vh, 0) rotate(var(--rot, 540deg));
       }
+    }
+
+    @keyframes confettiLeft {
+      0% {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) rotate(0deg) scale(0.9);
+      }
+      25% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+        transform: translate3d(var(--tx, 140px), var(--ty, -320px), 0) rotate(var(--rot, 540deg)) scale(0.75);
+      }
+    }
+
+    @keyframes confettiRight {
+      0% {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) rotate(0deg) scale(0.9);
+      }
+      25% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+        transform: translate3d(var(--tx, -140px), var(--ty, -320px), 0) rotate(var(--rot, -540deg)) scale(0.75);
+      }
+    }
+
+    .upcoming-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 2px 10px rgba(75, 46, 34, 0.04);
+    }
+
+    .upcoming-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--peach-3);
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+
+    .meta-pill.status {
+      background: var(--emerald-bg);
+      color: var(--emerald-text);
+      border-color: var(--emerald-border);
+    }
+
+    .staff-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--cream);
+      color: var(--muted);
+      border: 1px solid var(--line);
     }
 
     .header-card {
@@ -611,16 +694,38 @@
             '</section>'
           : '';
 
+        // Card Treatment Selanjutnya (jadwal aktif + info bidan yang menangani)
+        const upcoming = data.upcomingReservation;
+        const upcomingCardHtml = upcoming
+          ? '<section class="upcoming-card anim-in delay-2">' +
+              '<h2 class="section-title">Treatment Selanjutnya</h2>' +
+              '<div class="history-title">' + escapeHtml(upcoming.treatmentName) + '</div>' +
+              '<div class="history-date">' + escapeHtml(upcoming.dateTimeLabel) + '</div>' +
+              '<div class="upcoming-meta">' +
+                '<span class="meta-pill status">' + escapeHtml(upcoming.statusLabel) + '</span>' +
+                '<span class="meta-pill">👩‍⚕️ ' + escapeHtml(upcoming.staffName ? upcoming.staffName : 'Bidan belum ditentukan') + '</span>' +
+              '</div>' +
+            '</section>'
+          : '<section class="upcoming-card anim-in delay-2">' +
+              '<h2 class="section-title">Treatment Selanjutnya</h2>' +
+              '<div class="history-title">Treatment ke-' + s.nextTreatmentNumber + '</div>' +
+              '<p class="subtitle" style="margin-top:4px">Belum ada jadwal aktif yang dipesan. Yuk atur jadwal bersama Bidan kami!</p>' +
+            '</section>';
+
         const historyHtml = data.history.length
           ? data.history.map(function (item) {
               const disc = item.loyaltyDiscountPct
                 ? '<span class="discount-tag">Diskon ' + item.loyaltyDiscountPct + '%</span>'
+                : '';
+              const staff = item.staffName
+                ? '<div><span class="staff-pill">👩‍⚕️ ' + escapeHtml(item.staffName) + '</span></div>'
                 : '';
               return (
                 '<div class="history-item">' +
                   '<div style="min-width:0">' +
                     '<div class="history-title">' + escapeHtml(item.treatmentName) + '</div>' +
                     '<div class="history-date">' + escapeHtml(item.dateLabel) + '</div>' +
+                    staff +
                   '</div>' +
                   disc +
                 '</div>'
@@ -654,6 +759,7 @@
             '</section>' +
             '<div class="stack">' +
               birthdayCardHtml +
+              upcomingCardHtml +
               '<section class="card anim-in delay-3">' +
                 '<h2 class="section-title">Riwayat Treatment Selesai (' + data.history.length + ')</h2>' +
                 '<div class="history-list">' + historyHtml + '</div>' +
@@ -679,33 +785,63 @@
 
       let confettiTimer = null;
 
-      function spawnConfettiWave(layer) {
+      function launchSideBurst(layer) {
+        const colors = ['#FFBE9C', '#A8461F', '#FFD9C4', '#0F7A40', '#F59E0B', '#FB7185'];
+        const countPerSide = 12;
+        for (let i = 0; i < countPerSide * 2; i++) {
+          const isLeft = i < countPerSide;
+          const piece = document.createElement('span');
+          piece.className = 'confetti-piece confetti-burst';
+          piece.style.background = colors[i % colors.length];
+          if (isLeft) piece.style.left = (2 + (i % 4) * 3) + '%';
+          else piece.style.right = (2 + (i % 4) * 3) + '%';
+          piece.style.bottom = (10 + (i % 4) * 8) + '%';
+          const tx = (isLeft ? 1 : -1) * (80 + Math.round(Math.random() * 140));
+          const ty = -(180 + Math.round(Math.random() * 220));
+          const rot = (isLeft ? 1 : -1) * (320 + Math.round(Math.random() * 360));
+          const delay = (Math.random() * 0.25).toFixed(2) + 's';
+          const dur = (1.6 + Math.random() * 0.6).toFixed(2) + 's';
+          piece.style.setProperty('--tx', tx + 'px');
+          piece.style.setProperty('--ty', ty + 'px');
+          piece.style.setProperty('--rot', rot + 'deg');
+          piece.style.animation = (isLeft ? 'confettiLeft' : 'confettiRight') + ' ' + dur + ' cubic-bezier(0.16, 1, 0.3, 1) ' + delay + ' forwards';
+          layer.appendChild(piece);
+          setTimeout(function () {
+            if (piece.parentNode) piece.parentNode.removeChild(piece);
+          }, 2600);
+        }
+      }
+
+      function spawnSubRainWave(layer, count) {
         if (document.hidden) return;
         const colors = ['#FFBE9C', '#A8461F', '#FFD9C4', '#0F7A40', '#F59E0B', '#FB7185'];
-        const count = 16;
-
         for (let i = 0; i < count; i++) {
           const piece = document.createElement('span');
-          piece.className = 'confetti-piece';
-          piece.style.background = colors[i % colors.length];
-          piece.style.left = Math.round(Math.random() * 96 + 2) + '%';
+          piece.className = 'confetti-piece confetti-rain';
+          piece.style.background = colors[(i + Math.floor(Math.random() * 6)) % colors.length];
+          piece.style.left = Math.round(Math.random() * 94 + 3) + '%';
           piece.style.width = (6 + (i % 3) * 2) + 'px';
           piece.style.height = (9 + (i % 3) * 3) + 'px';
-
           const drift = Math.round((Math.random() - 0.5) * 90);
           const rot = (Math.random() > 0.5 ? 1 : -1) * (360 + Math.round(Math.random() * 360));
-          const delay = (Math.random() * 0.6).toFixed(2) + 's';
-          const dur = (2.4 + Math.random() * 0.8).toFixed(2) + 's';
-
+          const delay = (Math.random() * 0.25).toFixed(2) + 's';
+          const dur = (2.2 + Math.random() * 0.9).toFixed(2) + 's';
           piece.style.setProperty('--drift', drift + 'px');
           piece.style.setProperty('--rot', rot + 'deg');
           piece.style.animation = 'confettiRain ' + dur + ' linear ' + delay + ' forwards';
           layer.appendChild(piece);
-
           setTimeout(function () {
             if (piece.parentNode) piece.parentNode.removeChild(piece);
-          }, 3900);
+          }, 3600);
         }
+      }
+
+      function spawnConfettiWave(layer) {
+        if (document.hidden) return;
+        // Bagi menjadi 3 sub-wave bertahap (0ms, 450ms, 950ms) agar jatuh alami tidak menumpuk 1 blok
+        spawnSubRainWave(layer, 6);
+        setTimeout(function () { spawnSubRainWave(layer, 6); }, 450);
+        setTimeout(function () { spawnSubRainWave(layer, 6); }, 950);
       }
 
       function startBirthdayConfettiRain() {
@@ -717,6 +853,7 @@
           document.body.appendChild(layer);
         }
         if (confettiTimer) clearInterval(confettiTimer);
+        launchSideBurst(layer);
         spawnConfettiWave(layer);
         confettiTimer = setInterval(function () {
           spawnConfettiWave(layer);

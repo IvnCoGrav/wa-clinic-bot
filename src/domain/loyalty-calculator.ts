@@ -183,6 +183,23 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
     nextTreatmentNumber >= config.birthdayMinTreatmentCount &&
     birthdayPoolHasPct;
 
+  // Hitung milestone mendatang yang belum lewat (step >= nextTreatmentNumber)
+  const upcomingMilestoneSteps = sortedMilestones
+    .filter((m) => m.treatmentNumber >= nextTreatmentNumber)
+    .map((m) => m.treatmentNumber);
+
+  // Alokasikan remainingPool secara rata-kanan (align-to-end) ke upcomingMilestoneSteps.
+  // Contoh: jika ke-4 sudah 10% dan ultah 30% diambil di ke-7 (sisa pool [20%],
+  // milestone tersisa [8, 12]), maka 20% bergeser ke ke-12 dan ke-8 tidak diskon.
+  const poolForMilestones = birthdayEligible
+    ? remainingPool.filter((pct, idx) => idx !== remainingPool.indexOf(config.birthdayDiscountPct))
+    : [...remainingPool];
+  const assignedMilestonePct = new Map<number, number>();
+  const startMilestoneIdx = Math.max(0, upcomingMilestoneSteps.length - poolForMilestones.length);
+  for (let i = 0; i < poolForMilestones.length && startMilestoneIdx + i < upcomingMilestoneSteps.length; i++) {
+    assignedMilestonePct.set(upcomingMilestoneSteps[startMilestoneIdx + i], poolForMilestones[i]);
+  }
+
   let nextDiscount: LoyaltyNextDiscount | null = null;
   if (birthdayEligible && matchedBirthdayChild) {
     nextDiscount = {
@@ -192,22 +209,15 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
       childName: matchedBirthdayChild.name,
       reason: `Diskon Ulang Tahun Anak (${matchedBirthdayChild.name})`,
     };
-  } else if (milestoneMap.has(nextTreatmentNumber) && remainingPool.length > 0) {
+  } else if (milestoneMap.has(nextTreatmentNumber) && assignedMilestonePct.has(nextTreatmentNumber)) {
+    const pct = assignedMilestonePct.get(nextTreatmentNumber)!;
     nextDiscount = {
-      discountPct: remainingPool[0],
+      discountPct: pct,
       redemptionType: 'milestone',
       childId: null,
       childName: null,
       reason: `Milestone Treatment ke-${nextTreatmentNumber}`,
     };
-  }
-
-  // Bangun visual roadmap 1..cycleLength dengan alokasi sisa pool ke milestone yang belum lewat
-  const upcomingPoolQueue = [...remainingPool];
-  // Jika treatment berikutnya akan mengambil diskon ultah (30%), hapus dulu dari preview milestone mendatang
-  if (birthdayEligible) {
-    const bIdx = upcomingPoolQueue.indexOf(config.birthdayDiscountPct);
-    if (bIdx !== -1) upcomingPoolQueue.splice(bIdx, 1);
   }
 
   const redeemedByStep = new Map<number, LoyaltyRedemptionInput>();
@@ -232,8 +242,8 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
         projectedPct = milestoneMap.get(step) ?? null;
       } else if (status === 'next' && birthdayEligible) {
         projectedPct = config.birthdayDiscountPct;
-      } else if (upcomingPoolQueue.length > 0) {
-        projectedPct = upcomingPoolQueue.shift() ?? null;
+      } else if (assignedMilestonePct.has(step)) {
+        projectedPct = assignedMilestonePct.get(step) ?? null;
       }
     }
 

@@ -109,31 +109,32 @@ describe('[AG] loyalty-calculator (domain murni + adversarial)', () => {
     expect(at11.nextDiscount?.discountPct).toBe(20);
   });
 
-  it('ulang tahun di ke-5 (setelah ke-4=10%) mengambil 30%, ke-8=20%, ke-12 tidak ada sisa pool', () => {
+  it('ulang tahun di ke-5 (atau ke-7 seperti Bunda Yanti): diskon terakhir (20%) pindah ke ke-12, ke-8 tidak diskon', () => {
+    // Kasus ke-4=10%, lalu ultah di ke-5 (30%) -> sisa [20%] pindah ke ke-12, ke-8 kosong
     const at7 = computeLoyaltyState({
-      completedCount: 7,
+      completedCount: 7, // next ke-8
       redemptions: [
         { cycleNumber: 1, treatmentNumber: 4, discountPct: 10, redemptionType: 'milestone', status: 'CONFIRMED' },
-        { cycleNumber: 1, treatmentNumber: 5, discountPct: 30, redemptionType: 'birthday', status: 'CONFIRMED' },
+        { cycleNumber: 1, treatmentNumber: 7, discountPct: 30, redemptionType: 'birthday', status: 'CONFIRMED' },
       ],
       config: ENABLED_CONFIG,
     });
     expect(at7.nextTreatmentNumber).toBe(8);
     expect(at7.remainingPool).toEqual([20]);
-    expect(at7.nextDiscount?.discountPct).toBe(20);
+    expect(at7.nextDiscount).toBeNull();
+    expect(at7.roadmap.find((s) => s.stepNumber === 8)?.discountPct).toBeNull();
+    expect(at7.roadmap.find((s) => s.stepNumber === 12)?.discountPct).toBe(20);
 
     const at11 = computeLoyaltyState({
-      completedCount: 11,
+      completedCount: 11, // next ke-12
       redemptions: [
         { cycleNumber: 1, treatmentNumber: 4, discountPct: 10, redemptionType: 'milestone', status: 'CONFIRMED' },
-        { cycleNumber: 1, treatmentNumber: 5, discountPct: 30, redemptionType: 'birthday', status: 'CONFIRMED' },
-        { cycleNumber: 1, treatmentNumber: 8, discountPct: 20, redemptionType: 'milestone', status: 'CONFIRMED' },
+        { cycleNumber: 1, treatmentNumber: 7, discountPct: 30, redemptionType: 'birthday', status: 'CONFIRMED' },
       ],
       config: ENABLED_CONFIG,
     });
     expect(at11.nextTreatmentNumber).toBe(12);
-    expect(at11.remainingPool).toEqual([]);
-    expect(at11.nextDiscount).toBeNull();
+    expect(at11.nextDiscount?.discountPct).toBe(20);
   });
 
   it('adversarial: off-by-one dengan offset kartu offline (offset 5 + 2 completed = posisi 7 -> next ke-8)', () => {

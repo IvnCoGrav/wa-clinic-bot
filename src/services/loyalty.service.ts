@@ -8,7 +8,7 @@ import {
   normalizeLoyaltyPhone,
   type LoyaltyState,
 } from '../domain/loyalty-calculator';
-// Format tanggal WIB ringkas tanpa helper eksternal tambahan
+import { formatWibTime } from '../utils/wib-time';
 
 export interface LoyaltyHistoryItem {
   id: string;
@@ -35,9 +35,16 @@ export interface PublicLoyaltyPayload {
   clinicLogoUrl: string | null;
   clinicWhatsappPhone: string | null;
   state: LoyaltyState;
+  upcomingReservation: {
+    treatmentName: string;
+    dateTimeLabel: string;
+    statusLabel: string;
+    staffName: string | null;
+  } | null;
   history: Array<{
     dateLabel: string;
     treatmentName: string;
+    staffName: string | null;
     loyaltyDiscountPct: number | null;
     loyaltyRedemptionType: string | null;
   }>;
@@ -272,10 +279,27 @@ class LoyaltyService {
           treatment_category: true,
           loyalty_discount_pct: true,
           loyalty_redemption_type: true,
+          assigned_staff: { select: { name: true } },
         },
         orderBy: [{ booking_date: 'desc' }, { created_at: 'desc' }],
         take: 50,
       });
+
+      const upcomingRow = await prisma.reservation.findFirst({
+        where: {
+          tenant_id: tenantId,
+          customer_id: customer.id,
+          status: { in: ['confirmed', 'en_route', 'pending', 'hold'] },
+        },
+        select: {
+          booking_date: true,
+          status: true,
+          treatment_detail: true,
+          treatment_category: true,
+          assigned_staff: { select: { name: true } },
+        },
+        orderBy: [{ booking_date: 'asc' }, { created_at: 'asc' }],
+      }).catch(() => null);
 
       const state = computeLoyaltyState({
         completedCount: completedReservations.length,
@@ -303,6 +327,33 @@ class LoyaltyService {
         })
         .catch(() => null);
 
+      const cleanTreatmentName = (detail?: string | null, category?: string | null) => {
+        const rawName = detail?.trim() || `Treatment ${category || 'Homecare'}`;
+        return rawName.replace(/\s*\[Total\s+\d+\s*m(?:nt|enit)?\]\s*$/i, '').trim() || rawName;
+      };
+
+      const upcomingReservation = upcomingRow
+        ? {
+            treatmentName: cleanTreatmentName(upcomingRow.treatment_detail, upcomingRow.treatment_category),
+            dateTimeLabel: upcomingRow.booking_date
+              ? `${upcomingRow.booking_date.toLocaleDateString('id-ID', {
+                  timeZone: 'Asia/Jakarta',
+                  weekday: 'short',
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })} • ${formatWibTime(upcomingRow.booking_date)} WIB`
+              : 'Menunggu konfirmasi jadwal',
+            statusLabel:
+              upcomingRow.status === 'en_route'
+                ? 'Bidan Sedang OTW'
+                : upcomingRow.status === 'confirmed'
+                  ? 'Terkonfirmasi'
+                  : 'Menunggu Konfirmasi',
+            staffName: upcomingRow.assigned_staff?.name?.trim() || null,
+          }
+        : null;
+
       return {
         ok: true,
         data: {
@@ -311,10 +362,9 @@ class LoyaltyService {
           clinicLogoUrl: brand?.logoUrl || '/assets/kala-logo.svg',
           clinicWhatsappPhone: tenantRow?.phone_number ? normalizeLoyaltyPhone(tenantRow.phone_number) : null,
           state,
+          upcomingReservation,
           history: completedReservations.map((r) => {
             const dt = r.booking_date ?? r.created_at;
-            const rawName = r.treatment_detail?.trim() || `Treatment ${r.treatment_category}`;
-            const cleanName = rawName.replace(/\s*\[Total\s+\d+\s*m(?:nt|enit)?\]\s*$/i, '').trim() || rawName;
             return {
               dateLabel: dt.toLocaleDateString('id-ID', {
                 timeZone: 'Asia/Jakarta',
@@ -322,7 +372,8 @@ class LoyaltyService {
                 month: 'short',
                 year: 'numeric',
               }),
-              treatmentName: cleanName,
+              treatmentName: cleanTreatmentName(r.treatment_detail, r.treatment_category),
+              staffName: r.assigned_staff?.name?.trim() || null,
               loyaltyDiscountPct: r.loyalty_discount_pct ?? null,
               loyaltyRedemptionType: r.loyalty_redemption_type ?? null,
             };
