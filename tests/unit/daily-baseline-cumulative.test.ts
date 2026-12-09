@@ -251,6 +251,29 @@ describe('computeCumulativeAndForecast - Domain Engine Murni (Fase 1)', () => {
     expect(summary.pacingFactor).toBe(1);
   });
 
+  it('10b. pacingFactorBookings dipisah dari pacing rupiah', () => {
+    // Hari 1-5: nilai rupiah 2x baseline, tetapi jumlah reservasi hanya 1x
+    // baseline. Pace rupiah tidak boleh dipakai untuk proyeksi reservasi.
+    const dailyPoints = createMockDailyPoints(30, {
+      1: { revenue: 240000, bookingsCount: 1.2 },
+      2: { revenue: 240000, bookingsCount: 1.2 },
+      3: { revenue: 240000, bookingsCount: 1.2 },
+      4: { revenue: 240000, bookingsCount: 1.2 },
+      5: { revenue: 240000, bookingsCount: 1.2 },
+    });
+    const baseline = createMockBaseline();
+
+    const { summary } = computeCumulativeAndForecast({
+      dailyPoints,
+      baseline,
+      daysInMonth: 30,
+      context: { monthPosition: 'current', asOfDay: 5 },
+    });
+
+    expect(summary.pacingFactor).toBeCloseTo(2, 1);
+    expect(summary.pacingFactorBookings).toBeCloseTo(1, 1);
+  });
+
   it('11. Booking terjadwal > baseline: proyeksi memakai booking riil', () => {
     const dailyPoints = createMockDailyPoints(30, {
       20: { revenue: 1000000 }, // baseline hanya 120000

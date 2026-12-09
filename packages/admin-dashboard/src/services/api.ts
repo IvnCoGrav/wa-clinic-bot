@@ -311,6 +311,22 @@ function resolveTenantHeader(): string | null {
   }
 }
 
+export async function apiFetchRaw(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<Response> {
+  const url = endpoint.startsWith('/') ? endpoint : `/api/admin/${endpoint}`;
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  // Samakan kontrak dengan apiRequest: tenant terautentikasi + cookie sesi.
+  if (!headers['x-tenant-id'] && !headers['X-Tenant-Id']) {
+    const tenantId = resolveTenantHeader();
+    if (tenantId) headers['x-tenant-id'] = tenantId;
+  }
+  return fetch(url, { ...options, headers, credentials: 'include', cache: 'no-store' });
+}
+
 export async function apiRequest<T = any>(
   endpoint: string,
   options: RequestInit & { timeoutMs?: number; useCache?: boolean; ttlMs?: number; forceFresh?: boolean; retryCount?: number; keepalive?: boolean } = {}

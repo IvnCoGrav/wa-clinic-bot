@@ -304,8 +304,13 @@ describe('Analytics Daily Baseline Service Wiring (Fase 3)', () => {
       expect(res.kpi.grossRevenue).toBe(450000);
       expect(res.kpi.totalDiscount).toBe(30000);
 
-      // AOV denominator adalah activeBookings: 450k / 3 = 150k (BUKAN 450k / 4 = 112.5k)
-      expect(res.kpi.aov).toBe(150000);
+      // AOV kanonis (2026-12-08): nilai layanan bersih realisasi ÷ reservasi
+      // realisasi non-batal, tanpa ongkir. (200-20) + 150 + (100-10) = 420k /
+      // 3 reservasi = 140k. BUKAN totalRevenue/activeBookings 450k/3 = 150k.
+      expect(res.kpi.realizedServiceRevenue).toBe(420000);
+      expect(res.kpi.realizedBookings).toBe(3);
+      expect(res.kpi.aov).toBe(140000);
+      expect(res.kpi.nonCancelledBookings).toBe(3);
 
       // Repeat count = 1, active bookings = 3
       expect(res.kpi.repeatCustomersCount).toBe(1);

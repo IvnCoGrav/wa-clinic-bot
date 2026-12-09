@@ -59,14 +59,16 @@ export interface MonthlyGrowthResponse {
   items: MonthlyGrowthItem[];
 }
 
-function buildMonthlyAnalyticsCacheKey(
+export function buildMonthlyAnalyticsCacheKey(
   tenantId: string,
   year: number,
   month: number,
-  baselineMonths: number,
+  settings: AnalyticsBaselineSettings,
   includeBaseline: boolean
 ): string {
-  return `analytics:monthly:${tenantId}:${year}:${month}:${baselineMonths}:${includeBaseline ? 1 : 0}`;
+  // Mode & smoothing WAJIB masuk cache key: tanpa ini perubahan setelan baseline
+  // tenant bisa tertahan cache 30 detik dan menyajikan kurva dari mode lama.
+  return `analytics:monthly:${tenantId}:${year}:${month}:${settings.months}:${settings.mode}:${settings.smoothingWindowDays}:${settings.minMonths}:${includeBaseline ? 1 : 0}`;
 }
 
 function buildBaselineCacheKey(
@@ -91,18 +93,43 @@ function isCancelledStatus(status: unknown): boolean {
  */
 
 export interface MonthlyKpiSummary {
+  /** Omset bulan penuh (realisasi + jadwal yang belum terjadi), non-cancelled. */
   totalRevenue: number;
+  /** Omset yang sudah terjadi (hari booking <= hari ini WIB), non-cancelled. */
+  realizedRevenue: number;
+  /** Omset terjadwal (hari booking > hari ini WIB), non-cancelled. */
+  scheduledRevenue: number;
+  /** Nilai layanan bruto (sebelum diskon, tanpa ongkir), non-cancelled. */
   grossRevenue: number;
+  /** Total diskon tercatat pada reservasi non-cancelled bulan ini. */
   totalDiscount: number;
+  /** Alias dari `totalDiscount` (kontrak KPI 2026-12-08). */
+  discountTotal: number;
+  /** Nilai layanan bersih (setelah diskon, tanpa ongkir) sebulan penuh. */
+  serviceRevenue: number;
+  /** Nilai layanan bersih (setelah diskon, tanpa ongkir) s/d hari ini. */
+  realizedServiceRevenue: number;
   lunasRevenue: number;
   pendingRevenue: number;
+  realizedLunasRevenue: number;
+  realizedPendingRevenue: number;
+  /** Seluruh baris reservasi bulan ini (termasuk batal) — definisi legacy. */
   totalBookings: number;
+  /** Reservasi non-cancelled (realisasi + terjadwal). */
   activeBookings: number;
+  /** Alias eksplisit dari `activeBookings` untuk kontrak UI. */
+  nonCancelledBookings: number;
+  realizedBookings: number;
+  scheduledBookings: number;
   completedBookings: number;
+  /** Reservasi masa depan yang belum selesai (pipeline nyata). */
   upcomingBookings: number;
+  /** Reservasi lampau yang belum selesai & belum batal (perlu ditindaklanjuti). */
+  overdueBookings: number;
   cancelledBookings: number;
   cancellationRate: number;
-  aov: number; // Average Order Value
+  /** AOV = nilai layanan bersih realisasi / reservasi realisasi (non-cancelled). */
+  aov: number;
   repeatCustomersCount: number;
   newCustomersCount: number;
   repeatRatePercentage: number;
@@ -144,6 +171,12 @@ export interface PaymentMethodItem {
   revenue: number;
   count: number;
   percentage: number;
+  /**
+   * INSTRUMENT = alat bayar nyata (TRANSFER/QRIS/CASH) untuk reservasi lunas.
+   * STATUS = kolektibilitas (belum lunas / selesai belum verifikasi).
+   * Dua dimensi ini tidak boleh dicampur dalam satu seri tanpa penanda.
+   */
+  kind: 'INSTRUMENT' | 'STATUS';
 }
 
 export interface StaffPerformanceItem {
@@ -159,6 +192,11 @@ export interface TopServiceItem {
   serviceName: string;
   count: number;
   estimatedRevenue: number;
+  /**
+   * ITEM = dihitung dari baris `reservation_items` (1 item = 1 unit).
+   * BOOKING = fallback lama (1 reservasi = 1 unit). UI wajib membedakan satuan.
+   */
+  basis: 'ITEM' | 'BOOKING';
 }
 
 export interface TransactionLedgerItem {
@@ -171,6 +209,9 @@ export interface TransactionLedgerItem {
   assignedStaffName: string;
   location: string;
   treatmentFee: number;
+  discountAmount: number;
+  /** Nilai layanan bersih setelah diskon (belum termasuk ongkir). */
+  netFee: number;
   deliveryFee: number;
   totalFee: number;
   paymentMethod: string;
@@ -188,12 +229,21 @@ export interface BaselineMeta {
   monthsUsed: number;
   windowStart: { year: number; month: number };
   windowEnd: { year: number; month: number };
+  /** Apakah bulan lalu (M-1) punya data — untuk disabled state toggle "Bulan Lalu". */
+  previousMonthAvailable: boolean;
 }
 
 export interface MonthlyAnalyticsResponse {
   year: number;
   month: number;
   monthName: string;
+  /** Posisi bulan terhadap hari ini (WIB). */
+  monthPosition: MonthPosition;
+  /** Hari acuan realisasi: D untuk bulan lampau, hari ini untuk bulan berjalan, 0 untuk bulan depan. */
+  asOfDay: number;
+  daysInMonth: number;
+  /** Proyeksi hanya mungkin untuk bulan berjalan yang belum berakhir. */
+  isForecastAvailable: boolean;
   kpi: MonthlyKpiSummary;
   revenueBasis: RevenueBasisMeta;
   target?: FinancialTargets;
@@ -371,7 +421,7 @@ export class FinancialAnalyticsService {
       tenantId,
       year,
       month,
-      effectiveSettings.months,
+      effectiveSettings,
       includeBaseline
     );
     const cached = responseCacheService.get<MonthlyAnalyticsResponse>(cacheKey);
@@ -456,21 +506,30 @@ export class FinancialAnalyticsService {
     }
 
     let totalRevenue = 0;
+    let realizedRevenue = 0;
+    let scheduledRevenue = 0;
     let grossRevenue = 0;
     let totalDiscount = 0;
+    let serviceRevenue = 0;
+    let realizedServiceRevenue = 0;
     let lunasRevenue = 0;
     let pendingRevenue = 0;
+    let realizedLunasRevenue = 0;
+    let realizedPendingRevenue = 0;
     let activeBookings = 0;
+    let realizedBookings = 0;
+    let scheduledBookings = 0;
     let completedBookings = 0;
     let upcomingBookings = 0;
+    let overdueBookings = 0;
     let cancelledBookings = 0;
     let repeatCount = 0;
     let totalDeliveryFee = 0;
 
     const categoryMap = new Map<string, { revenue: number; count: number }>();
-    const paymentMap = new Map<string, { revenue: number; count: number }>();
+    const paymentMap = new Map<string, { revenue: number; count: number; kind: 'INSTRUMENT' | 'STATUS' }>();
     const staffMap = new Map<string, { name: string; role: string; total: number; completed: number; revenue: number }>();
-    const serviceMap = new Map<string, { count: number; revenue: number }>();
+    const serviceMap = new Map<string, { count: number; revenue: number; basis: 'ITEM' | 'BOOKING' }>();
     const transactions: TransactionLedgerItem[] = [];
 
     const nowMs = Date.now();
@@ -497,6 +556,14 @@ export class FinancialAnalyticsService {
       // Seam kanonis: completed-tanpa-bayar ditampilkan sebagai
       // SELESAI_BELUM_VERIFIKASI, bukan "Tagih di Tempat" (menyesatkan).
       const paymentDisplayStatus = getPaymentDisplayStatus(r as any);
+      // "Sudah terjadi" = hari booking (WIB) <= hari ini WIB. Sama dengan
+      // isPastOrToday di dailyTrend agar KPI dan kurva akumulasi satu definisi.
+      const bookingMs = r.booking_date ? new Date(r.booking_date).getTime() : NaN;
+      const bookingWib = Number.isFinite(bookingMs) ? new Date(bookingMs + WIB_OFFSET_MS) : null;
+      const bookingDayStartWibMs = bookingWib
+        ? Date.UTC(bookingWib.getUTCFullYear(), bookingWib.getUTCMonth(), bookingWib.getUTCDate())
+        : nowWibMs;
+      const hasHappened = bookingDayStartWibMs <= nowWibMs;
 
       if (isCancelled) {
         cancelledBookings++;
@@ -505,16 +572,31 @@ export class FinancialAnalyticsService {
         totalRevenue += totalFee;
         grossRevenue += treatmentFee;
         totalDiscount += discount;
+        serviceRevenue += treatmentNet;
         totalDeliveryFee += deliveryFee;
+
+        if (hasHappened) {
+          realizedBookings++;
+          realizedRevenue += totalFee;
+          realizedServiceRevenue += treatmentNet;
+        } else {
+          scheduledBookings++;
+          scheduledRevenue += totalFee;
+        }
 
         if (isLunas) {
           lunasRevenue += totalFee;
+          if (hasHappened) realizedLunasRevenue += totalFee;
         } else {
           pendingRevenue += totalFee;
+          if (hasHappened) realizedPendingRevenue += totalFee;
         }
 
         if (isCompleted) {
           completedBookings++;
+        } else if (hasHappened) {
+          // Lampau tapi belum selesai: bukan pipeline, tapi pekerjaan tertunda.
+          overdueBookings++;
         } else {
           upcomingBookings++;
         }
@@ -525,8 +607,8 @@ export class FinancialAnalyticsService {
 
         // Daily trend bucket
         if (r.booking_date) {
-          const bookingWib = new Date(new Date(r.booking_date).getTime() + 7 * 3600 * 1000);
-          const dayNum = bookingWib.getUTCDate();
+          const bucketWib = new Date(new Date(r.booking_date).getTime() + WIB_OFFSET_MS);
+          const dayNum = bucketWib.getUTCDate();
           const bucket = dailyMap.get(dayNum);
           if (bucket) {
             bucket.revenue += totalFee;
@@ -553,16 +635,23 @@ export class FinancialAnalyticsService {
         catEntry.count += 1;
         categoryMap.set(catKey, catEntry);
 
-        // Payment method breakdown
-        const payKey = (
-          r.payment_method ||
-          (paymentDisplayStatus === 'LUNAS'
-            ? 'LUNAS_TANPA_METODE'
-            : paymentDisplayStatus === 'SELESAI_BELUM_VERIFIKASI'
-            ? 'SELESAI_BELUM_VERIFIKASI'
-            : 'TAGIH_DI_TEMPAT')
-        ).toUpperCase();
-        const payEntry = paymentMap.get(payKey) || { revenue: 0, count: 0 };
+        // Payment method breakdown — pisahkan INSTRUMEN (untuk yang sudah lunas)
+        // dari STATUS kolektibilitas (belum lunas). Sebelumnya reservasi pending
+        // yang kebetulan mengisi payment_method=TRANSFER ikut terhitung "Transfer".
+        const instrument = (r.payment_method || '').trim().toUpperCase();
+        const isInstrument = isLunas && Boolean(instrument);
+        const payKey = isInstrument
+          ? instrument
+          : paymentDisplayStatus === 'LUNAS'
+          ? 'LUNAS_TANPA_METODE'
+          : paymentDisplayStatus === 'SELESAI_BELUM_VERIFIKASI'
+          ? 'SELESAI_BELUM_VERIFIKASI'
+          : 'TAGIH_DI_TEMPAT';
+        const payEntry = paymentMap.get(payKey) || {
+          revenue: 0,
+          count: 0,
+          kind: isInstrument ? ('INSTRUMENT' as const) : ('STATUS' as const),
+        };
         payEntry.revenue += totalFee;
         payEntry.count += 1;
         paymentMap.set(payKey, payEntry);
@@ -581,17 +670,20 @@ export class FinancialAnalyticsService {
         if (Array.isArray(r.items) && r.items.length > 0) {
           for (const it of r.items) {
             const serviceName = it.custom_name?.trim() || 'Layanan Klinik';
-            const sEntry = serviceMap.get(serviceName) || { count: 0, revenue: 0 };
+            const sEntry = serviceMap.get(serviceName) || { count: 0, revenue: 0, basis: 'ITEM' as const };
             sEntry.count += 1;
             sEntry.revenue += it.price || 0;
+            sEntry.basis = 'ITEM';
             serviceMap.set(serviceName, sEntry);
           }
         } else {
           const serviceName = (r.treatment_detail || 'Treatment Homecare').split(/\r?\n|,|;/)[0].trim();
           if (serviceName) {
-            const sEntry = serviceMap.get(serviceName) || { count: 0, revenue: 0 };
+            const sEntry = serviceMap.get(serviceName) || { count: 0, revenue: 0, basis: 'BOOKING' as const };
             sEntry.count += 1;
-            sEntry.revenue += totalFee;
+            // Pakai nilai layanan (bukan totalFee) agar tidak mencampur ongkir
+            // ke dalam peringkat treatment.
+            sEntry.revenue += treatmentFee;
             serviceMap.set(serviceName, sEntry);
           }
         }
@@ -612,9 +704,11 @@ export class FinancialAnalyticsService {
         assignedStaffName: r.assigned_staff?.name || 'Belum Ditugaskan',
         location: locationParts.join(', ') || 'Alamat Belum Lengkap',
         treatmentFee,
+        discountAmount: discount,
+        netFee: treatmentNet,
         deliveryFee,
         totalFee,
-        paymentMethod: r.payment_method || (isLunas ? '' : paymentDisplayStatus),
+        paymentMethod: isLunas ? r.payment_method || '' : paymentDisplayStatus,
         paymentStatus: paymentDisplayStatus,
         status: r.status || 'pending',
         isRepeatOrder: Boolean(r.is_repeat_order),
@@ -622,7 +716,10 @@ export class FinancialAnalyticsService {
     }
 
     const totalBookings = rows.length;
-    const aov = activeBookings > 0 ? Math.round(totalRevenue / activeBookings) : 0;
+    // AOV kanonis: nilai layanan bersih (tanpa ongkir, setelah diskon) dibagi
+    // reservasi non-cancelled yang sudah terjadi. Penyebut TIDAK lagi memuat
+    // reservasi batal maupun jadwal masa depan.
+    const aov = realizedBookings > 0 ? Math.round(realizedServiceRevenue / realizedBookings) : 0;
     const newCustomersCount = Math.max(0, activeBookings - repeatCount);
     const repeatRatePercentage = activeBookings > 0
       ? parseFloat(((repeatCount / activeBookings) * 100).toFixed(1))
@@ -747,6 +844,7 @@ export class FinancialAnalyticsService {
       revenue: val.revenue,
       count: val.count,
       percentage: totalRevenue > 0 ? parseFloat(((val.revenue / totalRevenue) * 100).toFixed(1)) : 0,
+      kind: val.kind,
     })).sort((a, b) => b.revenue - a.revenue);
 
     // Format staff performance
@@ -759,12 +857,13 @@ export class FinancialAnalyticsService {
       revenueGenerated: val.revenue,
     })).sort((a, b) => b.revenueGenerated - a.revenueGenerated);
 
-    // Format top services
+    // Format top services — urut kontribusi omset, bukan sekadar volume.
     const topServices: TopServiceItem[] = Array.from(serviceMap.entries()).map(([serviceName, val]) => ({
       serviceName,
       count: val.count,
       estimatedRevenue: val.revenue,
-    })).sort((a, b) => b.count - a.count).slice(0, 10);
+      basis: val.basis,
+    })).sort((a, b) => b.estimatedRevenue - a.estimatedRevenue).slice(0, 10);
 
     const baselineMeta: BaselineMeta = baselineResult
       ? {
@@ -776,6 +875,7 @@ export class FinancialAnalyticsService {
           monthsUsed: baselineResult.monthsUsed,
           windowStart: baselineResult.windowStart,
           windowEnd: baselineResult.windowEnd,
+          previousMonthAvailable: baselineResult.previousMonth.byDay.size > 0,
         }
       : {
           available: false,
@@ -786,22 +886,39 @@ export class FinancialAnalyticsService {
           monthsUsed: 0,
           windowStart: shiftWibMonth(year, month, -effectiveSettings.months),
           windowEnd: shiftWibMonth(year, month, -1),
+          previousMonthAvailable: false,
         };
 
     const result: MonthlyAnalyticsResponse = {
       year,
       month,
       monthName,
+      monthPosition,
+      asOfDay,
+      daysInMonth,
+      isForecastAvailable:
+        monthPosition === 'current' && asOfDay > 0 && asOfDay < daysInMonth,
       kpi: {
         totalRevenue,
+        realizedRevenue,
+        scheduledRevenue,
         grossRevenue,
         totalDiscount,
+        discountTotal: totalDiscount,
+        serviceRevenue,
+        realizedServiceRevenue,
         lunasRevenue,
         pendingRevenue,
+        realizedLunasRevenue,
+        realizedPendingRevenue,
         totalBookings,
         activeBookings,
+        nonCancelledBookings: activeBookings,
+        realizedBookings,
+        scheduledBookings,
         completedBookings,
         upcomingBookings,
+        overdueBookings,
         cancelledBookings,
         cancellationRate,
         aov,
@@ -850,6 +967,8 @@ export class FinancialAnalyticsService {
       'Terapis Penanggung Jawab',
       'Lokasi / Alamat',
       'Tarif Layanan (Rp)',
+      'Diskon (Rp)',
+      'Nilai Layanan Bersih (Rp)',
       'Ongkir (Rp)',
       'Total Tagihan (Rp)',
       'Metode Pembayaran',
@@ -882,6 +1001,8 @@ export class FinancialAnalyticsService {
         escapeCsv(t.assignedStaffName),
         escapeCsv(t.location),
         t.treatmentFee,
+        t.discountAmount,
+        t.netFee,
         t.deliveryFee,
         t.totalFee,
         escapeCsv(t.paymentMethod),

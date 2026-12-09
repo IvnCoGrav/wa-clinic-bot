@@ -36,7 +36,13 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
   const currentRevenue = item.revenue !== undefined && item.revenue !== null ? Number(item.revenue) : null;
   const lunasRevenue = Number(item.lunasRevenue ?? 0);
   const pendingRevenue = Number(item.pendingRevenue ?? 0);
-  const currentBookings = item.bookings !== undefined ? Number(item.bookings) : Number(item.bookingsCount ?? 0);
+  const currentBookings =
+    item.bookings === null || item.bookings === undefined
+      ? item.bookingsCount !== null && item.bookingsCount !== undefined
+        ? Number(item.bookingsCount)
+        : null
+      : Number(item.bookings);
+  const notYetHappened = currentRevenue === null && currentBookings === null;
 
   const prevRevenue = item.lastMonthRevenue !== undefined && item.lastMonthRevenue !== null
     ? Number(item.lastMonthRevenue)
@@ -98,9 +104,15 @@ export const DailyComparisonTooltip: React.FC<DailyComparisonTooltipProps> = ({
             <span>{labels.current}:</span>
           </span>
           <span className="font-bold text-accent">
-            {formatValue(currentValue)}
+            {notYetHappened ? 'Belum terjadi' : formatValue(currentValue)}
           </span>
         </div>
+
+        {notYetHappened && (
+          <div className="pl-3.5 text-[11px] text-ink-3 italic">
+            Jadwal masa depan — belum dihitung sebagai realisasi.
+          </div>
+        )}
 
         {/* Jika tampilan utama Treatment, tampilkan Nilai Booking sebagai informasi pendukung */}
         {isBookings && currentRevenue !== null && (
