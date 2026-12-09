@@ -143,6 +143,12 @@ model Customer {
 
   ltv_cache               Int            @default(0)
 
+  /// [AG] Penyesuaian jumlah treatment awal dari kartu fisik loyalty offline.
+  loyalty_offset          Int            @default(0)
+  /// [AG] Catatan admin saat menyinkronkan kartu loyalty fisik lama.
+  loyalty_notes           String?        @db.Text
+  loyalty_redemptions     LoyaltyRedemption[]
+
   @@index([tenant_id])
   @@index([tenant_id, created_at])
   @@index([tenant_id, is_sandbox_test])
@@ -328,6 +334,11 @@ model Reservation {
   // kebenaran harga tetap di sistem; Google Sheets hanya cermin. Nullable agar
   // baris lama tetap valid (dibaca sebagai 0).
   discount_amount          Int?
+  /// [AG] Metadata persentase diskon loyalty/ultah yang diterapkan (nominal tetap di discount_amount).
+  loyalty_discount_pct     Int?
+  /// [AG] Metadata jenis klaim loyalty: 'milestone' | 'birthday' | null.
+  loyalty_redemption_type  String?
+  loyalty_redemptions      LoyaltyRedemption[]
   purchase_review_status   String            @default("pending")
   payment_method           String?
   proof_url                String?
@@ -1545,4 +1556,37 @@ model CronJobHeartbeat {
   updated_at           DateTime @updatedAt
 
   @@map("cron_job_heartbeats")
+}
+
+/// [AG] Ledger append-only klaim voucher loyalty (milestone 4/8/12 & ulang tahun anak 30%).
+/// Pembatalan tidak menghapus baris (status = 'VOIDED', active_claim_key = NULL) demi integritas audit.
+model LoyaltyRedemption {
+  id               String       @id @default(uuid())
+  tenant_id        String       @default("default-tenant")
+  customer_id      String
+  customer         Customer     @relation(fields: [customer_id], references: [id], onDelete: Cascade)
+  reservation_id   String?
+  reservation      Reservation? @relation(fields: [reservation_id], references: [id], onDelete: SetNull)
+  cycle_number     Int
+  treatment_number Int
+  discount_pct     Int
+  discount_amount  Int          @default(0)
+  /// 'milestone' | 'birthday'
+  redemption_type  String
+  /// 'reservation' | 'offline_card'
+  source           String       @default("reservation")
+  /// 'PENDING' | 'CONFIRMED' | 'VOIDED'
+  status           String       @default("CONFIRMED")
+  /// Kunci unik klaim aktif `${tenantId}:${customerId}:${cycleNumber}:${discountPct}` (NULL saat VOIDED).
+  active_claim_key String?      @unique
+  policy_version   Int          @default(1)
+  child_id         String?
+  voided_at        DateTime?
+  void_reason      String?
+  created_at       DateTime     @default(now())
+  updated_at       DateTime     @updatedAt
+
+  @@index([tenant_id, customer_id, cycle_number])
+  @@index([reservation_id])
+  @@map("loyalty_redemptions")
 }

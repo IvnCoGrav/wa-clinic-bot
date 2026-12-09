@@ -70,6 +70,8 @@ import { resolveStaffName } from '../../utils/resolveStaffName';
 import { AddressBookDrawer } from '../customer/AddressBookDrawer';
 import { recommendSlots, formatMinutesToTime } from '../../utils/slotRecommendations';
 import { buildReservationCommercialPayload } from '../../utils/reservationCommercialPayload';
+import { useCustomerLoyalty } from '../../hooks/useCustomerLoyalty';
+import { LoyaltyDiscountBanner } from '../loyalty/LoyaltyDiscountBanner';
 
 // Koordinat klinik fallback (netral). Nilai sebenarnya diambil per tenant dari
 // `GET /api/admin/tenant-settings` saat modal dibuka (Cfg-015).
@@ -237,6 +239,13 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
 
   // Form State
   const [customerId, setCustomerId] = useState('');
+  const [loyaltyDiscountPct, setLoyaltyDiscountPct] = useState<number | null>(
+    (initialReservation as any)?.loyalty_discount_pct ?? null
+  );
+  const [loyaltyRedemptionType, setLoyaltyRedemptionType] = useState<'milestone' | 'birthday' | null>(
+    ((initialReservation as any)?.loyalty_redemption_type as any) ?? null
+  );
+  const { summary: customerLoyaltySummary } = useCustomerLoyalty(customerId);
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomerInfo, setSelectedCustomerInfo] = useState<any | null>(null);
   const [customerResults, setCustomerResults] = useState<any[]>([]);
@@ -1885,6 +1894,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
         landmark: landmark.trim() || undefined,
         babies: babies.filter((b) => b.name.trim().length > 0),
         ...buildReservationCommercialPayload(subtotalTreatments, discount),
+        ...(loyaltyDiscountPct ? { loyaltyDiscountPct, loyaltyRedemptionType } : {}),
         ongkir: Number(ongkir) || 0,
         requestId: submitRequestIdRef.current || undefined,
         ...(force ? { force: true } : {}),
@@ -1909,6 +1919,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
       landmark: landmark.trim() || undefined,
       babies: babies.filter((b) => b.name.trim().length > 0),
       ...buildReservationCommercialPayload(subtotalTreatments, discount),
+      loyaltyDiscountPct: loyaltyDiscountPct ?? null,
+      loyaltyRedemptionType: loyaltyRedemptionType ?? null,
       ongkir: Number(ongkir) || 0,
       ...(force ? { force: true } : {}),
     };
@@ -3784,6 +3796,23 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* [AG] Banner 1-Klik Terapkan Diskon Loyalty / Ulang Tahun */}
+            <LoyaltyDiscountBanner
+              summary={customerLoyaltySummary}
+              treatmentSubtotalRp={subtotalTreatments}
+              appliedPct={loyaltyDiscountPct}
+              onApplyDiscount={({ discountAmount, loyaltyDiscountPct: pct, loyaltyRedemptionType: type }) => {
+                setDiscount(Math.min(subtotalTreatments, discountAmount));
+                setLoyaltyDiscountPct(pct);
+                setLoyaltyRedemptionType(type);
+              }}
+              onClearDiscount={() => {
+                setDiscount(0);
+                setLoyaltyDiscountPct(null);
+                setLoyaltyRedemptionType(null);
+              }}
+            />
 
             {/* Grand Total Bar */}
             <div className="pt-2 border-t border-divider flex items-center justify-between text-xs">

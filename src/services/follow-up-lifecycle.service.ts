@@ -491,6 +491,14 @@ export class FollowUpLifecycleService {
     } catch (err: any) {
       console.error('[FollowUp Lifecycle] Error cancelling follow-ups for reservation:', err.message);
     }
+
+    // [AG] Void klaim voucher loyalty secara append-only agar kuota kembali ke pool customer.
+    try {
+      const { loyaltyService } = await import('./loyalty.service');
+      await loyaltyService.voidLoyaltyForReservation(tenantId, reservationId, 'reservation_cancelled');
+    } catch (err: any) {
+      console.warn('[FollowUp Lifecycle] Error voiding loyalty for cancelled reservation:', err?.message || err);
+    }
   }
 
   /**

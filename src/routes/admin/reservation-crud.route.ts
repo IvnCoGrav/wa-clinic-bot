@@ -1101,6 +1101,40 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
             console.warn('[Admin API] Gagal update Customer.ongkir saat CREATE reservation:', (e as Error).message);
           }
         }
+
+        // [AG] Klaim voucher loyalty atomik bila admin menerapkan diskon loyalty/ultah saat buat reservasi
+        const rawLoyaltyPct = (request.body as any)?.loyaltyDiscountPct ?? (request.body as any)?.loyalty_discount_pct;
+        const rawLoyaltyType = (request.body as any)?.loyaltyRedemptionType ?? (request.body as any)?.loyalty_redemption_type;
+        const parsedLoyaltyPct = rawLoyaltyPct !== undefined && rawLoyaltyPct !== null ? Math.round(Number(rawLoyaltyPct)) : 0;
+        if (parsedLoyaltyPct > 0 && coreResult?.reservationId) {
+          const { loyaltyService } = await import('../../services/loyalty.service');
+          const claim = await loyaltyService.claimLoyaltyForReservation({
+            tenantId,
+            customerId,
+            reservationId: coreResult.reservationId,
+            treatmentSubtotalRp: finalPurchaseValue ?? 0,
+            requestedPct: parsedLoyaltyPct,
+            requestedType: typeof rawLoyaltyType === 'string' ? rawLoyaltyType : null,
+            status: 'PENDING',
+          });
+          if (!claim.ok) {
+            // Rollback reservasi yang baru dibuat agar tidak ada booking diskon invalid
+            await prisma.reservation.delete({ where: { id: coreResult.reservationId } }).catch(() => {});
+            return reply.status(409).send({
+              success: false,
+              code: 'LOYALTY_CLAIM_CONFLICT',
+              error: claim.error || 'Gagal mengklaim voucher loyalty.',
+            });
+          }
+          await prisma.reservation.update({
+            where: { id: coreResult.reservationId },
+            data: {
+              loyalty_discount_pct: claim.discountPct,
+              loyalty_redemption_type: claim.redemptionType,
+              ...(parsedDiscount === null ? { discount_amount: claim.discountAmount } : {}),
+            },
+          }).catch(() => {});
+        }
  
         // Persist patokan/landmark ke preferences (tidak melewati saveReservation
         // karena ReservationMutationParams tidak memiliki field landmark).

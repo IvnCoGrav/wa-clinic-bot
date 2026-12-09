@@ -11,6 +11,7 @@ import {
 import { SkeletonRows } from '../ui/StateViews';
 import { StaffOwnershipBadge } from '../common/StaffOwnershipBadge';
 import { CustomerFollowUpSection } from '../customer/CustomerFollowUpSection';
+import { CustomerLoyaltyCard } from '../loyalty/CustomerLoyaltyCard';
 import { formatClinicalAge } from '../../utils/clinicalAge';
 import {
   getLocationBadgeConfig,
@@ -348,6 +349,12 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
           </>
         )}
       </div>
+
+      {/* [AG] Ringkasan Kartu Loyalty & Sinkronisasi Kartu Offline */}
+      <CustomerLoyaltyCard
+        customerId={customerId}
+        customerPhone={customerDetailData?.phone || selectedChat?.customerPhone}
+      />
 
       {/* Antrean Follow-Up (reusable modular) */}
       <CustomerFollowUpSection

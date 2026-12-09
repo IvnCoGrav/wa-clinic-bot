@@ -55,6 +55,35 @@ const DEFAULT_INBOUND_SILENCE_MINUTES = 60;
 const MIN_INBOUND_SILENCE_MINUTES = 5;
 const MAX_INBOUND_SILENCE_MINUTES = 1440;
 
+export interface LoyaltyMilestoneConfig {
+  treatmentNumber: number;
+  discountPct: number;
+}
+
+export interface LoyaltySettings {
+  enabled: boolean;
+  policyVersion: number;
+  cycleLength: number;
+  milestones: LoyaltyMilestoneConfig[];
+  birthdayDiscountPct: number;
+  birthdayMinTreatmentCount: number;
+  includeLinkInInvoice: boolean;
+}
+
+export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
+  enabled: false,
+  policyVersion: 1,
+  cycleLength: 12,
+  milestones: [
+    { treatmentNumber: 4, discountPct: 10 },
+    { treatmentNumber: 8, discountPct: 20 },
+    { treatmentNumber: 12, discountPct: 30 },
+  ],
+  birthdayDiscountPct: 30,
+  birthdayMinTreatmentCount: 4,
+  includeLinkInInvoice: true,
+};
+
 export interface TenantSettingsView {
   clinicLocation: ClinicLocation;
   operationalHours: OperationalHours;
@@ -65,6 +94,7 @@ export interface TenantSettingsView {
   delayWatchdog: DelayWatchdogSettings;
   financialTargets: FinancialTargets;
   wahaMonitor: WahaMonitorSettings;
+  loyalty: LoyaltySettings;
 }
 
 export interface ClinicLocationPatch {
@@ -88,6 +118,7 @@ export interface TenantSettingsPatch {
     monthlyBookingTarget?: number | null;
   };
   wahaMonitor?: { inboundSilenceMinutes?: number };
+  loyalty?: Partial<LoyaltySettings>;
 }
 
 export type ParseResult =
@@ -112,6 +143,16 @@ const TOP_LEVEL_KEYS = [
   'delayWatchdog',
   'financialTargets',
   'wahaMonitor',
+  'loyalty',
+] as const;
+const LOYALTY_KEYS = [
+  'enabled',
+  'policyVersion',
+  'cycleLength',
+  'milestones',
+  'birthdayDiscountPct',
+  'birthdayMinTreatmentCount',
+  'includeLinkInInvoice',
 ] as const;
 const MAX_TEXT_LENGTH = 200;
 const MAX_LOGO_URL_LENGTH = 500;
@@ -445,6 +486,100 @@ export function parseTenantSettingsPatch(raw: unknown): ParseResult {
     }
   }
 
+  if (raw.loyalty !== undefined) {
+    if (!isPlainObject(raw.loyalty)) {
+      errors.push('loyalty harus berupa objek.');
+    } else {
+      rejectUnknownKeys(raw.loyalty, LOYALTY_KEYS, 'loyalty.', errors);
+      const src = raw.loyalty;
+      const dst: Partial<LoyaltySettings> = {};
+
+      if (src.enabled !== undefined) {
+        if (typeof src.enabled !== 'boolean') errors.push('loyalty.enabled harus boolean.');
+        else dst.enabled = src.enabled;
+      }
+      if (src.includeLinkInInvoice !== undefined) {
+        if (typeof src.includeLinkInInvoice !== 'boolean') {
+          errors.push('loyalty.includeLinkInInvoice harus boolean.');
+        } else dst.includeLinkInInvoice = src.includeLinkInInvoice;
+      }
+      if (src.policyVersion !== undefined) {
+        if (!isFiniteNumber(src.policyVersion) || !Number.isInteger(src.policyVersion) || src.policyVersion < 1) {
+          errors.push('loyalty.policyVersion harus bilangan bulat >= 1.');
+        } else dst.policyVersion = src.policyVersion;
+      }
+      const effectiveCycle =
+        isFiniteNumber(src.cycleLength) && Number.isInteger(src.cycleLength)
+          ? src.cycleLength
+          : DEFAULT_LOYALTY_SETTINGS.cycleLength;
+      if (src.cycleLength !== undefined) {
+        if (
+          !isFiniteNumber(src.cycleLength) ||
+          !Number.isInteger(src.cycleLength) ||
+          src.cycleLength < 1 ||
+          src.cycleLength > 100
+        ) {
+          errors.push('loyalty.cycleLength harus bilangan bulat 1..100.');
+        } else dst.cycleLength = src.cycleLength;
+      }
+      if (src.birthdayDiscountPct !== undefined) {
+        if (
+          !isFiniteNumber(src.birthdayDiscountPct) ||
+          !Number.isInteger(src.birthdayDiscountPct) ||
+          src.birthdayDiscountPct < 1 ||
+          src.birthdayDiscountPct > 100
+        ) {
+          errors.push('loyalty.birthdayDiscountPct harus bilangan bulat 1..100.');
+        } else dst.birthdayDiscountPct = src.birthdayDiscountPct;
+      }
+      if (src.birthdayMinTreatmentCount !== undefined) {
+        if (
+          !isFiniteNumber(src.birthdayMinTreatmentCount) ||
+          !Number.isInteger(src.birthdayMinTreatmentCount) ||
+          src.birthdayMinTreatmentCount < 1 ||
+          src.birthdayMinTreatmentCount > effectiveCycle
+        ) {
+          errors.push(`loyalty.birthdayMinTreatmentCount harus bilangan bulat 1..${effectiveCycle}.`);
+        } else dst.birthdayMinTreatmentCount = src.birthdayMinTreatmentCount;
+      }
+      if (src.milestones !== undefined) {
+        if (!Array.isArray(src.milestones)) {
+          errors.push('loyalty.milestones harus berupa array.');
+        } else {
+          const seen = new Set<number>();
+          const parsedMilestones: LoyaltyMilestoneConfig[] = [];
+          for (let i = 0; i < src.milestones.length; i++) {
+            const m = src.milestones[i];
+            if (!isPlainObject(m)) {
+              errors.push(`loyalty.milestones[${i}] harus berupa objek.`);
+              continue;
+            }
+            const tn = m.treatmentNumber;
+            const dp = m.discountPct;
+            if (!isFiniteNumber(tn) || !Number.isInteger(tn) || tn < 1 || tn > effectiveCycle) {
+              errors.push(`loyalty.milestones[${i}].treatmentNumber harus bilangan bulat 1..${effectiveCycle}.`);
+              continue;
+            }
+            if (seen.has(tn)) {
+              errors.push(`loyalty.milestones[${i}].treatmentNumber (${tn}) duplikat.`);
+              continue;
+            }
+            if (!isFiniteNumber(dp) || !Number.isInteger(dp) || dp < 1 || dp > 100) {
+              errors.push(`loyalty.milestones[${i}].discountPct harus bilangan bulat 1..100.`);
+              continue;
+            }
+            seen.add(tn);
+            parsedMilestones.push({ treatmentNumber: tn, discountPct: dp });
+          }
+          parsedMilestones.sort((a, b) => a.treatmentNumber - b.treatmentNumber);
+          dst.milestones = parsedMilestones;
+        }
+      }
+
+      if (Object.keys(dst).length > 0) patch.loyalty = dst;
+    }
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   if (Object.keys(patch).length === 0) {
     return { ok: false, errors: ['Tidak ada setelan yang dikirim.'] };
@@ -524,6 +659,14 @@ export function applyTenantSettingsPatch(
       ...patch.wahaMonitor,
     };
   }
+  if (patch.loyalty) {
+    const prev = isPlainObject(current.loyalty) ? current.loyalty : {};
+    next.loyalty = {
+      ...prev,
+      ...patch.loyalty,
+      ...(patch.loyalty.milestones !== undefined ? { milestones: patch.loyalty.milestones } : {}),
+    };
+  }
 
   return next;
 }
@@ -582,6 +725,73 @@ async function readWahaMonitorSettings(tenantId: string): Promise<WahaMonitorSet
   }
 }
 
+export async function getLoyaltySettings(
+  tenantId: string = DEFAULT_TENANT_ID
+): Promise<LoyaltySettings> {
+  try {
+    const tenant = await (prisma as any).tenant?.findUnique?.({
+      where: { id: tenantId },
+      select: { settings: true },
+    });
+    const settings = isPlainObject(tenant?.settings) ? tenant.settings : {};
+    const raw = isPlainObject((settings as any).loyalty) ? (settings as any).loyalty : {};
+    const cycleLength =
+      isFiniteNumber(raw.cycleLength) && Number.isInteger(raw.cycleLength) && raw.cycleLength >= 1 && raw.cycleLength <= 100
+        ? raw.cycleLength
+        : DEFAULT_LOYALTY_SETTINGS.cycleLength;
+    const milestones = Array.isArray(raw.milestones)
+      ? raw.milestones
+          .filter(
+            (m: any) =>
+              isPlainObject(m) &&
+              isFiniteNumber(m.treatmentNumber) &&
+              Number.isInteger(m.treatmentNumber) &&
+              m.treatmentNumber >= 1 &&
+              m.treatmentNumber <= cycleLength &&
+              isFiniteNumber(m.discountPct) &&
+              Number.isInteger(m.discountPct) &&
+              m.discountPct >= 1 &&
+              m.discountPct <= 100
+          )
+          .map((m: any) => ({ treatmentNumber: m.treatmentNumber, discountPct: m.discountPct }))
+          .sort((a: LoyaltyMilestoneConfig, b: LoyaltyMilestoneConfig) => a.treatmentNumber - b.treatmentNumber)
+      : DEFAULT_LOYALTY_SETTINGS.milestones.map((m) => ({ ...m }));
+
+    return {
+      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_LOYALTY_SETTINGS.enabled,
+      policyVersion:
+        isFiniteNumber(raw.policyVersion) && Number.isInteger(raw.policyVersion) && raw.policyVersion >= 1
+          ? raw.policyVersion
+          : DEFAULT_LOYALTY_SETTINGS.policyVersion,
+      cycleLength,
+      milestones,
+      birthdayDiscountPct:
+        isFiniteNumber(raw.birthdayDiscountPct) &&
+        Number.isInteger(raw.birthdayDiscountPct) &&
+        raw.birthdayDiscountPct >= 1 &&
+        raw.birthdayDiscountPct <= 100
+          ? raw.birthdayDiscountPct
+          : DEFAULT_LOYALTY_SETTINGS.birthdayDiscountPct,
+      birthdayMinTreatmentCount:
+        isFiniteNumber(raw.birthdayMinTreatmentCount) &&
+        Number.isInteger(raw.birthdayMinTreatmentCount) &&
+        raw.birthdayMinTreatmentCount >= 1 &&
+        raw.birthdayMinTreatmentCount <= cycleLength
+          ? raw.birthdayMinTreatmentCount
+          : Math.min(DEFAULT_LOYALTY_SETTINGS.birthdayMinTreatmentCount, cycleLength),
+      includeLinkInInvoice:
+        typeof raw.includeLinkInInvoice === 'boolean'
+          ? raw.includeLinkInInvoice
+          : DEFAULT_LOYALTY_SETTINGS.includeLinkInInvoice,
+    };
+  } catch {
+    return {
+      ...DEFAULT_LOYALTY_SETTINGS,
+      milestones: DEFAULT_LOYALTY_SETTINGS.milestones.map((m) => ({ ...m })),
+    };
+  }
+}
+
 /**
  * Nilai efektif (default + override tenant) untuk ditampilkan/diedit admin.
  * Semua reader sudah punya cache 5 menit & fallback aman saat DB offline.
@@ -589,7 +799,7 @@ async function readWahaMonitorSettings(tenantId: string): Promise<WahaMonitorSet
 export async function getTenantSettingsView(
   tenantId: string = DEFAULT_TENANT_ID
 ): Promise<TenantSettingsView> {
-  const [clinicLocation, operationalHours, staffNotification, brand, extra, delayWatchdog, financialTargets, wahaMonitor] =
+  const [clinicLocation, operationalHours, staffNotification, brand, extra, delayWatchdog, financialTargets, wahaMonitor, loyalty] =
     await Promise.all([
       getClinicLocationAsync(tenantId),
       getOperationalHours(tenantId),
@@ -599,6 +809,7 @@ export async function getTenantSettingsView(
       getDelayWatchdogSettings(tenantId),
       getFinancialTargets(tenantId),
       readWahaMonitorSettings(tenantId),
+      getLoyaltySettings(tenantId),
     ]);
 
   return {
@@ -611,5 +822,6 @@ export async function getTenantSettingsView(
     delayWatchdog: { ...delayWatchdog },
     financialTargets: { ...financialTargets },
     wahaMonitor: { ...wahaMonitor },
+    loyalty,
   };
 }

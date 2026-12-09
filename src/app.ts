@@ -7,6 +7,7 @@ import { staffRoutes } from './routes/staff.route';
 import { healthRoutes } from './routes/health.route';
 import { trackingRoutes } from './routes/tracking.route';
 import { landingRoutes } from './routes/landing.route';
+import { loyaltyRoutes } from './routes/loyalty.route';
 import { mediaRoutes } from './routes/media.route';
 import { publicConfigRoutes } from './routes/public-config.route';
 import { telegramWebhookRoutes } from './routes/telegram-webhook.route';
@@ -288,6 +289,7 @@ export function buildApp() {
   app.register(staffRoutes);
   app.register(healthRoutes);
   app.register(trackingRoutes);
+  app.register(loyaltyRoutes);
   app.register(landingRoutes);
   app.register(mediaRoutes);
   app.register(publicConfigRoutes);

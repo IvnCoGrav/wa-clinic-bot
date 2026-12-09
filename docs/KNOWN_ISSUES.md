@@ -3,6 +3,13 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 384. [AG] [Loyalty/Security] URL Tracking Publik `/loyalty/:phone` Masih Memakai Nomor HP Tanpa Token/OTP (A-001) (2026-12-09, ACCEPTED RISK FASE 1)
+
+- **Status:** **ACCEPTED RISK (Fase 1).** Sesuai arahan bisnis, halaman tracking publik saat ini dibuka langsung dengan `/loyalty/:phone` (dan `/loyalty/:tenantSlug/:phone`) agar 1-klik mudah diakses customer.
+- **Risiko:** Nomor HP Indonesia dapat ditebak/dienumerasi sehingga pihak ketiga yang mengetahui atau menebak nomor HP berpotensi melihat nama sapaan, roadmap loyalty, bulan ulang tahun anak, dan riwayat tanggal/nama treatment selesai.
+- **Mitigasi yang sudah dipasang:** Rate limit per IP (`30 req/menit` di `src/routes/loyalty.route.ts`), `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, redaksi nomor HP di log, minimisasi PII (nol alamat rumah, koordinat GPS, harga, maupun catatan admin; `Child.birth_date` null tampil `"-"`), dan isolasi multi-tenant.
+- **Rencana tindak lanjut (Fase lanjutan):** Upgrade ke token acak/HMAC bertanda tangan per customer atau verifikasi OTP/4-digit terakhir.
+
 ## 383. [WAHA/LiveChat] Inbound mati ±7 jam meski sesi WORKING; kunci Signal perangkat korup; sync-full membuat 238 customer LID palsu (2026-12-01, RESOLVED — UPGRADED TO WAHA 2026.11.1 ON 2026-12-02)
 
 - **Status:** **RESOLVED di source & live server.** Fix kode #383 telah terdeploy (`8559a6e9`). Pada 2026-12-02 gejala inbound mati kembali berulang (`472 menit` sunyi) karena bug upstream `devlikeapro/waha#2346` / `Baileys#2858` (`Stream Errored (ack)` tiap 50 menit pada `<status>` stanza) di `noweb-2026.7.2`. Live server telah di-upgrade ke `devlikeapro/waha:noweb-2026.11.1` + `WAHA_NOWEB_WA_VERSION=auto-web` (tanpa QR ulang): `presence=online`, 95 pesan tertunda langsung masuk (`drift_over_60s=0`).

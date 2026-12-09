@@ -831,4 +831,68 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
 
   fastify.put('/api/admin/customers/:id', handleUpdateCustomer);
   fastify.patch('/api/admin/customers/:id', handleUpdateCustomer);
+
+  /**
+   * [AG] GET /api/admin/customers/:id/loyalty
+   * Mengambil ringkasan loyalty program (siklus, sisa voucher, kelayakan ultah, riwayat).
+   */
+  fastify.get('/api/admin/customers/:id/loyalty', async (request: FastifyRequest, reply: FastifyReply) => {
+    const { id } = request.params as { id: string };
+    const tenantId = tenantOf(request);
+    try {
+      const { loyaltyService } = await import('../../services/loyalty.service');
+      const summary = await loyaltyService.getCustomerLoyaltySummary(tenantId, id);
+      if (!summary) {
+        return reply.status(404).send({ success: false, error: 'Customer tidak ditemukan.' });
+      }
+      return reply.status(200).send({ success: true, data: summary });
+    } catch (err: any) {
+      return reply.status(500).send({ success: false, error: err?.message || 'Gagal memuat loyalty.' });
+    }
+  });
+
+  /**
+   * [AG] PATCH /api/admin/customers/:id/loyalty-baseline
+   * Penyesuaian poin awal & voucher yang sudah terpakai dari kartu fisik offline.
+   */
+  fastify.patch('/api/admin/customers/:id/loyalty-baseline', async (request: FastifyRequest, reply: FastifyReply) => {
+    const { id } = request.params as { id: string };
+    const tenantId = tenantOf(request);
+    const body = (request.body as any) || {};
+    const offset = Number(body.offset);
+    if (!Number.isFinite(offset) || !Number.isInteger(offset) || offset < -1000 || offset > 1000) {
+      return reply.status(400).send({
+        success: false,
+        error: 'offset harus bilangan bulat antara -1000 dan 1000.',
+      });
+    }
+    const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : body.notes === null ? null : undefined;
+    const usedOfflineSlots = Array.isArray(body.usedOfflineSlots) ? body.usedOfflineSlots : undefined;
+
+    try {
+      const { loyaltyService } = await import('../../services/loyalty.service');
+      const summary = await loyaltyService.adjustCustomerLoyaltyBaseline(tenantId, id, {
+        offset,
+        notes,
+        usedOfflineSlots,
+      });
+      if (!summary) {
+        return reply.status(404).send({ success: false, error: 'Customer tidak ditemukan.' });
+      }
+
+      await auditService.logAdminAction({
+        apiKey: (request as any).adminKeyUsed,
+        adminIdentity: (request as any).adminIdentity,
+        action: 'ADJUST_LOYALTY_BASELINE',
+        targetId: id,
+        payload: { offset, notes, usedOfflineSlotsCount: usedOfflineSlots?.length ?? 0 },
+        ipAddress: request.ip,
+        tenantId,
+      });
+
+      return reply.status(200).send({ success: true, data: summary });
+    } catch (err: any) {
+      return reply.status(500).send({ success: false, error: err?.message || 'Gagal menyimpan baseline loyalty.' });
+    }
+  });
 }

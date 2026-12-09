@@ -4,6 +4,17 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-09 - Feat [AG]: Sistem Loyalty Program (Ke-4/8/12 + Diskon Ultah 30%), Halaman Tracking Mobile-First (`/loyalty/:phone`), Sisip Invoice & Integrasi Dashboard/AI
+
+- **Konteks:** Mengdigitalisasi sistem kartu loyalty offline klinik (diskon 10%/20%/30% di treatment ke-4, ke-8, dan ke-12) beserta aturan diskon ulang tahun anak 30% (minimal mulai treatment ke-4 dalam siklus berjalan; jika 30% terambil saat ultah, sisa pool bergeser urut naik ke `10%` lalu `20%`), plus halaman tracking URL *mobile-first* untuk customer.
+- **Perubahan:**
+  1. **Konfigurasi Tenant & Skema DB (`tenant-settings.config.ts`, `prisma/schema.prisma`, `migrations/20261209000000_add_loyalty_program`):** Menambahkan setelan `loyalty` opt-in (`enabled: false` default) pada `Tenant.settings`, kolom `Customer.loyalty_offset` / `loyalty_notes`, metadata `Reservation.loyalty_discount_pct` / `loyalty_redemption_type`, serta ledger append-only `LoyaltyRedemption` dengan kunci unik `active_claim_key` (anti-over-redemption) dan FK `onDelete: SetNull` agar aman terhadap arsip reservasi.
+  2. **Domain Calculator & Service (`src/domain/loyalty-calculator.ts`, `src/services/loyalty.service.ts`):** Perhitungan deterministik siklus per `1` reservasi `completed`, evaluasi bulan ulang tahun anak berbasis WIB (`"-"` jika `birth_date` null), mekanisme geser pool urut naik, klaim atomik saat booking (`PENDING`), konfirmasi idempoten pada `reservation-lifecycle.service.ts`, void append-only pada `follow-up-lifecycle.service.ts`, dan pelestarian payload di `reservation-archive.service.ts`.
+  3. **Halaman Tracking Publik Mobile-First (`src/routes/loyalty.route.ts`, `src/landing/public/loyalty.html`):** Route terpisah (plus `'loyalty'` di `RESERVED_SLUGS`), rate limit per IP, `no-store`, `noindex`, CSP nonce, `503` jujur saat DB offline, serta UI responsif *mobile-first* (roadmap 4×3, sticky CTA WA, nol PII sensitif). Risiko enumerasi A-001 dicatat di `docs/KNOWN_ISSUES.md` (#384).
+  4. **Invoice Manual & Tool AI (`paymentInvoiceFormatter.ts`, `InvoiceGeneratorModal.tsx`, `ReservationDetailModal.tsx`, `src/v3/tools/get-loyalty-status.tool.ts`):** Menyisipkan link tracking `/loyalty/<phone>` ke invoice manual tanpa template WABA, serta menambah tool read-only `get_loyalty_status` untuk Bot AI.
+  5. **Admin Dashboard (`useCustomerLoyalty.ts`, `LoyaltyDiscountBanner.tsx`, `CustomerLoyaltyCard.tsx`, `CustomerDetailPanel.tsx`, `CreateReservationModal.tsx`):** Ringkasan kartu loyalty, salin link tracking, penyesuaian baseline + voucher kartu fisik lama, dan tombol 1-klik terapkan diskon ke `discount_amount`.
+- **Verifikasi:** `loyalty-calculator.test.ts` (11/11), `loyalty-service.test.ts` (5/5), `loyalty-route.test.ts` (3/3), `npm run typecheck`, `npm --prefix packages/admin-dashboard run build`, `npm run build`, `npm run docs:modules`, `npm run check:reuse`, dan `npm run check:ui-reuse`.
+
 #### 2026-12-08 - Feat [AG]: Soft-Delete & Bubble Abu-Abu "Pesan Ini Telah Dihapus" di LiveChat (Customer & Admin)
 
 - **Konteks:** Admin sebelumnya tidak bisa menghapus pesan dari customer (`INBOUND`), catatan internal, maupun pesan non-WAHA di LiveChat; selain itu bubble `is_revoked` masih memakai latar `bg-fill-1` yang samar dengan teks `"Pesan ini telah ditarik"`, serta event `message.any` revoke dari WAHA belum tertangkap di webhook.

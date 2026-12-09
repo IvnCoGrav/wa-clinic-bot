@@ -365,6 +365,42 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
           const gross = purchaseValue !== undefined ? Number(purchaseValue) : Number(existing.purchase_value || 0);
           updateData.discount_amount = d === null ? null : Math.min(d, Math.max(0, gross));
         }
+
+        // [AG] Klaim atau lepas metadata diskon loyalty saat update reservasi
+        const rawLoyaltyPct = (body as any)?.loyaltyDiscountPct ?? (body as any)?.loyalty_discount_pct;
+        const rawLoyaltyType = (body as any)?.loyaltyRedemptionType ?? (body as any)?.loyalty_redemption_type;
+        if (rawLoyaltyPct !== undefined) {
+          const { loyaltyService } = await import('../../services/loyalty.service');
+          const pct = rawLoyaltyPct === null ? 0 : Math.round(Number(rawLoyaltyPct));
+          if (pct > 0) {
+            const gross = purchaseValue !== undefined ? Number(purchaseValue) : Number(existing.purchase_value || 0);
+            const claim = await loyaltyService.claimLoyaltyForReservation({
+              tenantId,
+              customerId: existing.customer_id,
+              reservationId: id,
+              treatmentSubtotalRp: gross,
+              requestedPct: pct,
+              requestedType: typeof rawLoyaltyType === 'string' ? rawLoyaltyType : null,
+              status: existing.status === 'completed' ? 'CONFIRMED' : 'PENDING',
+            });
+            if (!claim.ok) {
+              return reply.status(409).send({
+                success: false,
+                code: 'LOYALTY_CLAIM_CONFLICT',
+                error: claim.error || 'Gagal mengklaim voucher loyalty.',
+              });
+            }
+            updateData.loyalty_discount_pct = claim.discountPct;
+            updateData.loyalty_redemption_type = claim.redemptionType;
+            if (discountAmount === undefined) {
+              updateData.discount_amount = Math.min(claim.discountAmount, Math.max(0, gross));
+            }
+          } else {
+            await loyaltyService.voidLoyaltyForReservation(tenantId, id, 'admin_removed_discount');
+            updateData.loyalty_discount_pct = null;
+            updateData.loyalty_redemption_type = null;
+          }
+        }
         if (status !== undefined) {
           const targetBookingDate = bookingDate !== undefined
             ? (bookingDate ? new Date(bookingDate) : null)
