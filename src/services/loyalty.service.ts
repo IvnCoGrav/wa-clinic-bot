@@ -32,6 +32,7 @@ export interface AdminLoyaltySummary {
 export interface PublicLoyaltyPayload {
   customerGreeting: string;
   clinicName: string;
+  clinicLogoUrl: string | null;
   clinicWhatsappPhone: string | null;
   state: LoyaltyState;
   history: Array<{
@@ -307,18 +308,21 @@ class LoyaltyService {
         data: {
           customerGreeting: extractFirstNameGreeting(customer.name),
           clinicName: brand?.businessName || tenantRow?.name || 'Klinik',
+          clinicLogoUrl: brand?.logoUrl || '/assets/kala-logo.svg',
           clinicWhatsappPhone: tenantRow?.phone_number ? normalizeLoyaltyPhone(tenantRow.phone_number) : null,
           state,
           history: completedReservations.map((r) => {
             const dt = r.booking_date ?? r.created_at;
+            const rawName = r.treatment_detail?.trim() || `Treatment ${r.treatment_category}`;
+            const cleanName = rawName.replace(/\s*\[Total\s+\d+\s*m(?:nt|enit)?\]\s*$/i, '').trim() || rawName;
             return {
               dateLabel: dt.toLocaleDateString('id-ID', {
-          timeZone: 'Asia/Jakarta',
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        }),
-              treatmentName: r.treatment_detail?.trim() || `Treatment ${r.treatment_category}`,
+                timeZone: 'Asia/Jakarta',
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              }),
+              treatmentName: cleanName,
               loyaltyDiscountPct: r.loyalty_discount_pct ?? null,
               loyaltyRedemptionType: r.loyalty_redemption_type ?? null,
             };
