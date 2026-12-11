@@ -431,15 +431,15 @@ export const FinancialAnalytics: React.FC = () => {
       },
       {
         key: 'new',
-        label: 'Pasien Baru',
+        label: 'Reservasi Baru',
         color: 'rgb(var(--c-d3))',
-        shape: 'area',
+        shape: 'line',
       },
       {
         key: 'repeat',
         label: 'Reservasi Repeat',
         color: 'rgb(var(--c-d7))',
-        shape: 'area',
+        shape: 'line',
       },
       {
         key: 'last',

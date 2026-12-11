@@ -154,15 +154,18 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
             </span>
           </div>
 
-          {/* Breakdown Pasien Baru vs Repeat */}
+          {/* Breakdown Reservasi Baru vs Repeat */}
           {newVal != null && repeatVal != null && (newVal > 0 || repeatVal > 0) && (
             <div className="pl-3.5 space-y-0.5 text-[11px] text-ink-3">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-info shrink-0" />
-                  <span>Pasien Baru:</span>
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: 'rgb(var(--c-d3))' }}
+                  />
+                  <span>Reservasi Baru:</span>
                 </span>
-                <span className="font-medium text-info">{formatVal(newVal)}</span>
+                <span className="font-medium" style={{ color: 'rgb(var(--c-d3))' }}>{formatVal(newVal)}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1">
@@ -172,7 +175,7 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
                   />
                   <span>Reservasi Repeat:</span>
                 </span>
-                <span className="font-medium text-accent">{formatVal(repeatVal)}</span>
+                <span className="font-medium" style={{ color: 'rgb(var(--c-d7))' }}>{formatVal(repeatVal)}</span>
               </div>
             </div>
           )}

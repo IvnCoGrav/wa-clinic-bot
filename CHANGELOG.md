@@ -4,6 +4,15 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-11 - Fix [AG]: Grafik Akumulasi MTD — Seri Baru vs Repeat Tidak Lagi Ditumpuk
+
+- **Konteks:** Di halaman Analitik Finansial (live, branch `feat/financial-mtd-forecast`), garis "Reservasi Repeat" selalu terlihat identik dengan garis Total Desember. Audit data live membuktikan angkanya benar dan terpisah (Total 71 = Baru 30 + Repeat 41; nilai booking 7.545.000 = 3.420.000 + 4.125.000), jadi cacatnya ada di lapisan render: kedua seri memakai `stackId="cum"` yang sama sehingga area repeat ditumpuk di atas area baru dan garis atasnya jatuh tepat di nilai total. Nilai seri juga berubah-ubah tergantung toggle seri lain (mis. repeat = 41 saat sendirian, tetapi tampil 71 saat baru ikut aktif).
+- **Perubahan:**
+  1. **Kontrak Seri Kanonis (`packages/admin-dashboard/src/lib/cumulativeSeries.ts`):** modul baru `buildCumulativeBreakdownSeries()` memetakan metrik (`bookings`/`revenue`) ke kolom akumulasi baru/repeat dengan `stackId: null` (seri independen).
+  2. **Render Grafik (`CumulativeTrendChart.tsx`):** breakdown baru/repeat dirender sebagai `Area` tanpa stacking (`stackId` dari kontrak, selalu kosong) dengan `fill="none"`, sehingga tiap garis menampilkan nilainya sendiri; total tetap `Area` saat sendirian dan menjadi `Line` tebal saat breakdown aktif.
+  3. **Label & Warna (`FinancialAnalytics.tsx`, `CumulativeComparisonTooltip.tsx`):** label "Pasien Baru" dikoreksi menjadi "Reservasi Baru" (basisnya reservasi `is_repeat_order=false`, bukan pasien unik) dan titik warna tooltip baru/repeat disamakan dengan warna garis (`--c-d3` / `--c-d7`).
+- **Verifikasi:** `tests/unit/cumulative-series.test.ts` (7 kasus, termasuk invariant `baru + repeat = total` dan pagar anti-`stackId`), `dashboard-metrics.test.ts` (13 kasus), `npm --prefix packages/admin-dashboard run build`, dan `npm run typecheck` hijau.
+
 #### 2026-12-09 - Feat [AG]: Integrasi Panduan Artikel KalaWeb Berbasis Usia Anak & Tahap Ibu ke Kartu Loyalty
 
 - **Konteks:** Customer di halaman `/loyalty/:phone` membutuhkan panduan edukatif yang relevan dengan usia si kecil atau tahap ibu (bukan artikel marketing/akuisisi umum yang terasa seperti spam). Kedua layanan (`wa-clinic-bot-app-1` & `kala-cms-app`) sudah berada dalam jaringan Docker internal `wa-clinic-bot_default`.

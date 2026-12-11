@@ -3,6 +3,20 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 386. [Analytics] `hasHappened` berbutir satu hari penuh → booking hari ini dihitung "sudah terjadi" sekaligus "lewat belum selesai" (2026-12-11, OPEN)
+
+- **Temuan (audit live, branch `feat/financial-mtd-forecast`):** `src/services/financial-analytics.service.ts` menentukan "sudah terjadi" dengan membandingkan awal hari WIB booking dengan `now` (`bookingDayStartWibMs <= nowWibMs`). Konsekuensinya, pada 11 Des 2026 pukul 07:28 WIB, 6 reservasi hari itu yang belum dikerjakan tetap dihitung sebagai realisasi (`realizedBookings`) **dan** masuk hitungan `overdueBookings`, sehingga KPI menampilkan "6 lewat belum selesai" padahal baru pagi.
+- **Dampak:** (1) KPI realisasi & overdue overstated di pagi hari; (2) basis proyeksi (`bookingsToDate` 71, `projectedEndBookings` 202.8) memakai angka yang belum benar-benar terjadi.
+- **Status:** OPEN — belum diperbaiki. Perbaikan fondasional yang diusulkan: bandingkan `booking_date` (jam slot) dengan waktu sekarang untuk status `overdue`, dan pertahankan granularitas hari hanya untuk `isPastOrToday` (permukaan grafik), bukan untuk partisi KPI realisasi.
+- **Catatan:** jangan diklaim sebagai regresi perubahan grafik akumulasi 2026-12-11 (temuan ini sudah ada sebelum perubahan tersebut).
+
+## 385. [Analytics] Sebagian reservasi punya `is_repeat_order` tidak konsisten dengan riwayat kunjungan pasien (2026-12-11, OPEN)
+
+- **Temuan (audit live):** Pada basis tanggal kunjungan 1–11 Des 2026, satu reservasi tanggal 1 Des bertanda `is_repeat_order = true` padahal itu kunjungan pertama pasien tersebut. Akibatnya breakdown API (30 baru / 41 repeat) berbeda tipis dari hitungan kunjungan-pertama (31 baru / 40 repeat).
+- **Dampak:** Rasio repeat & CAC per segmen bisa bergeser tipis; total tidak terpengaruh (baru + repeat = total tetap tepat di semua 11 hari).
+- **Status:** OPEN — belum diperbaiki. Perbaikan yang diusulkan: turunkan flag repeat secara deterministik dari riwayat kunjungan (first-visit) saat pembuatan reservasi, dan sediakan skrip rekonsiliasi untuk data historis, bukan menambal per kasus.
+- **Catatan:** bukan penyebab garis repeat menempel di total (itu cacat render `stackId`, sudah diperbaiki 2026-12-11).
+
 ## 384. [AG] [Loyalty/Security] URL Tracking Publik `/loyalty/:phone` Masih Memakai Nomor HP Tanpa Token/OTP (A-001) (2026-12-09, ACCEPTED RISK FASE 1)
 
 - **Status:** **ACCEPTED RISK (Fase 1).** Sesuai arahan bisnis, halaman tracking publik saat ini dibuka langsung dengan `/loyalty/:phone` (dan `/loyalty/:tenantSlug/:phone`) agar 1-klik mudah diakses customer.
