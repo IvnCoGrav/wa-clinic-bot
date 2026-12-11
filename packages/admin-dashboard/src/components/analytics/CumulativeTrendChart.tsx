@@ -13,6 +13,7 @@ import {
 import { ChartSeriesToggle, type ChartSeriesToggleItem } from './ChartSeriesToggle';
 import { CumulativeComparisonTooltip } from './CumulativeComparisonTooltip';
 import { chartTheme } from '../../lib/chartTheme';
+import { buildCumulativeBreakdownSeries } from '../../lib/cumulativeSeries';
 import { describeForecastMethod, type CumulativeChartPoint, type ForecastSummaryDto } from '../../lib/dashboard-metrics';
 import { formatRupiahRingkas } from '../../utils/money';
 
@@ -75,20 +76,20 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
     metricType === 'revenue'
       ? {
           total: 'cumulativeRevenue',
-          new: 'cumulativeNewRevenue',
-          repeat: 'cumulativeRepeatRevenue',
           last: 'cumulativeLastMonthRevenue',
           avg: 'cumulativeAvgRevenue',
           forecast: 'cumulativeForecastRevenue',
         }
       : {
           total: 'cumulativeBookings',
-          new: 'cumulativeNewBookings',
-          repeat: 'cumulativeRepeatBookings',
           last: 'cumulativeLastMonthBookings',
           avg: 'cumulativeAvgBookings',
           forecast: 'cumulativeForecastBookings',
         };
+
+  // Breakdown baru vs repeat: seri independen (tanpa stackId). Total = baru +
+  // repeat, jadi menumpuk keduanya membuat garis repeat menempel di total.
+  const breakdownSeries = buildCumulativeBreakdownSeries(metricType);
 
   const yTickFormatter =
     metricType === 'revenue'
@@ -114,14 +115,6 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
               <linearGradient id="colorCumRevenue" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor={SERIES_COLOR.total} stopOpacity={0.25} />
                 <stop offset="95%" stopColor={SERIES_COLOR.total} stopOpacity={0} />
-              </linearGradient>
-              <linearGradient id="colorCumNew" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={SERIES_COLOR.new} stopOpacity={0.22} />
-                <stop offset="95%" stopColor={SERIES_COLOR.new} stopOpacity={0} />
-              </linearGradient>
-              <linearGradient id="colorCumRepeat" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={SERIES_COLOR.repeat} stopOpacity={0.22} />
-                <stop offset="95%" stopColor={SERIES_COLOR.repeat} stopOpacity={0} />
               </linearGradient>
             </defs>
 
@@ -194,32 +187,24 @@ export const CumulativeTrendChart: React.FC<CumulativeTrendChartProps> = ({
               )
             )}
 
-            {/* 2. Realisasi Stacked Breakdown (Pasien Baru) */}
-            {visible.new && (
-              <Area
-                type="monotone"
-                dataKey={keys.new}
-                stackId="cum"
-                stroke={SERIES_COLOR.new}
-                fill="url(#colorCumNew)"
-                strokeWidth={2}
-                dot={false}
-                connectNulls={false}
-              />
-            )}
-
-            {/* 3. Realisasi Stacked Breakdown (Reservasi Repeat) */}
-            {visible.repeat && (
-              <Area
-                type="monotone"
-                dataKey={keys.repeat}
-                stackId="cum"
-                stroke={SERIES_COLOR.repeat}
-                fill="url(#colorCumRepeat)"
-                strokeWidth={2}
-                dot={false}
-                connectNulls={false}
-              />
+            {/* 2-3. Realisasi breakdown (baru vs repeat) — seri independen,
+                TIDAK ditumpuk. Nilai tiap garis harus terbaca apa adanya:
+                total = baru + repeat, jadi menumpuk keduanya membuat garis
+                repeat menempel di total. */}
+            {breakdownSeries.map((series) =>
+              visible[series.key] ? (
+                <Area
+                  key={series.key}
+                  type="monotone"
+                  dataKey={series.dataKey}
+                  stackId={series.stackId ?? undefined}
+                  stroke={SERIES_COLOR[series.key]}
+                  fill="none"
+                  strokeWidth={2}
+                  dot={false}
+                  connectNulls={false}
+                />
+              ) : null
             )}
 
             {/* 4. Bulan Lalu (Putus-Putus Halus) */}
