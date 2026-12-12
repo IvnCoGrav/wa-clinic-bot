@@ -1,3 +1,5 @@
+import { abbreviateCity } from './customerMapUtils';
+
 /**
  * reservationAddress.ts — Seam baca alamat tunggal (frontend).
  * Prioritas alamat efektif: KARTU alamat tertaut reservasi → raw_text form →
@@ -212,6 +214,21 @@ export function formatReservationKelurahan(
 ): string {
   const region = resolveReservationRegion(reservation);
   return region.kelurahan || region.kecamatan || '';
+}
+
+/**
+ * Label wilayah paling padat untuk kartu timeline LiveChat:
+ * "Kecamatan, sby" - kecamatan saja (fallback kelurahan bila kecamatan kosong)
+ * + singkatan kota. Duplikasi wilayah dilebur.
+ */
+export function formatReservationAreaShort(
+  reservation: ReservationAreaSource | null | undefined
+): string {
+  const region = resolveReservationRegion(reservation);
+  const area = region.kecamatan || region.kelurahan;
+  const city = abbreviateCity(region.kota);
+  if (area && city && !isSamePart(area, city)) return `${area}, ${city}`;
+  return area || city;
 }
 
 /**

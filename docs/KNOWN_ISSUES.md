@@ -3,6 +3,16 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 385. [AG] [LiveChat Timeline] Penyederhanaan Tampilan Kartu Jadwal Harian (2026-12-12, BY DESIGN)
+
+- **Status:** **DISENGAJA.** Kartu Jadwal Harian Bidan di sidebar kanan Live Chat sengaja diringkas agar muat di panel sempit: hanya jam rentang, nama singkat gelar (`B.`/`P.`), terapis, dan `kecamatan, kota-singkat`.
+- **Keterbatasan yang diterima:**
+  1. Peta singkatan kota hanya Surabaya/Sidoarjo/Gresik (`sby`/`sda`/`gsk`); kota lain tampil nama kanonik penuh (mis. `Lamongan`).
+  2. Opsi "Belum Assign" belum tersedia di dropdown filter bidan; jadwal tanpa bidan tetap tampil di grid saat filter `Semua`.
+  3. Baris alamat bergantung pada `kecamatan`/`kota` terisi pada kartu alamat atau profil customer; customer lama tanpa wilayah akan kehilangan baris alamat (bukan bug baru).
+  4. Treatment hanya tampil pada tooltip kartu (bukan teks kartu) agar ruang tidak terbuang.
+- **Rencana tindak lanjut (opsional):** tambah singkatan kota baru ke `abbreviateCity()` bila klinik membuka wilayah layanan baru; tambah opsi "Belum Assign" bila admin membutuhkannya.
+
 ## 384. [AG] [Loyalty/Security] URL Tracking Publik `/loyalty/:phone` Masih Memakai Nomor HP Tanpa Token/OTP (A-001) (2026-12-09, ACCEPTED RISK FASE 1)
 
 - **Status:** **ACCEPTED RISK (Fase 1).** Sesuai arahan bisnis, halaman tracking publik saat ini dibuka langsung dengan `/loyalty/:phone` (dan `/loyalty/:tenantSlug/:phone`) agar 1-klik mudah diakses customer.

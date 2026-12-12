@@ -5,12 +5,17 @@
 > Dilarang menyerap seluruh file sejarah 1,1 MB ke context window LLM.
 > Regenerate ulang index setiap entri baru: `node scripts/make-changelog-index.mjs --write`.
 
-Total entri terindeks: 725
+Total entri terindeks: 730
 
+- 2026-12-12 | Feat [AG]: Panel Jadwal Harian Bidan - Lebar Geser, Jam Ringkas, Kartu Padat, Filter Bidan
+- 2026-12-09 | Feat [AG]: Integrasi Panduan Artikel KalaWeb Berbasis Usia Anak & Tahap Ibu ke Kartu Loyal
+- 2026-12-09 | Feat [AG]: Sistem Loyalty Program (Ke-4/8/12 + Diskon Ultah 30%), Halaman Tracking Mobile-
 - 2026-12-08 | Feat [AG]: Soft-Delete & Bubble Abu-Abu "Pesan Ini Telah Dihapus" di LiveChat (Customer &
 - 2026-12-08 | Feat [AG]: Isolasi Menyeluruh Staf Internal (`is_internal_staff`) dari Fitur Pasien + Pemi
 - 2026-12-08 | Feat [AG]: Sidebar Kanan Desktop Bertab di Live Chat Monitor (Detail Customer & Timeline B
 - 2026-12-02 | Fix: Upgrade WAHA NOWEB ke `2026.11.1` + `auto-web` (Atasi Loop `Stream Errored (ack)` #23
+- 2026-12-09 | Fix: Audit UI Blok Akumulasi MTD & Proyeksi (Live Des 2026)
+- 2026-12-08 | Fix: Kontrak Angka & Tombol Transaksi/Pendapatan (Lanjutan #378, P0+P1)
 - 2026-12-01 | Fix: Label Kontak LID di LiveChat & Perbaikan Test Time-Bomb
 - 2026-12-01 | Fix: Ketahanan Sinkronisasi WAHA — Anti Customer LID Palsu, Guard Chat Kosong, Alarm Inbou
 - 2026-12-01 | Fix: Integritas Timestamp Catch-Up WAHA/WABA, Monotonisitas Urutan LiveChat & Skrip Backfi
