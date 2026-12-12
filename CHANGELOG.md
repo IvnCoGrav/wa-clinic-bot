@@ -4,6 +4,14 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-12 - Fix [AG]: Kartu Jadwal - Nama Bidan di Pojok Kanan Atas; Composer LiveChat Responsif Kontainer (Label Internal/Kirim Jadi Ikon-Saja)
+
+- **Konteks:** Dua penyesuaian lanjutan panel jadwal: (1) nama bidan pada kartu jadwal dipindah kembali ke pojok kanan atas sebaris dengan jam (bukan baris tersendiri); (2) setelah panel kanan dapat digeser, pane chat bisa sangat sempit sehingga textbox terdesak — label tombol "Internal" dan "Kirim" sebelumnya hanya responsif terhadap lebar *viewport* (`sm:`), bukan lebar kontainer chat.
+- **Perubahan:**
+  1. **Kartu jadwal (`LiveChatStaffTimelineTab.tsx`):** baris atas kartu menjadi jam rentang (kiri, `shrink-0`) + nama bidan (kanan); baris alamat tampil mulai tinggi kartu 36px (sebelumnya 48px karena ada baris terapis tersendiri).
+  2. **Composer responsif kontainer (`LiveChatComposer.tsx`):** `ResizeObserver` pada `composerWrapperRef` menetapkan mode kompak saat lebar kontainer < 560px; pada mode kompak label "Internal/Catatan" dan "Kirim/Mengirim..." disembunyikan sehingga tombol menjadi ikon-saja berukuran tetap 40px (tombol Internal kini juga memiliki `aria-label`).
+- **Verifikasi:** `npm --prefix packages/admin-dashboard run build` hijau; `check:ui-reuse` 0 pelanggaran; `check:a11y` tanpa pelanggaran baru dari file yang diubah; test `panel-resize` + `timeline-card-labels` + `staff-timeline-slots` (21/21) hijau.
+
 #### 2026-12-12 - Feat [AG]: Panel Jadwal Harian Bidan - Lebar Geser, Jam Ringkas, Kartu Padat, Filter Bidan Terurut Beban
 
 - **Konteks:** Panel kanan "Jadwal Harian Bidan" di LiveChat lebarnya dipaku 320px, gutter jam memakan ruang dengan label `06.00`, filter bidan berupa chip yang meluber tanpa urutan beban, kartu jadwal menampilkan treatment tetapi tidak alamat, dan nama customer ditulis penuh (`Bunda X`) sehingga padat dan sulit dipindai. Plan: `docs/plans/PANEL_JADWAL_LIVECHAT_2026-12-12.md`.

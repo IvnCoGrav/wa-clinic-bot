@@ -292,6 +292,20 @@ const LiveChatComposerInner = (
   const onTypingRef = useRef(onTyping);
   onTypingRef.current = onTyping;
 
+  // Lebar kontainer composer menentukan label tombol tampil atau ikon-saja.
+  // Breakpoint viewport (sm:) tidak cukup: panel kanan yang digeser bisa
+  // membuat pane chat sempit meski viewport tetap lebar.
+  const [composerCompact, setComposerCompact] = useState(false);
+  useEffect(() => {
+    const el = composerWrapperRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => setComposerCompact(el.clientWidth < 560);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const emitTextChange = useCallback((text: string) => {
     const isNotEmpty = text.trim().length > 0;
     setHasText((prev) => (prev === isNotEmpty ? prev : isNotEmpty));
@@ -989,26 +1003,35 @@ const LiveChatComposerInner = (
           type="button"
           onClick={() => setIsInternalMode((v) => !v)}
           disabled={sending}
-          className={`hidden sm:flex sm:w-auto sm:px-3 min-w-[40px] min-h-[40px] sm:min-h-[38px] p-0 sm:py-2.5 rounded-xl text-xs font-bold transition items-center justify-center space-x-1.5 shadow-xs shrink-0 active:scale-95 touch-manipulation disabled:opacity-40 cursor-pointer ${
+          className={`hidden sm:flex min-w-[40px] min-h-[40px] sm:min-h-[38px] p-0 sm:py-2.5 rounded-xl text-xs font-bold transition items-center justify-center shadow-xs shrink-0 active:scale-95 touch-manipulation disabled:opacity-40 cursor-pointer ${
+            composerCompact ? 'sm:w-[40px]' : 'sm:w-auto sm:px-3 space-x-1.5'
+          } ${
             isInternalMode
               ? 'bg-warning hover:bg-warning-hover text-on-solid'
               : 'bg-surface border border-divider hover:border-warning text-ink-2 hover:text-warning'
           }`}
           title={isInternalMode ? 'Mode Catatan Internal AKTIF: tidak dikirim ke WhatsApp' : 'Aktifkan mode catatan internal (hanya staf)'}
+          aria-label={isInternalMode ? 'Catatan internal aktif' : 'Mode catatan internal'}
           aria-pressed={isInternalMode}
         >
           {isInternalMode ? <Lock size={15} /> : <LockOpen size={15} />}
-          <span className="hidden sm:inline">{isInternalMode ? 'Catatan' : 'Internal'}</span>
+          <span className={composerCompact ? 'hidden' : 'hidden sm:inline'}>
+            {isInternalMode ? 'Catatan' : 'Internal'}
+          </span>
         </button>
         <button
           aria-label="Kirim Balasan"
           onClick={handleSend}
           disabled={sendDisabled}
-          className="w-[38px] h-[38px] sm:w-auto sm:px-4 min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[38px] p-0 sm:py-2.5 bg-accent hover:bg-accent-hover disabled:opacity-40 text-on-solid rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-xs shrink-0 active:scale-95 touch-manipulation cursor-pointer"
+          className={`w-[38px] h-[38px] min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[38px] p-0 sm:py-2.5 bg-accent hover:bg-accent-hover disabled:opacity-40 text-on-solid rounded-xl text-xs font-bold transition flex items-center justify-center shadow-xs shrink-0 active:scale-95 touch-manipulation cursor-pointer ${
+            composerCompact ? 'sm:w-[40px]' : 'sm:w-auto sm:px-4 space-x-1.5'
+          }`}
           title="Kirim Balasan"
         >
           <Send size={15} />
-          <span className="hidden sm:inline">{sending ? 'Mengirim...' : 'Kirim'}</span>
+          <span className={composerCompact ? 'hidden' : 'hidden sm:inline'}>
+            {sending ? 'Mengirim...' : 'Kirim'}
+          </span>
         </button>
       </div>
     </>
