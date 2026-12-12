@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
-import { apiRequest } from '../../services/api';
 import { SkeletonRows } from '../ui/StateViews';
+import { DayEventCard } from '../calendar/DayEventCard';
+import { useDaySchedule } from '../../hooks/useDaySchedule';
 import {
   formatWibDate,
   getTodayWibDateKey,
-  getWibDateKey,
   getWibHoursAndMinutes,
 } from '../../utils/dateWib';
 import {
@@ -13,12 +13,12 @@ import {
   GRID_END_HOUR,
   GRID_START_HOUR,
 } from '../../utils/calendarTimePosition';
+import { formatHourLabelPlain } from '../../utils/calendarHourLabel';
 import { getStaffColor } from '../../utils/staffColors';
 import { staffShortName } from '../../utils/resolveStaffName';
 import {
-  buildDayGridEvents,
-  buildStaffFilterOptions,
-  type TimelineReservationInput,
+  shiftDateKey,
+  toDayGridRect,
   type TimelineStaffInput,
 } from '../../utils/staffTimeline';
 
@@ -37,13 +37,6 @@ const HOURS = Array.from(
   (_, i) => i + GRID_START_HOUR
 );
 
-function shiftWibDateKey(dateKey: string, deltaDays: number): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, m - 1, d, 12, 0, 0);
-  dt.setDate(dt.getDate() + deltaDays);
-  return getWibDateKey(dt);
-}
-
 export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> = ({
   staffList,
   onSelectReservation,
@@ -53,18 +46,28 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
   const todayKey = getTodayWibDateKey();
   const [dateKey, setDateKey] = useState<string>(todayKey);
   const [selectedStaffId, setSelectedStaffId] = useState<string>('all');
-  const [reservations, setReservations] = useState<TimelineReservationInput[]>([]);
-  const [operationalHours, setOperationalHours] = useState<{
-    startHourWib: number;
-    endHourWib: number;
-  }>({
-    startHourWib: 8,
-    endHourWib: 18,
-  });
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [hasLoadedSettings, setHasLoadedSettings] = useState<boolean>(false);
   const gridScrollRef = useRef<HTMLDivElement>(null);
+
+  // Data harian dari hook bersama dengan modal jadwal (fetch, silent
+  // refresh, jam operasional tenant, opsi filter bidan terurut beban).
+  const {
+    reservations,
+    allEvents,
+    events,
+    staffOptions,
+    operationalHours,
+    loading,
+    error,
+    reload,
+  } = useDaySchedule({
+    dateKey,
+    enabled: isActive,
+    refreshKey,
+    staffList,
+    selectedStaffId,
+    silentOnSameDate: true,
+    loadOperationalHours: true,
+  });
 
   // Penanda waktu sekarang WIB (diperbarui tiap menit, dibersihkan saat unmount)
   const [nowTick, setNowTick] = useState(() => new Date());
@@ -79,58 +82,6 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
     ? computeNowTopPx(nowWib.hours, nowWib.minutes, HOUR_HEIGHT)
     : null;
 
-  const loadOperationalHours = useCallback(async () => {
-    if (hasLoadedSettings) return;
-    try {
-      const res: any = await apiRequest('/api/admin/tenant-settings');
-      const op = res?.data?.operationalHours || res?.operationalHours;
-      if (op && typeof op.startHourWib === 'number' && typeof op.endHourWib === 'number') {
-        setOperationalHours({
-          startHourWib: op.startHourWib,
-          endHourWib: op.endHourWib,
-        });
-      }
-      setHasLoadedSettings(true);
-    } catch {
-      // Gunakan default jam operasional bila gagal memuat setelan tenant.
-    }
-  }, [hasLoadedSettings]);
-
-  const loadReservations = useCallback(
-    async (targetDate: string, signal?: AbortSignal, silent = false) => {
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const res: any = await apiRequest(
-          `/api/admin/reservations?startDate=${targetDate}&endDate=${targetDate}&status=all&pageSize=200`
-        );
-        if (signal?.aborted) return;
-        const list = res?.data || res?.reservations || res?.rows || res?.data?.data || [];
-        setReservations(Array.isArray(list) ? list : []);
-      } catch (err: any) {
-        if (signal?.aborted) return;
-        if (!silent) {
-          setError(err?.message || 'Gagal memuat jadwal bidan.');
-          setReservations([]);
-        }
-      } finally {
-        if (!signal?.aborted && !silent) setLoading(false);
-      }
-    },
-    []
-  );
-
-  const prevDateRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!isActive) return;
-    const controller = new AbortController();
-    const isSameDateSilent = prevDateRef.current === dateKey && reservations.length > 0;
-    prevDateRef.current = dateKey;
-    void loadOperationalHours();
-    void loadReservations(dateKey, controller.signal, isSameDateSilent);
-    return () => controller.abort();
-  }, [isActive, dateKey, refreshKey, loadOperationalHours, loadReservations]);
-
   // Auto-scroll ke garis waktu sekarang saat tab aktif & melihat hari ini
   useEffect(() => {
     if (!isActive || !isToday || nowTopPx === null) return;
@@ -138,31 +89,6 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
     if (!el) return;
     el.scrollTo({ top: Math.max(0, nowTopPx - 90), behavior: 'smooth' });
   }, [isActive, isToday, dateKey]);
-
-  const allEvents = useMemo(
-    () =>
-      buildDayGridEvents({
-        reservations,
-        staffList,
-        dateKey,
-        gridStartHour: GRID_START_HOUR,
-        gridEndHour: GRID_END_HOUR,
-      }),
-    [reservations, staffList, dateKey]
-  );
-
-  const events = useMemo(
-    () =>
-      selectedStaffId === 'all'
-        ? allEvents
-        : allEvents.filter((ev) => ev.staffId === selectedStaffId),
-    [allEvents, selectedStaffId]
-  );
-
-  const staffOptions = useMemo(
-    () => buildStaffFilterOptions({ staffList, events: allEvents }),
-    [staffList, allEvents]
-  );
 
   // Seleksi basi (bidan resign / tanggal berganti): kembali ke Semua.
   useEffect(() => {
@@ -195,7 +121,7 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
           <div className="flex items-center gap-1 flex-1 min-w-0">
             <button
               type="button"
-              onClick={() => setDateKey((d) => shiftWibDateKey(d, -1))}
+              onClick={() => setDateKey((d) => shiftDateKey(d, -1))}
               className="p-1.5 rounded-lg bg-surface-2 border border-divider hover:bg-fill-1 text-ink-2 cursor-pointer shrink-0"
               aria-label="Hari sebelumnya"
             >
@@ -214,7 +140,7 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
             </button>
             <button
               type="button"
-              onClick={() => setDateKey((d) => shiftWibDateKey(d, 1))}
+              onClick={() => setDateKey((d) => shiftDateKey(d, 1))}
               className="p-1.5 rounded-lg bg-surface-2 border border-divider hover:bg-fill-1 text-ink-2 cursor-pointer shrink-0"
               aria-label="Hari berikutnya"
             >
@@ -223,7 +149,7 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
           </div>
           <button
             type="button"
-            onClick={() => void loadReservations(dateKey)}
+            onClick={() => void reload()}
             disabled={loading}
             className="p-1.5 rounded-lg bg-surface-2 border border-divider hover:bg-fill-1 text-ink-2 hover:text-accent cursor-pointer disabled:opacity-50 shrink-0"
             title="Muat ulang jadwal"
@@ -295,7 +221,7 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
                       isOp ? 'text-ink-2 font-semibold' : 'text-ink-3/60 bg-fill-1/40'
                     }`}
                   >
-                    {h}
+                    {formatHourLabelPlain(h)}
                   </div>
                 );
               })}
@@ -335,49 +261,28 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
 
               {/* Blok Jadwal Harian */}
               {events.map((ev) => {
-                const topPx =
-                  ((ev.startMin - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT;
-                const heightPx = Math.max(
-                  26,
-                  ((ev.endMin - ev.startMin) / 60) * HOUR_HEIGHT - 2
-                );
+                const rect = toDayGridRect(ev, {
+                  hourHeight: HOUR_HEIGHT,
+                  gridStartHour: GRID_START_HOUR,
+                  minHeightPx: 26,
+                  insetBottomPx: 2,
+                });
                 const widthPct = 100 / ev.laneCount;
                 const leftPct = ev.laneIndex * widthPct;
-                const color = getStaffColor(ev.staffId, staffForColors);
-                const isPending = ev.status === 'pending';
-
                 return (
-                  <button
+                  <DayEventCard
                     key={ev.id}
-                    type="button"
-                    onClick={() => onSelectReservation(ev.raw)}
-                    title={`${ev.startLabel}-${ev.endLabel} • ${ev.customerName} (${ev.staffName}) • ${ev.treatmentLabel}`}
-                    aria-label={`${ev.startLabel} ${ev.customerName}, terapis ${ev.staffName}${ev.areaLabel ? `, ${ev.areaLabel}` : ''}`}
-                    style={{
-                      top: `${topPx + 1}px`,
-                      height: `${heightPx}px`,
+                    event={ev}
+                    variant="rail"
+                    staffList={staffForColors}
+                    position={{
+                      topPx: rect.topPx + 1,
+                      heightPx: rect.heightPx,
                       left: `calc(${leftPct}% + 2px)`,
                       width: `calc(${widthPct}% - 4px)`,
                     }}
-                    className={`absolute z-10 rounded-lg px-1.5 py-0.5 text-left overflow-hidden shadow-2xs cursor-pointer transition ${color.card} ${
-                      isPending ? 'opacity-80 border-dashed' : ''
-                    }`}
-                  >
-                    <div className="flex flex-col gap-px leading-none">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[9px] font-mono font-bold truncate shrink-0">
-                          {ev.startLabel}-{ev.endLabel}
-                        </span>
-                        <span className="text-[9px] font-bold truncate opacity-90">
-                          {staffShortName(ev.staffName) || ev.staffName || 'Belum Assign'}
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-bold truncate">{ev.customerLabel}</span>
-                      {heightPx >= 36 && ev.areaLabel && (
-                        <span className="text-[9px] truncate text-ink-3">{ev.areaLabel}</span>
-                      )}
-                    </div>
-                  </button>
+                    onSelect={onSelectReservation}
+                  />
                 );
               })}
             </div>

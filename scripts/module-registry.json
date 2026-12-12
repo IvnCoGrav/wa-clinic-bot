@@ -917,6 +917,31 @@
       "test": "tests/unit/panel-resize.test.ts"
     },
     {
+      "id": "ui.day_schedule_layout",
+      "title": "Mesin layout jadwal harian kanonis (cluster, lane, menit ke piksel)",
+      "description": "Satu-satunya mesin penyusun event jadwal harian: clustering tumpang-tindih, pembagian lane side-by-side, konversi menit ke piksel, geser tanggal WIB, filter bidan, dan pilihan label kartu per varian - dipakai sidebar LiveChat, modal jadwal, dan halaman Reservations. Dilarang menulis ulang clustering/lane di komponen.",
+      "canonical": "packages/admin-dashboard/src/utils/staffTimeline.ts",
+      "exports": [
+        "buildDayGridEvents",
+        "toDayGridRect",
+        "buildStaffFilterOptions",
+        "shiftDateKey",
+        "filterEventsByStaff",
+        "selectCardLabels"
+      ],
+      "forbiddenDeclarations": [
+        "buildDayGridEvents",
+        "toDayGridRect",
+        "shiftDateKey",
+        "filterEventsByStaff",
+        "selectCardLabels"
+      ],
+      "allowedFiles": [
+        "packages/admin-dashboard/src/utils/staffTimeline.ts"
+      ],
+      "test": "tests/unit/staff-timeline-slots.test.ts"
+    },
+    {
       "id": "security.tenant_id",
       "title": "Validasi identitas tenant kanonik",
       "description": "Pola tenant id kanonik dan guard untuk mencegah traversal/path injection saat tenant dipakai sebagai komponen path, kunci cache, atau filter query.",

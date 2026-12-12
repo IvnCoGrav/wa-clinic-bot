@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildStaffTimelineGroups, buildDayGridEvents } from '../../packages/admin-dashboard/src/utils/staffTimeline';
+import { buildStaffTimelineGroups, buildDayGridEvents, filterEventsByStaff } from '../../packages/admin-dashboard/src/utils/staffTimeline';
 
 describe('buildStaffTimelineGroups', () => {
   const staffList = [
@@ -220,5 +220,127 @@ describe('buildDayGridEvents', () => {
 
     expect(e3.laneCount).toBe(1);
     expect(e3.laneIndex).toBe(0);
+  });
+
+  it('tiga jadwal bertumpuk penuh mendapat laneCount 3 dengan lane unik', () => {
+    const events = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations: [
+        { id: 'a', booking_date: '2026-12-08T09:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 120, treatment_detail: 'A' },
+        { id: 'b', booking_date: '2026-12-08T09:30:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-2', duration_minutes: 120, treatment_detail: 'B' },
+        { id: 'c', booking_date: '2026-12-08T10:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'C' },
+      ],
+    });
+    expect(events).toHaveLength(3);
+    expect(events.every((e) => e.laneCount === 3)).toBe(true);
+    expect(new Set(events.map((e) => e.laneIndex)).size).toBe(3);
+  });
+
+  it('jadwal bersambung tepat di batas (end == start) tidak berbagi cluster', () => {
+    const events = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations: [
+        { id: 'first', booking_date: '2026-12-08T09:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'A' },
+        { id: 'second', booking_date: '2026-12-08T10:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-2', duration_minutes: 60, treatment_detail: 'B' },
+      ],
+    });
+    expect(events).toHaveLength(2);
+    expect(events.every((e) => e.laneCount === 1 && e.laneIndex === 0)).toBe(true);
+  });
+
+  it('tie-break kanonik: startMin sama -> endMin terpanjang lebih dulu', () => {
+    const events = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations: [
+        { id: 'short', booking_date: '2026-12-08T09:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-2', duration_minutes: 60, treatment_detail: 'Pendek' },
+        { id: 'long', booking_date: '2026-12-08T09:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 180, treatment_detail: 'Panjang' },
+      ],
+    });
+    expect(events.map((e) => e.id)).toEqual(['long', 'short']);
+    expect(events[0].laneIndex).not.toBe(events[1].laneIndex);
+  });
+
+  it('event di luar jendela grid 06:00-22:00 dibuang; yang melewati 22:00 diklamp', () => {
+    const events = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations: [
+        { id: 'too-early', booking_date: '2026-12-08T05:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'Pagi' },
+        { id: 'too-late', booking_date: '2026-12-08T22:30:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'Malam' },
+        { id: 'clamped', booking_date: '2026-12-08T21:30:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'Sore' },
+      ],
+    });
+    expect(events.map((e) => e.id)).toEqual(['clamped']);
+    expect(events[0].endMin).toBe(22 * 60);
+  });
+
+  it('tanpa bidan: staffId null, staffNameFull kosong; label grid terisi dari util kanonis', () => {
+    const events = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations: [
+        {
+          id: 'solo',
+          booking_date: '2026-12-08T09:15:00+07:00',
+          status: 'confirmed',
+          assigned_staff_id: null,
+          duration_minutes: 60,
+          treatment_detail: 'Pijat Bayi',
+          treatment_category: 'BABY',
+          purchase_occurred_at: '2026-12-08T08:00:00+07:00',
+          session_number: 2,
+          total_sessions: 4,
+          customer: { name: 'Bunda Agnessa', kelurahan: 'Keputran', kecamatan: 'Tegalsari', kota: 'Kota Surabaya' },
+          customer_address: { kelurahan: 'Wonokromo', kecamatan: 'Tegalsari', kota: 'Kota Surabaya', distance_km: 2.5 },
+        } as any,
+      ],
+    });
+    expect(events).toHaveLength(1);
+    const ev = events[0];
+    expect(ev.staffId).toBeNull();
+    expect(ev.staffName).toBe('Belum Assign');
+    expect(ev.staffNameFull).toBe('');
+    expect(ev.customerDisplayName).toBe('Agnessa');
+    expect(ev.areaDetailLabel).toBe('Wonokromo');
+    expect(ev.distanceKm).toBe(2.5);
+    expect(ev.isPaid).toBe(true);
+    expect(ev.startClockLabel).toBe('09:15');
+    expect(ev.sessionNumber).toBe(2);
+    expect(ev.totalSessions).toBe(4);
+  });
+
+  it('includeCancelledRejected: default menyembunyikan, opsi true menampilkan (perilaku lama grid Reservations)', () => {
+    const reservations = [
+      { id: 'ok', booking_date: '2026-12-08T09:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'OK' },
+      { id: 'batal', booking_date: '2026-12-08T10:00:00+07:00', status: 'cancelled', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'Batal' },
+      { id: 'tolak', booking_date: '2026-12-08T11:00:00+07:00', status: 'rejected', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'Ditolak' },
+    ];
+    const byDefault = buildDayGridEvents({ dateKey: '2026-12-08', staffList, reservations });
+    expect(byDefault.map((e) => e.id)).toEqual(['ok']);
+    const inclusive = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations,
+      includeCancelledRejected: true,
+    });
+    expect(inclusive.map((e) => e.id)).toEqual(['ok', 'batal', 'tolak']);
+  });
+
+  it('filterEventsByStaff: all mengembalikan semua, id menyaring, id tak dikenal mengosongkan', () => {
+    const events = buildDayGridEvents({
+      dateKey: '2026-12-08',
+      staffList,
+      reservations: [
+        { id: 'a', booking_date: '2026-12-08T09:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-1', duration_minutes: 60, treatment_detail: 'A' },
+        { id: 'b', booking_date: '2026-12-08T10:00:00+07:00', status: 'confirmed', assigned_staff_id: 'staff-2', duration_minutes: 60, treatment_detail: 'B' },
+      ],
+    });
+    expect(filterEventsByStaff(events, 'all')).toHaveLength(2);
+    expect(filterEventsByStaff(events, 'staff-1').map((e) => e.id)).toEqual(['a']);
+    expect(filterEventsByStaff(events, 'tidak-ada')).toHaveLength(0);
+    expect(filterEventsByStaff(events, undefined)).toHaveLength(2);
   });
 });

@@ -9,8 +9,13 @@ import {
   cleanTreatmentDetailForDisplay,
   resolveReservationDuration,
 } from './durationCalculator';
-import { abbreviatePatientHonorific } from './patientName';
-import { formatReservationAreaShort } from './reservationAddress';
+import { abbreviatePatientHonorific, stripHonorific } from './patientName';
+import { staffDisplayName } from './resolveStaffName';
+import {
+  formatReservationAreaShort,
+  formatReservationKelurahan,
+  resolveReservationAddress,
+} from './reservationAddress';
 
 export interface TimelineStaffInput {
   id: string;
@@ -26,18 +31,39 @@ export interface TimelineReservationInput {
   assigned_staff?: { id: string; name?: string | null } | null;
   duration_minutes?: number | null;
   treatment_detail?: string | null;
+  treatment_category?: string | null;
   category?: string | null;
+  purchase_occurred_at?: string | null;
+  session_number?: number | null;
+  total_sessions?: number | null;
+  raw_text?: string | null;
   customer?: {
     name?: string | null;
     kecamatan?: string | null;
     kelurahan?: string | null;
     kota?: string | null;
+    address?: string | null;
+    distance_km?: number | null;
+    ongkir?: number | null;
+    lat?: number | null;
+    lng?: number | null;
+    preferences?: any;
   } | null;
   customer_name?: string | null;
   customer_address?: {
+    id?: string | null;
+    label?: string | null;
+    address?: string | null;
     kecamatan?: string | null;
     kelurahan?: string | null;
     kota?: string | null;
+    lat?: number | null;
+    lng?: number | null;
+    ongkir?: number | null;
+    distance_km?: number | null;
+    distanceKm?: number | null;
+    is_primary?: boolean | null;
+    isPrimary?: boolean | null;
   } | null;
   raw?: unknown;
 }
@@ -251,18 +277,107 @@ export interface DayGridEvent {
   id: string;
   staffId: string | null;
   staffName: string;
+  /** Nama bidan siap tampil (gelar jabatan dibuang); '' bila belum di-assign. */
+  staffNameFull: string;
   customerName: string;
+  /** Nama pasien versi rail padat: gelar disingkat ("B. Agnessa"). */
   customerLabel: string;
+  /** Nama pasien versi grid penuh: gelar dibuang total ("Agnessa"). */
+  customerDisplayName: string;
+  /** Wilayah versi rail padat: "Wonokromo, sby". */
   areaLabel: string;
+  /** Wilayah versi grid penuh: kelurahan (fallback kecamatan). */
+  areaDetailLabel: string;
+  distanceKm: number | null;
   treatmentLabel: string;
+  /** Rincian treatment bersih untuk kartu grid (tanpa fallback "Treatment"). */
+  detailLabel: string;
   status: string;
+  /** true bila `purchase_occurred_at` tercatat; undefined = tidak diketahui. */
+  isPaid?: boolean;
+  sessionNumber: number | null;
+  totalSessions: number | null;
   startMin: number;
   endMin: number;
   startLabel: string;
   endLabel: string;
+  /** Jam mulai format "HH:MM" untuk kartu grid. */
+  startClockLabel: string;
   laneIndex: number;
   laneCount: number;
   raw: TimelineReservationInput;
+}
+
+/**
+ * Pilih label nama & wilayah per varian kartu. Rail memakai label padat
+ * (gelar disingkat, kecamatan+kota singkat); grid memakai label penuh
+ * (gelar dibuang, kelurahan + jarak).
+ */
+export function selectCardLabels(
+  event: Pick<
+    DayGridEvent,
+    'customerLabel' | 'customerDisplayName' | 'areaLabel' | 'areaDetailLabel'
+  >,
+  variant: 'rail' | 'grid'
+): { nameLabel: string; areaLabel: string } {
+  return variant === 'rail'
+    ? { nameLabel: event.customerLabel, areaLabel: event.areaLabel }
+    : { nameLabel: event.customerDisplayName, areaLabel: event.areaDetailLabel };
+}
+
+export interface DayGridRect {
+  topPx: number;
+  heightPx: number;
+}
+
+/**
+ * Konversi menit-menit-sejak-tengah-malam menjadi piksel pada kanvas grid.
+ * Satu rumus untuk sidebar dan grid kalender; bedanya hanya parameter
+ * (`hourHeight` dari zoom, tinggi minimum kartu, inset bawah).
+ */
+export function toDayGridRect(
+  ev: { startMin: number; endMin: number },
+  opts: {
+    hourHeight: number;
+    gridStartHour?: number;
+    minHeightPx?: number;
+    insetBottomPx?: number;
+  }
+): DayGridRect {
+  const gridStartHour = opts.gridStartHour ?? 6;
+  const minHeightPx = opts.minHeightPx ?? 26;
+  const insetBottomPx = opts.insetBottomPx ?? 2;
+  const hourHeight = Number(opts.hourHeight);
+  if (!Number.isFinite(hourHeight) || hourHeight <= 0) {
+    return { topPx: 0, heightPx: minHeightPx };
+  }
+  const topPx = Math.max(
+    0,
+    Math.round(((ev.startMin - gridStartHour * 60) / 60) * hourHeight)
+  );
+  const heightPx = Math.max(
+    minHeightPx,
+    Math.round(((ev.endMin - ev.startMin) / 60) * hourHeight - insetBottomPx)
+  );
+  return { topPx, heightPx };
+}
+
+/** Geser `dateKey` (YYYY-MM-DD) sebesar `deltaDays` hari (WIB). */
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return dateKey;
+  const dt = new Date(y, m - 1, d, 12, 0, 0);
+  dt.setDate(dt.getDate() + deltaDays);
+  return getWibDateKey(dt);
+}
+
+/** Saring event berdasarkan bidan terpilih ('all' = semua). */
+export function filterEventsByStaff(
+  events: DayGridEvent[],
+  staffId: string | 'all' | null | undefined
+): DayGridEvent[] {
+  if (!staffId || staffId === 'all') return events;
+  return events.filter((ev) => ev.staffId === staffId);
 }
 
 /**
@@ -275,6 +390,13 @@ export function buildDayGridEvents(params: {
   dateKey: string;
   gridStartHour?: number;
   gridEndHour?: number;
+  /**
+   * Default false: `cancelled`/`rejected` disembunyikan (semantik sidebar
+   * LiveChat & modal). Grid kalender halaman Reservations mengaktifkan ini
+   * agar perilaku lamanya terjaga: reservasi cancelled tetap tampil bila
+   * admin memfilter status=cancelled.
+   */
+  includeCancelledRejected?: boolean;
 }): DayGridEvent[] {
   const {
     reservations,
@@ -282,6 +404,7 @@ export function buildDayGridEvents(params: {
     dateKey,
     gridStartHour = 6,
     gridEndHour = 22,
+    includeCancelledRejected = false,
   } = params;
 
   const gridStartMin = gridStartHour * 60;
@@ -295,7 +418,7 @@ export function buildDayGridEvents(params: {
   for (const res of reservations) {
     if (!res.booking_date) continue;
     const status = String(res.status || '').toLowerCase();
-    if (IGNORED_STATUSES.has(status)) continue;
+    if (!includeCancelledRejected && IGNORED_STATUSES.has(status)) continue;
     if (getWibDateKey(res.booking_date) !== dateKey) continue;
 
     const { hours, minutes } = getWibHoursAndMinutes(res.booking_date);
@@ -303,9 +426,13 @@ export function buildDayGridEvents(params: {
     const durationMin = resolveReservationDuration(res);
     const endMin = startMin + durationMin;
 
+    // Event yang seluruhnya di luar jendela grid tidak digambar (sebelumnya
+    // event pra-06:00 terklamp menempel di tepi atas — kini konsisten
+    // dengan keputusan §8.3 plan unifikasi). Event yang sebagian di dalam
+    // tetap diklamp ke tepi jendela.
+    if (endMin <= gridStartMin || startMin >= gridEndMin) continue;
     const clampedStart = Math.max(gridStartMin, startMin);
     const clampedEnd = Math.min(gridEndMin, Math.max(clampedStart + 15, endMin));
-    if (clampedEnd <= gridStartMin || clampedStart >= gridEndMin) continue;
 
     const staffId = res.assigned_staff_id || res.assigned_staff?.id || null;
     const staffName =
@@ -316,30 +443,52 @@ export function buildDayGridEvents(params: {
     const rawCustomerName = res.customer?.name || res.customer_name || 'Pasien';
     const fullCustomerName = rawCustomerName.replace(/\s+/g, ' ').trim();
     const customerLabel = abbreviatePatientHonorific(fullCustomerName) || fullCustomerName;
+    const customerDisplayName = stripHonorific(fullCustomerName) || 'Pasien';
     const areaLabel = formatReservationAreaShort(res);
+    const areaDetailLabel = formatReservationKelurahan(res);
+    const distanceKm = resolveReservationAddress(res).distanceKm;
+    const categoryForDetail = res.treatment_category || res.category;
     const treatmentLabel =
       cleanTreatmentDetailForDisplay(res.treatment_detail, res.category) ||
       res.treatment_detail ||
       'Treatment';
+    const detailLabel = cleanTreatmentDetailForDisplay(
+      res.treatment_detail,
+      categoryForDetail
+    );
 
     rawEvents.push({
       id: res.id,
       staffId,
       staffName,
+      staffNameFull: staffId ? staffDisplayName(staffName) : '',
       customerName: fullCustomerName,
       customerLabel,
+      customerDisplayName,
       areaLabel,
+      areaDetailLabel,
+      distanceKm,
       treatmentLabel,
+      detailLabel,
       status,
+      isPaid: res.purchase_occurred_at ? true : undefined,
+      sessionNumber: res.session_number ?? null,
+      totalSessions: res.total_sessions ?? null,
       startMin: clampedStart,
       endMin: clampedEnd,
       startLabel: formatMinutesLabel(startMin),
       endLabel: formatMinutesLabel(endMin),
+      startClockLabel: formatMinutesLabel(startMin).replace('.', ':'),
       raw: res,
     });
   }
 
-  rawEvents.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  // Tie-break kanonik: mulai paling awal, durasi paling panjang, lalu id
+  // (deterministik antar render — mencegah lane "loncat" pada kasus seri).
+  rawEvents.sort(
+    (a, b) =>
+      a.startMin - b.startMin || b.endMin - a.endMin || a.id.localeCompare(b.id)
+  );
 
   // Kelompokkan cluster tumpang-tindih agar tiap cluster punya `laneCount` sendiri
   const result: DayGridEvent[] = [];

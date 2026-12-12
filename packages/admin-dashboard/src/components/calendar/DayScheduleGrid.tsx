@@ -1,10 +1,10 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useMemo, useState } from 'react';
 import { Reservation } from '../../types';
-import { Plus, User, MapPin, ChevronLeft, ChevronRight, Calendar as CalendarIcon } from 'lucide-react';
+import { Plus, ChevronLeft, ChevronRight, Calendar as CalendarIcon } from 'lucide-react';
 import { QuickSlotTarget, StaffOption } from './types';
 import { useCalendarZoom } from '../../hooks/useCalendarZoom';
 import { StaffColorLegend } from './StaffColorLegend';
-import { ReservationStatusIcon } from './ReservationStatusIcon';
+import { DayEventCard } from './DayEventCard';
 import { getWibDateKey, getWibHoursAndMinutes, getTodayWibDateKey } from '../../utils/dateWib';
 
 interface DayScheduleGridProps {
@@ -21,21 +21,22 @@ interface DayScheduleGridProps {
   onSelectDate?: (date: Date) => void;
 }
 
-import { cleanTreatmentDetailForDisplay, resolveReservationDuration } from '../../utils/durationCalculator';
-import { resolveStaffId, resolveStaffName, staffDisplayName, staffShortName } from '../../utils/resolveStaffName';
-import { formatReservationKelurahan, resolveReservationAddress } from '../../utils/reservationAddress';
-import { getStaffColor } from '../../utils/staffColors';
-import { getTreatmentCategoryMeta } from '../../utils/treatmentCategoryIcon';
-import { computeDayCardLod } from '../../utils/calendarCardLod';
-import { stripHonorific } from '../../utils/patientName';
-import { computeNowTopPx } from '../../utils/calendarTimePosition';
+import {
+  computeNowTopPx,
+  GRID_END_HOUR,
+  GRID_START_HOUR,
+} from '../../utils/calendarTimePosition';
 import {
   formatHourLabel as formatHourLabelUtil,
   formatHourLabelLong,
 } from '../../utils/calendarHourLabel';
-import { formatWib, formatWibClock } from '../../utils/dateWib';
+import { buildDayGridEvents, toDayGridRect } from '../../utils/staffTimeline';
+import { formatWib } from '../../utils/dateWib';
 
-const HOURS = Array.from({ length: 16 }, (_, i) => i + 6); // 6am - 9pm
+const HOURS = Array.from(
+  { length: GRID_END_HOUR - GRID_START_HOUR },
+  (_, i) => i + GRID_START_HOUR
+); // 6am - 9pm
 
 export const DayScheduleGrid: React.FC<DayScheduleGridProps> = ({
   selectedDate,
@@ -142,98 +143,34 @@ export const DayScheduleGrid: React.FC<DayScheduleGridProps> = ({
       const earliestHour = Math.min(
         ...dayAppointments.map((r) => getWibHoursAndMinutes(r.booking_date!).hours)
       );
-      targetHour = Math.max(6, Math.min(earliestHour, 18));
+      targetHour = Math.max(GRID_START_HOUR, Math.min(earliestHour, 18));
     }
 
-    const hourIndex = Math.max(0, targetHour - 6);
+    const hourIndex = Math.max(0, targetHour - GRID_START_HOUR);
     const targetTop = Math.max(0, hourIndex * hourHeight - 20);
     const maxTop = el.scrollHeight - el.clientHeight;
     el.scrollTop = Math.min(targetTop, Math.max(0, maxTop));
   }, [reservations, selectedDate, hourHeight]);
 
   const minCardHeight = zoomLevel === 'compact' ? 36 : 52;
-  const dayReservations = reservations.filter(
-    (r) => r.booking_date && isSameDay(new Date(r.booking_date), selectedDate)
+
+  // Satu mesin layout bersama sidebar LiveChat: clustering + lane di
+  // `buildDayGridEvents`, konversi menit→px di `toDayGridRect`.
+  const dayEvents = useMemo(
+    () =>
+      buildDayGridEvents({
+        reservations,
+        staffList,
+        dateKey: getWibDateKey(selectedDate),
+        gridStartHour: GRID_START_HOUR,
+        gridEndHour: GRID_END_HOUR,
+        // Halaman Reservations: pertahankan perilaku lama grid — cancelled
+        // tetap tampil bila admin memfilter status=cancelled. (Modal tidak
+        // terpengaruh: hook-nya sudah menyaring cancelled sebelum ke sini.)
+        includeCancelledRejected: true,
+      }),
+    [reservations, staffList, selectedDate]
   );
-
-  // Clustering and layout for day events
-  const eventsWithTiming = dayReservations
-    .map((r) => {
-      const { hours, minutes } = getWibHoursAndMinutes(r.booking_date!);
-      const duration = resolveReservationDuration(r);
-      const startMinutes = (hours - 6) * 60 + minutes;
-      const endMinutes = startMinutes + duration;
-      return { res: r, startMinutes, endMinutes, duration };
-    })
-    .sort((a, b) => a.startMinutes - b.startMinutes || b.duration - a.duration);
-
-  const positionedEvents: Array<{
-    res: Reservation;
-    startMinutes: number;
-    endMinutes: number;
-    duration: number;
-    topPx: number;
-    heightPx: number;
-    colIndex: number;
-    totalCols: number;
-  }> = [];
-
-  let currentCluster: typeof eventsWithTiming = [];
-  let clusterEnd = -1;
-
-  const processCluster = (cluster: typeof eventsWithTiming) => {
-    if (cluster.length === 0) return;
-    const columns: Array<{ endMinutes: number }> = [];
-    const clusterPositions: Array<{ colIndex: number }> = [];
-
-    for (const ev of cluster) {
-      let placedCol = -1;
-      for (let c = 0; c < columns.length; c++) {
-        if (columns[c].endMinutes <= ev.startMinutes) {
-          columns[c].endMinutes = ev.endMinutes;
-          placedCol = c;
-          break;
-        }
-      }
-      if (placedCol === -1) {
-        placedCol = columns.length;
-        columns.push({ endMinutes: ev.endMinutes });
-      }
-      clusterPositions.push({ colIndex: placedCol });
-    }
-
-    const totalCols = Math.max(1, columns.length);
-    cluster.forEach((ev, idx) => {
-      const colIndex = clusterPositions[idx].colIndex;
-      const topPx = Math.max(0, Math.round((ev.startMinutes / 60) * hourHeight));
-      const heightPx = Math.max(minCardHeight, Math.round((ev.duration / 60) * hourHeight - 4));
-      positionedEvents.push({
-        res: ev.res,
-        startMinutes: ev.startMinutes,
-        endMinutes: ev.endMinutes,
-        duration: ev.duration,
-        topPx,
-        heightPx,
-        colIndex,
-        totalCols,
-      });
-    });
-  };
-
-  for (const ev of eventsWithTiming) {
-    if (currentCluster.length === 0) {
-      currentCluster.push(ev);
-      clusterEnd = ev.endMinutes;
-    } else if (ev.startMinutes < clusterEnd) {
-      currentCluster.push(ev);
-      clusterEnd = Math.max(clusterEnd, ev.endMinutes);
-    } else {
-      processCluster(currentCluster);
-      currentCluster = [ev];
-      clusterEnd = ev.endMinutes;
-    }
-  }
-  processCluster(currentCluster);
 
   return (
     <div className={`${hideHeader ? 'flex-1 min-h-0' : 'bg-surface rounded-none border-y border-x-0 border-divider shadow-xs sm:rounded-2xl sm:border-x'} overflow-visible sm:overflow-hidden flex flex-col relative group/calendar`}>
@@ -397,136 +334,31 @@ export const DayScheduleGrid: React.FC<DayScheduleGridProps> = ({
             )}
 
             {/* Absolute Continuous Event Blocks Spanning Multi-Hours */}
-            {positionedEvents.map((pos) => {
-              const res = pos.res;
-              // Warna kartu = bidan penanggung jawab (bukan kategori treatment).
-              const staffColor = getStaffColor(resolveStaffId(res), staffList);
-              const bDate = new Date(res.booking_date!);
-              const startTimeStr = formatWibClock(bDate).replace('.', ':');
-              const categoryMeta = getTreatmentCategoryMeta(res.treatment_category);
-              const CategoryIcon = categoryMeta?.Icon;
-              // `undefined` (bukan `false`) saat kolom kosong: absennya `purchase_occurred_at`
-  // berarti "tidak tercatat", bukan bukti "belum lunas".
-  const isPaid: boolean | undefined = (res as any).purchase_occurred_at ? true : undefined;
-              const { showDetail: canShowDetail, showArea: canShowArea } = computeDayCardLod(pos.heightPx);
-
-              const displayName = stripHonorific(res.customer?.name) || 'Pasien';
-              const cleanDetail = cleanTreatmentDetailForDisplay(res.treatment_detail, res.treatment_category);
-              const areaLabel = formatReservationKelurahan(res);
-              // Jarak ikut kartu alamat tertaut (rumah kedua), bukan profil induk.
-              const distanceKm = resolveReservationAddress(res).distanceKm;
-
+            {dayEvents.map((ev) => {
+              const rect = toDayGridRect(ev, {
+                hourHeight,
+                gridStartHour: GRID_START_HOUR,
+                minHeightPx: minCardHeight,
+                insetBottomPx: 4,
+              });
               const evWidth =
-                pos.totalCols > 1
-                  ? `calc(${100 / pos.totalCols}% - 8px)`
+                ev.laneCount > 1
+                  ? `calc(${100 / ev.laneCount}% - 8px)`
                   : 'calc(100% - 12px)';
               const evLeft =
-                pos.totalCols > 1
-                  ? `calc(${(pos.colIndex * 100) / pos.totalCols}% + 4px)`
+                ev.laneCount > 1
+                  ? `calc(${(ev.laneIndex * 100) / ev.laneCount}% + 4px)`
                   : '6px';
-
-              const isHold = res.status === 'hold';
-              const effectiveCardStyle = isHold
-                ? 'bg-warning-soft border-2 border-dashed border-warning-line text-warning hover:bg-warning-soft/90'
-                : staffColor.card;
-
               return (
-                <div
-                  key={res.id}
-                  data-event-card="true"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectReservation(res);
-                  }}
-                  style={{
-                    top: `${pos.topPx + 2}px`,
-                    height: `${pos.heightPx}px`,
-                    left: evLeft,
-                    width: evWidth,
-                  }}
-                  className={`absolute z-10 p-1.5 sm:p-2.5 rounded-xl transition cursor-pointer shadow-md hover:shadow-lg hover:z-20 ring-1 ring-black/5 dark:ring-white/10 flex flex-col overflow-hidden ${effectiveCardStyle}`}
-                >
-                  {zoomLevel === 'compact' ? (
-                    /* COMPACT DAY LOD (<65px) */
-                    <div className="flex items-center justify-between gap-2 h-full">
-                      <div className="flex items-center space-x-1.5 min-w-0">
-                        <span className={`font-bold text-xs truncate ${isHold ? 'text-warning' : 'text-ink'}`}>
-                          {isHold ? `[HOLD] ${displayName}` : displayName}
-                        </span>
-                        <span className="text-[10px] font-mono font-bold opacity-80 shrink-0">
-                          {startTimeStr}
-                        </span>
-                      </div>
-                      <div className="flex items-center space-x-1 shrink-0">
-                        {CategoryIcon && categoryMeta && (
-                          <span
-                            role="img"
-                            aria-label={categoryMeta.label}
-                            title={categoryMeta.label}
-                            className={`inline-flex items-center justify-center p-0.5 rounded-full ${staffColor.badge}`}
-                          >
-                            <CategoryIcon size={11} aria-hidden="true" />
-                          </span>
-                        )}
-                        <span className="text-[10px] font-semibold text-ink-2">
-                          {staffShortName(resolveStaffName(res, staffList)) || 'Unassigned'}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    /* STANDARD & DETAILED DAY LOD */
-                    <div className="flex flex-col h-full min-h-0 gap-0.5">
-                      <div className="flex items-center gap-1.5 min-w-0 shrink-0 overflow-hidden">
-                        <span className={`font-bold text-sm truncate min-w-0 ${isHold ? 'text-warning' : 'text-ink'}`}>
-                          {displayName}
-                        </span>
-                        <span className="text-[10px] font-mono font-bold opacity-80 shrink-0">
-                          {startTimeStr}
-                        </span>
-                        {CategoryIcon && categoryMeta && (
-                          <span
-                            role="img"
-                            aria-label={categoryMeta.label}
-                            title={categoryMeta.label}
-                            className={`inline-flex items-center justify-center p-0.5 rounded-full shrink-0 ${staffColor.badge}`}
-                          >
-                            <CategoryIcon size={12} aria-hidden="true" />
-                          </span>
-                        )}
-                        {res.session_number != null && res.total_sessions != null && (
-                          <span className="inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-info-soft text-info shrink-0">
-                            Sesi {res.session_number}/{res.total_sessions}
-                          </span>
-                        )}
-                        <ReservationStatusIcon status={res.status} paid={isPaid} />
-                      </div>
-
-                      {canShowDetail && (
-                        <p className="text-xs font-semibold opacity-95 truncate shrink-0">
-                          {cleanDetail}
-                        </p>
-                      )}
-
-                      {canShowArea && areaLabel && (
-                        <div className="flex items-center space-x-1 text-[11px] opacity-80 min-w-0 shrink-0">
-                          <MapPin size={11} className="shrink-0" />
-                          <span className="truncate" title={areaLabel}>
-                            {areaLabel}
-                            {distanceKm !== null ? ` (${distanceKm.toFixed(1)} km)` : ''}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Baris paling bawah = bidan penanggung jawab */}
-                      <div className="mt-auto flex items-center gap-1 min-w-0 shrink-0 text-[11px] font-bold">
-                        <User size={11} className="shrink-0 text-accent" />
-                        <span className="truncate" title={resolveStaffName(res, staffList) || undefined}>
-                          {staffDisplayName(resolveStaffName(res, staffList)) || 'Belum ada terapis'}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <DayEventCard
+                  key={ev.id}
+                  event={ev}
+                  variant="grid"
+                  compact={zoomLevel === 'compact'}
+                  staffList={staffList}
+                  position={{ topPx: rect.topPx + 2, heightPx: rect.heightPx, left: evLeft, width: evWidth }}
+                  onSelect={(raw) => onSelectReservation(raw as Reservation)}
+                />
               );
             })}
           </div>
