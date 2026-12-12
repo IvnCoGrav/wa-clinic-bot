@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatHourLabel,
   formatHourLabelLong,
+  formatHourLabelPlain,
 } from '../../packages/admin-dashboard/src/utils/calendarHourLabel';
 
 /**
@@ -64,5 +65,30 @@ describe('formatHourLabelLong — tooltip tetap informatif', () => {
     for (let h = 6; h <= 21; h++) {
       expect(formatHourLabelLong(h).startsWith(formatHourLabel(h))).toBe(true);
     }
+  });
+});
+
+describe('formatHourLabelPlain — gutter panel LiveChat tanpa nol depan', () => {
+  it('jam 0-9 ditulis satu angka, 10-23 apa adanya', () => {
+    expect(formatHourLabelPlain(6)).toBe('6');
+    expect(formatHourLabelPlain(9)).toBe('9');
+    expect(formatHourLabelPlain(10)).toBe('10');
+    expect(formatHourLabelPlain(21)).toBe('21');
+  });
+
+  it('tetap 24 jam (13 bukan 1)', () => {
+    expect(formatHourLabelPlain(13)).toBe('13');
+    expect(formatHourLabelPlain(0)).toBe('0');
+  });
+
+  it('tahan terhadap input rusak tanpa crash', () => {
+    expect(formatHourLabelPlain(NaN)).toBe('0');
+    expect(formatHourLabelPlain(undefined as unknown as number)).toBe('0');
+    expect(formatHourLabelPlain(6.9)).toBe('6');
+  });
+
+  it('tidak mengubah formatHourLabel lama (nol depan untuk grid kalender)', () => {
+    expect(formatHourLabel(6)).toBe('06');
+    expect(formatHourLabel(13)).toBe('13');
   });
 });

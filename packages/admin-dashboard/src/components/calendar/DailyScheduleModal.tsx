@@ -4,6 +4,8 @@ import { apiRequest } from '../../services/api';
 import { DayScheduleGrid } from './DayScheduleGrid';
 import { Reservation } from '../../types';
 import { Modal } from '../ui/Modal';
+import { useDaySchedule } from '../../hooks/useDaySchedule';
+import { shiftDateKey } from '../../utils/staffTimeline';
 import { getWibDateKey, getTodayWibDate, formatWibDate } from '../../utils/dateWib';
 
 function formatDateLabel(iso: string): string {
@@ -37,10 +39,17 @@ export const DailyScheduleModal: React.FC<Props> = ({
     if (initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate)) return initialDate;
     return getTomorrowISO();
   });
-  const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [staffList, setStaffList] = useState<Array<{ id: string; name: string }>>([]);
+  const [staffList, setStaffList] = useState<Array<{ id: string; name: string; active?: boolean }>>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<string>('all');
+
+  // Data harian dari hook bersama (fetch + abort + opsi filter bidan).
+  const { events, staffOptions, reservations, loading, error } = useDaySchedule({
+    dateKey: selectedDateStr,
+    enabled: isOpen,
+    staffList,
+    selectedStaffId,
+    silentOnSameDate: true,
+  });
 
   useEffect(() => {
     if (isOpen) {
@@ -61,45 +70,25 @@ export const DailyScheduleModal: React.FC<Props> = ({
       });
   }, [isOpen]);
 
+  // Seleksi basi (bidan tidak ada di opsi hari itu): kembali ke Semua.
   useEffect(() => {
-    if (!isOpen) return;
-    let cancelled = false;
-    setLoading(true);
-    apiRequest<{ success: boolean; data: any; reservations: Reservation[]; rows: Reservation[] }>(
-      `/api/admin/reservations?startDate=${selectedDateStr}&endDate=${selectedDateStr}&status=all&pageSize=200`
-    )
-      .then((res: any) => {
-        if (cancelled) return;
-        const list: Reservation[] = res?.data || res?.reservations || res?.rows || res?.data?.data || [];
-        const actual = Array.isArray(list) ? list : Array.isArray(res?.data) ? res.data : [];
-        setReservations(actual as Reservation[]);
-      })
-      .catch(() => {
-        if (!cancelled) setReservations([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, selectedDateStr]);
+    if (selectedStaffId === 'all' || staffOptions.length === 0) return;
+    if (!staffOptions.some((opt) => opt.id === selectedStaffId)) {
+      setSelectedStaffId('all');
+    }
+  }, [staffOptions, selectedStaffId]);
 
   if (!isOpen) return null;
 
   const selectedDate = new Date(`${selectedDateStr}T12:00:00+07:00`);
 
   const shiftDate = (delta: number) => {
-    const [y, m, d] = selectedDateStr.split('-').map(Number);
-    const dateObj = new Date(y, m - 1, d, 12, 0, 0);
-    dateObj.setDate(dateObj.getDate() + delta);
-    setSelectedDateStr(getWibDateKey(dateObj));
+    setSelectedDateStr((d) => shiftDateKey(d, delta));
   };
 
-  const filteredReservations =
-    selectedStaffId === 'all'
-      ? reservations
-      : reservations.filter((r: any) => (r.assigned_staff?.id || (r as any).assigned_staff_id) === selectedStaffId);
+  const filteredReservations = events.map(
+    (ev) => ev.raw as unknown as Reservation
+  );
 
   return (
     <Modal
@@ -150,7 +139,7 @@ export const DailyScheduleModal: React.FC<Props> = ({
               <ChevronRight size={16} />
             </button>
           </div>
-          {staffList.length > 0 && (
+          {staffOptions.length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 onClick={() => setSelectedStaffId('all')}
@@ -158,7 +147,9 @@ export const DailyScheduleModal: React.FC<Props> = ({
               >
                 Semua Bidan
               </button>
-              {staffList.map((s) => (
+              {/* Urut beban jadwal hari terpilih (terbanyak -> tersedikit),
+                  dari hook bersama — sama seperti dropdown sidebar. */}
+              {staffOptions.map((s) => (
                 <button
                   key={s.id}
                   onClick={() => setSelectedStaffId(s.id)}
@@ -177,9 +168,12 @@ export const DailyScheduleModal: React.FC<Props> = ({
         <div className="flex-1 min-h-0 overflow-hidden bg-app flex flex-col">
           {loading ? (
             <p className="text-center text-xs text-ink-3 py-8">Memuat jadwal...</p>
+          ) : error && reservations.length === 0 ? (
+            <p className="text-center text-xs text-danger py-8 px-4">{error}</p>
           ) : (
             <DayScheduleGrid
               hideHeader
+              staffList={staffList}
               selectedDate={selectedDate}
               reservations={filteredReservations}
               onSelectReservation={(res) => {

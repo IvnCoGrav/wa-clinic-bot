@@ -3,6 +3,12 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 386. [AG] [Kalender] Jam Operasional Grid Harian Masih Hardcode 08–17 (2026-12-12, DITUNDA)
+
+- **Status:** **DITUNDA (Fase 5 plan unifikasi).** Blok jam "operasional" pada `DayScheduleGrid.tsx` masih memakai kondisi hardcode `hour >= 8 && hour <= 17 && hour !== 12` (dua tempat), bukan jam operasional tenant seperti sidebar LiveChat (sudah dari `tenant-settings`).
+- **Dampak:** bila tenant mengubah jam operasional di settings, pewarnaan blok jam di halaman Reservations & modal tidak ikut berubah (hanya warna latar & label "+ Tambah Jadwal"/"Non-ops"; jadwal tetap bisa dibuat di semua jam).
+- **Rencana tindak lanjut:** Fase 5 di `docs/plans/UNIFIKASI_JADWAL_HARIAN_2026-12-12.md` — terima `operationalHours` sebagai prop `DayScheduleGrid` + util `isOperationalHour` + test; butuh persetujuan visual terpisah karena mengubah halaman Reservations.
+
 ## 385. [AG] [LiveChat Timeline] Penyederhanaan Tampilan Kartu Jadwal Harian (2026-12-12, BY DESIGN)
 
 - **Status:** **DISENGAJA.** Kartu Jadwal Harian Bidan di sidebar kanan Live Chat sengaja diringkas agar muat di panel sempit: hanya jam rentang, nama singkat gelar (`B.`/`P.`), terapis, dan `kecamatan, kota-singkat`.

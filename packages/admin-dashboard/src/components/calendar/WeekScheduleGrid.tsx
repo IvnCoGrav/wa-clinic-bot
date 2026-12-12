@@ -7,6 +7,7 @@ import { CalendarZoomControls } from './CalendarZoomControls';
 import { StaffColorLegend } from './StaffColorLegend';
 import { ReservationStatusIcon } from './ReservationStatusIcon';
 import { getWibHoursAndMinutes, getWibDateKey, getTodayWibDateKey } from '../../utils/dateWib';
+import { GRID_END_HOUR, GRID_START_HOUR } from '../../utils/calendarTimePosition';
 
 interface WeekScheduleGridProps {
   selectedDate: Date;
@@ -18,8 +19,11 @@ interface WeekScheduleGridProps {
   staffList?: StaffOption[];
 }
 
-// Hours to display (6 am to 9 pm / 06:00 to 21:00)
-const HOURS = Array.from({ length: 16 }, (_, i) => i + 6);
+// Hours to display (6 am to 9 pm / 06:00 to 21:00) — dari konstanta grid bersama
+const HOURS = Array.from(
+  { length: GRID_END_HOUR - GRID_START_HOUR },
+  (_, i) => i + GRID_START_HOUR
+);
 
 // Ukuran layout dasar untuk kalkulasi auto-scroll
 // Gutter, spacer, dan min-w DITURUNKAN dari satu konstanta (utils/calendarLayout).

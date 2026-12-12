@@ -354,6 +354,19 @@
       "reviewed": false
     },
     {
+      "name": "DayEventCard",
+      "layer": "domain",
+      "path": "src/components/calendar/DayEventCard.tsx",
+      "whenToUse": "Kartu jadwal harian bersama: varian rail untuk panel kanan LiveChat dan varian grid untuk modal/kalender. Gunakan ini, jangan menulis markup kartu jadwal baru.",
+      "states": [
+        "default",
+        "pending",
+        "hold",
+        "selected"
+      ],
+      "reviewed": false
+    },
+    {
       "name": "ScorecardPolicyPanel",
       "layer": "domain",
       "path": "src/components/staff/ScorecardPolicyPanel.tsx",
