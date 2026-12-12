@@ -5,8 +5,9 @@
 > Dilarang menyerap seluruh file sejarah 1,1 MB ke context window LLM.
 > Regenerate ulang index setiap entri baru: `node scripts/make-changelog-index.mjs --write`.
 
-Total entri terindeks: 730
+Total entri terindeks: 731
 
+- 2026-12-12 | Fix [AG]: Kartu Jadwal - Nama Bidan di Pojok Kanan Atas; Composer LiveChat Responsif Konta
 - 2026-12-12 | Feat [AG]: Panel Jadwal Harian Bidan - Lebar Geser, Jam Ringkas, Kartu Padat, Filter Bidan
 - 2026-12-09 | Feat [AG]: Integrasi Panduan Artikel KalaWeb Berbasis Usia Anak & Tahap Ibu ke Kartu Loyal
 - 2026-12-09 | Feat [AG]: Sistem Loyalty Program (Ke-4/8/12 + Diskon Ultah 30%), Halaman Tracking Mobile-

@@ -364,16 +364,16 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
                     }`}
                   >
                     <div className="flex flex-col gap-px leading-none">
-                      <span className="text-[9px] font-mono font-bold truncate">
-                        {ev.startLabel}-{ev.endLabel}
-                      </span>
-                      <span className="text-[10px] font-bold truncate">{ev.customerLabel}</span>
-                      {heightPx >= 36 && (
-                        <span className="text-[9px] truncate opacity-90">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[9px] font-mono font-bold truncate shrink-0">
+                          {ev.startLabel}-{ev.endLabel}
+                        </span>
+                        <span className="text-[9px] font-bold truncate opacity-90">
                           {staffShortName(ev.staffName) || ev.staffName || 'Belum Assign'}
                         </span>
-                      )}
-                      {heightPx >= 48 && ev.areaLabel && (
+                      </div>
+                      <span className="text-[10px] font-bold truncate">{ev.customerLabel}</span>
+                      {heightPx >= 36 && ev.areaLabel && (
                         <span className="text-[9px] truncate text-ink-3">{ev.areaLabel}</span>
                       )}
                     </div>
