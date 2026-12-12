@@ -35,3 +35,27 @@ export function stripHonorific(name?: string | null): string {
   if (!stripped) return '';
   return HONORIFIC_ONLY.test(stripped) ? '' : stripped;
 }
+
+const HONORIFIC_ABBREVIATIONS: Array<[RegExp, string]> = [
+  [/^(?:bunda|bun|bu)\s+/i, 'B. '],
+  [/^(?:pak|bapak)\s+/i, 'P. '],
+  [/^(?:ibu)\s+/i, 'I. '],
+  [/^(?:mama|moms?|mom)\s+/i, 'M. '],
+  [/^(?:kak|kakak)\s+/i, 'K. '],
+  [/^(?:mrs\.?|ny\.?|nn\.?|sdri\.?)\s+/i, 'N. '],
+];
+
+/**
+ * Nama pasien versi hemat ruang untuk kartu jadwal: gelar disingkat 1 huruf.
+ * "Bunda Agnessa" -> "B. Agnessa", "Pak Budi" -> "P. Budi".
+ * Nama tanpa gelar / seluruhnya gelar dikembalikan apa adanya.
+ */
+export function abbreviatePatientHonorific(name?: string | null): string {
+  if (typeof name !== 'string') return '';
+  const raw = name.replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  for (const [pattern, abbr] of HONORIFIC_ABBREVIATIONS) {
+    if (pattern.test(raw)) return raw.replace(pattern, abbr);
+  }
+  return raw;
+}

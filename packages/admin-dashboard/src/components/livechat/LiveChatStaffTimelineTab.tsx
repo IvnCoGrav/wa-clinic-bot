@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { SkeletonRows } from '../ui/StateViews';
 import {
@@ -17,6 +17,7 @@ import { getStaffColor } from '../../utils/staffColors';
 import { staffShortName } from '../../utils/resolveStaffName';
 import {
   buildDayGridEvents,
+  buildStaffFilterOptions,
   type TimelineReservationInput,
   type TimelineStaffInput,
 } from '../../utils/staffTimeline';
@@ -138,24 +139,38 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
     el.scrollTo({ top: Math.max(0, nowTopPx - 90), behavior: 'smooth' });
   }, [isActive, isToday, dateKey]);
 
-  const filteredReservations = useMemo(() => {
-    if (selectedStaffId === 'all') return reservations;
-    return reservations.filter(
-      (r) => (r.assigned_staff_id || r.assigned_staff?.id) === selectedStaffId
-    );
-  }, [reservations, selectedStaffId]);
-
-  const events = useMemo(
+  const allEvents = useMemo(
     () =>
       buildDayGridEvents({
-        reservations: filteredReservations,
+        reservations,
         staffList,
         dateKey,
         gridStartHour: GRID_START_HOUR,
         gridEndHour: GRID_END_HOUR,
       }),
-    [filteredReservations, staffList, dateKey]
+    [reservations, staffList, dateKey]
   );
+
+  const events = useMemo(
+    () =>
+      selectedStaffId === 'all'
+        ? allEvents
+        : allEvents.filter((ev) => ev.staffId === selectedStaffId),
+    [allEvents, selectedStaffId]
+  );
+
+  const staffOptions = useMemo(
+    () => buildStaffFilterOptions({ staffList, events: allEvents }),
+    [staffList, allEvents]
+  );
+
+  // Seleksi basi (bidan resign / tanggal berganti): kembali ke Semua.
+  useEffect(() => {
+    if (selectedStaffId === 'all') return;
+    if (!staffOptions.some((opt) => opt.id === selectedStaffId)) {
+      setSelectedStaffId('all');
+    }
+  }, [staffOptions, selectedStaffId]);
 
   const dateLabel = useMemo(
     () =>
@@ -218,38 +233,36 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
           </button>
         </div>
 
-        {/* Filter Bidan + Indikator Warna */}
-        {staffList.length > 0 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <button
-              type="button"
-              onClick={() => setSelectedStaffId('all')}
-              className={`px-2 py-1 rounded-full text-[10px] font-bold border whitespace-nowrap cursor-pointer transition ${
-                selectedStaffId === 'all'
-                  ? 'bg-accent text-on-solid border-accent'
-                  : 'bg-surface-2 border-divider text-ink-2 hover:text-ink'
-              }`}
-            >
-              Semua ({events.length})
-            </button>
-            {staffList.map((s) => {
-              const color = getStaffColor(s.id, staffForColors);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSelectedStaffId(s.id)}
-                  className={`px-2 py-1 rounded-full text-[10px] font-bold border whitespace-nowrap cursor-pointer transition inline-flex items-center gap-1 ${
-                    selectedStaffId === s.id
-                      ? 'bg-accent text-on-solid border-accent'
-                      : 'bg-surface-2 border-divider text-ink-2 hover:text-ink'
-                  }`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${color.dot}`} />
-                  <span>{staffShortName(s.name)}</span>
-                </button>
-              );
-            })}
+        {/* Filter Bidan (dropdown, terurut beban jadwal hari ini) + Indikator Warna */}
+        {staffOptions.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-semibold text-ink-3 shrink-0">Bidan</span>
+            <div className="relative flex-1 min-w-0">
+              <span
+                className={`absolute left-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full pointer-events-none ${
+                  selectedStaffId === 'all'
+                    ? 'bg-accent'
+                    : getStaffColor(selectedStaffId, staffForColors).dot
+                }`}
+              />
+              <select
+                value={selectedStaffId}
+                onChange={(e) => setSelectedStaffId(e.target.value)}
+                className="w-full appearance-none pl-5 pr-6 py-1.5 rounded-lg bg-surface-2 border border-divider text-[11px] font-bold text-ink cursor-pointer"
+                aria-label="Filter bidan berdasarkan beban jadwal hari ini"
+              >
+                <option value="all">Semua ({allEvents.length})</option>
+                {staffOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {staffShortName(opt.name) || opt.name} ({opt.count})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={12}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -269,8 +282,8 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
             className="relative flex"
             style={{ height: `${HOURS.length * HOUR_HEIGHT}px` }}
           >
-            {/* Gutter Jam Kiri */}
-            <div className="w-11 shrink-0 border-r border-divider bg-surface select-none">
+            {/* Gutter Jam Kiri (angka polos 24 jam, hemat ruang) */}
+            <div className="w-6 shrink-0 border-r border-divider bg-surface select-none">
               {HOURS.map((h) => {
                 const isOp =
                   h >= operationalHours.startHourWib && h < operationalHours.endHourWib;
@@ -278,11 +291,11 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
                   <div
                     key={h}
                     style={{ height: `${HOUR_HEIGHT}px` }}
-                    className={`pr-1.5 pt-0.5 text-right text-[10px] font-mono border-b border-divider/60 ${
+                    className={`pr-1 pt-0.5 text-right text-[10px] font-mono border-b border-divider/60 ${
                       isOp ? 'text-ink-2 font-semibold' : 'text-ink-3/60 bg-fill-1/40'
                     }`}
                   >
-                    {String(h).padStart(2, '0')}.00
+                    {h}
                   </div>
                 );
               })}
@@ -338,33 +351,32 @@ export const LiveChatStaffTimelineTab: React.FC<LiveChatStaffTimelineTabProps> =
                     key={ev.id}
                     type="button"
                     onClick={() => onSelectReservation(ev.raw)}
-                    title={`${ev.startLabel}–${ev.endLabel} • ${ev.customerName} (${ev.staffName})`}
+                    title={`${ev.startLabel}-${ev.endLabel} • ${ev.customerName} (${ev.staffName}) • ${ev.treatmentLabel}`}
+                    aria-label={`${ev.startLabel} ${ev.customerName}, terapis ${ev.staffName}${ev.areaLabel ? `, ${ev.areaLabel}` : ''}`}
                     style={{
                       top: `${topPx + 1}px`,
                       height: `${heightPx}px`,
                       left: `calc(${leftPct}% + 2px)`,
                       width: `calc(${widthPct}% - 4px)`,
                     }}
-                    className={`absolute z-10 rounded-lg px-1.5 py-1 text-left overflow-hidden shadow-2xs cursor-pointer transition flex flex-col justify-start ${
-                      color.card
-                    } ${isPending ? 'opacity-80 border-dashed' : ''}`}
+                    className={`absolute z-10 rounded-lg px-1.5 py-0.5 text-left overflow-hidden shadow-2xs cursor-pointer transition ${color.card} ${
+                      isPending ? 'opacity-80 border-dashed' : ''
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-1 leading-tight">
+                    <div className="flex flex-col gap-px leading-none">
                       <span className="text-[9px] font-mono font-bold truncate">
-                        {ev.startLabel}–{ev.endLabel}
+                        {ev.startLabel}-{ev.endLabel}
                       </span>
-                      <span className="text-[9px] font-bold truncate opacity-85">
-                        {staffShortName(ev.staffName)}
-                      </span>
+                      <span className="text-[10px] font-bold truncate">{ev.customerLabel}</span>
+                      {heightPx >= 36 && (
+                        <span className="text-[9px] truncate opacity-90">
+                          {staffShortName(ev.staffName) || ev.staffName || 'Belum Assign'}
+                        </span>
+                      )}
+                      {heightPx >= 48 && ev.areaLabel && (
+                        <span className="text-[9px] truncate text-ink-3">{ev.areaLabel}</span>
+                      )}
                     </div>
-                    <p className="text-[10px] font-bold truncate leading-tight mt-0.5">
-                      {ev.customerName}
-                    </p>
-                    {heightPx >= 42 && (
-                      <p className="text-[9px] truncate opacity-85 leading-tight">
-                        {ev.treatmentLabel}
-                      </p>
-                    )}
                   </button>
                 );
               })}

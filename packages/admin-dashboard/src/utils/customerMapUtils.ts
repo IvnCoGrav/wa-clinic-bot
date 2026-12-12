@@ -54,6 +54,22 @@ export function normalizeCity(raw?: string | null): string {
   return value;
 }
 
+const CITY_ABBREVIATIONS: Record<string, string> = {
+  surabaya: 'sby',
+  sidoarjo: 'sda',
+  gresik: 'gsk',
+};
+
+/**
+ * Singkatan kota untuk kartu sempit. Hanya 3 wilayah layanan yang disingkat;
+ * kota lain dikembalikan dalam nama kanonik agar tidak salah tafsir.
+ */
+export function abbreviateCity(raw?: string | null): string {
+  const canonical = normalizeCity(raw);
+  if (!canonical) return '';
+  return CITY_ABBREVIATIONS[canonical.toLowerCase()] || canonical;
+}
+
 /**
  * Menentukan daftar kota unik (kanonik) dari sekumpulan titik, terurut A-Z.
  */

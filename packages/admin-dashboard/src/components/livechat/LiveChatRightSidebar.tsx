@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, MessageSquare, PanelRightClose, User, type LucideIcon } from 'lucide-react';
 import { EmptyState } from '../ui/StateViews';
 import { CustomerAvatar } from '../common/CustomerAvatar';
@@ -8,6 +8,13 @@ import { LiveChatStaffTimelineTab } from './LiveChatStaffTimelineTab';
 import { LiveChatDispatchWidget, type DispatchTripData } from './LiveChatDispatchWidget';
 import type { LiveChatItem } from '../../types/livechat';
 import type { TimelineStaffInput } from '../../utils/staffTimeline';
+import {
+  clampRightSidebarWidth,
+  RIGHT_SIDEBAR_DEFAULT_WIDTH,
+  RIGHT_SIDEBAR_MAX_WIDTH,
+  RIGHT_SIDEBAR_MIN_WIDTH,
+  widthFromDrag,
+} from '../../utils/panelResize';
 
 export type RightSidebarTab = 'customer' | 'timeline';
 
@@ -25,6 +32,8 @@ const SIDEBAR_TABS: SidebarTabDef[] = [
   { id: 'customer', label: 'Detail Customer', icon: User },
   { id: 'timeline', label: 'Jadwal Harian Bidan', icon: Calendar },
 ];
+
+const RIGHT_SIDEBAR_WIDTH_KEY = 'liveChat:rightSidebarWidth';
 
 export interface LiveChatRightSidebarProps {
   isOpen: boolean;
@@ -54,8 +63,9 @@ export interface LiveChatRightSidebarProps {
 
 /**
  * Sidebar kanan desktop Live Chat (hanya `xl:flex`) dengan pola
- * **Vertical Icon Rail** permanen di tepi kanan (`44px`) + **Content Pane** (`320px`)
- * yang dapat di-collapse/expand lewat klik ikon aktif.
+ * **Vertical Icon Rail** permanen di tepi kanan (`44px`) + **Content Pane**
+ * yang lebarnya dapat digeser (`280-560px`, tersimpan di `localStorage`)
+ * dan dapat di-collapse/expand lewat klik ikon aktif.
  */
 export const LiveChatRightSidebar: React.FC<LiveChatRightSidebarProps> = ({
   isOpen,
@@ -98,6 +108,65 @@ export const LiveChatRightSidebar: React.FC<LiveChatRightSidebarProps> = ({
     }
   }, [isOpen, activeTab]);
 
+  // Lebar panel dapat digeser (persist di localStorage, dibatasi viewport).
+  const [paneWidth, setPaneWidth] = useState<number>(() => {
+    try {
+      return clampRightSidebarWidth(Number(localStorage.getItem(RIGHT_SIDEBAR_WIDTH_KEY)));
+    } catch {
+      return RIGHT_SIDEBAR_DEFAULT_WIDTH;
+    }
+  });
+  const [isResizing, setIsResizing] = useState(false);
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RIGHT_SIDEBAR_WIDTH_KEY, String(paneWidth));
+    } catch {
+      // localStorage bisa diblokir (mode privasi) - lebar tetap berfungsi di sesi ini.
+    }
+  }, [paneWidth]);
+
+  useEffect(() => {
+    const onViewportResize = () =>
+      setPaneWidth((w) => clampRightSidebarWidth(w, window.innerWidth));
+    window.addEventListener('resize', onViewportResize);
+    return () => window.removeEventListener('resize', onViewportResize);
+  }, []);
+
+  const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragRef.current = { startX: e.clientX, startWidth: paneWidth };
+    setIsResizing(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const handleResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    setPaneWidth(widthFromDrag(drag.startWidth, drag.startX, e.clientX, window.innerWidth));
+  };
+  const handleResizeEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    dragRef.current = null;
+    setIsResizing(false);
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+  };
+  const handleResizeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setPaneWidth((w) =>
+        clampRightSidebarWidth(w + 16, typeof window === 'undefined' ? 0 : window.innerWidth)
+      );
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setPaneWidth((w) =>
+        clampRightSidebarWidth(w - 16, typeof window === 'undefined' ? 0 : window.innerWidth)
+      );
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setPaneWidth(RIGHT_SIDEBAR_DEFAULT_WIDTH);
+    }
+  };
+
   const handleRailClick = (tabId: RightSidebarTab) => {
     if (!isOpen) {
       onChangeTab(tabId);
@@ -116,9 +185,31 @@ export const LiveChatRightSidebar: React.FC<LiveChatRightSidebarProps> = ({
       aria-label="Sidebar Kanan Live Chat"
       className="hidden xl:flex flex-row h-full bg-surface border border-divider rounded-2xl shadow-xs overflow-hidden min-h-0 shrink-0"
     >
-      {/* Content Pane (320px, tampil saat expanded) */}
+      {/* Content Pane (lebar dapat digeser, tampil saat expanded) */}
       {isOpen && (
-        <div className="w-[320px] flex flex-col h-full min-h-0 overflow-hidden">
+        <div
+          className="relative flex flex-col h-full min-h-0 overflow-hidden"
+          style={{ width: `${paneWidth}px`, userSelect: isResizing ? 'none' : undefined }}
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Atur lebar panel"
+            aria-valuemin={RIGHT_SIDEBAR_MIN_WIDTH}
+            aria-valuemax={RIGHT_SIDEBAR_MAX_WIDTH}
+            aria-valuenow={paneWidth}
+            tabIndex={0}
+            title="Geser untuk mengatur lebar panel. Dobel klik untuk reset."
+            onPointerDown={handleResizeStart}
+            onPointerMove={handleResizeMove}
+            onPointerUp={handleResizeEnd}
+            onPointerCancel={handleResizeEnd}
+            onDoubleClick={() => setPaneWidth(RIGHT_SIDEBAR_DEFAULT_WIDTH)}
+            onKeyDown={handleResizeKeyDown}
+            className={`absolute left-0 top-0 bottom-0 z-40 w-2 cursor-col-resize touch-none outline-none focus-visible:bg-accent/40 transition-colors ${
+              isResizing ? 'bg-accent/60' : 'bg-transparent hover:bg-accent/30'
+            }`}
+          />
           {/* Header Judul Tool Aktif */}
           <div className="px-3 py-2 border-b border-divider bg-surface-2 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 min-w-0">

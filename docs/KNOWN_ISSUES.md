@@ -3,6 +3,15 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 387. [AG] [LiveChat Timeline] Penyederhanaan Tampilan Kartu Jadwal Harian (2026-12-12, BY DESIGN)
+
+- **Status:** **DISENGAJA.** Kartu Jadwal Harian Bidan di sidebar kanan Live Chat sengaja diringkas agar muat di panel sempit: hanya jam rentang, nama singkat gelar (`B.`/`P.`), terapis, dan `kecamatan, kota-singkat`.
+- **Keterbatasan yang diterima:**
+  1. Peta singkatan kota hanya Surabaya/Sidoarjo/Gresik (`sby`/`sda`/`gsk`); kota lain tampil nama kanonik penuh (mis. `Lamongan`).
+  2. Opsi "Belum Assign" belum tersedia di dropdown filter bidan; jadwal tanpa bidan tetap tampil di grid saat filter `Semua`.
+  3. Baris alamat bergantung pada `kecamatan`/`kota` terisi pada kartu alamat atau profil customer; customer lama tanpa wilayah akan kehilangan baris alamat (bukan bug baru).
+  4. Treatment hanya tampil pada tooltip kartu (bukan teks kartu) agar ruang tidak terbuang.
+- **Rencana tindak lanjut (opsional):** tambah singkatan kota baru ke `abbreviateCity()` bila klinik membuka wilayah layanan baru; tambah opsi "Belum Assign" bila admin membutuhkannya.
 ## 386. [Analytics] `hasHappened` berbutir satu hari penuh → booking hari ini dihitung "sudah terjadi" sekaligus "lewat belum selesai" (2026-12-11, OPEN)
 
 - **Temuan (audit live, branch `feat/financial-mtd-forecast`):** `src/services/financial-analytics.service.ts` menentukan "sudah terjadi" dengan membandingkan awal hari WIB booking dengan `now` (`bookingDayStartWibMs <= nowWibMs`). Konsekuensinya, pada 11 Des 2026 pukul 07:28 WIB, 6 reservasi hari itu yang belum dikerjakan tetap dihitung sebagai realisasi (`realizedBookings`) **dan** masuk hitungan `overdueBookings`, sehingga KPI menampilkan "6 lewat belum selesai" padahal baru pagi.

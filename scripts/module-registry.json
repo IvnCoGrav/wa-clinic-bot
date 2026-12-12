@@ -896,6 +896,27 @@
       "test": "tests/unit/swipe-gesture.test.ts"
     },
     {
+      "id": "ui.panel_resize",
+      "title": "Geometri resize panel samping kanonis",
+      "description": "Batas minimum/maksimum lebar panel kanan, pembatasan terhadap viewport, dan konversi gerak drag ke lebar panel - murni tanpa DOM.",
+      "canonical": "packages/admin-dashboard/src/utils/panelResize.ts",
+      "exports": [
+        "RIGHT_SIDEBAR_DEFAULT_WIDTH",
+        "RIGHT_SIDEBAR_MIN_WIDTH",
+        "RIGHT_SIDEBAR_MAX_WIDTH",
+        "clampRightSidebarWidth",
+        "widthFromDrag"
+      ],
+      "forbiddenDeclarations": [
+        "clampRightSidebarWidth",
+        "widthFromDrag"
+      ],
+      "allowedFiles": [
+        "packages/admin-dashboard/src/utils/panelResize.ts"
+      ],
+      "test": "tests/unit/panel-resize.test.ts"
+    },
+    {
       "id": "security.tenant_id",
       "title": "Validasi identitas tenant kanonik",
       "description": "Pola tenant id kanonik dan guard untuk mencegah traversal/path injection saat tenant dipakai sebagai komponen path, kunci cache, atau filter query.",

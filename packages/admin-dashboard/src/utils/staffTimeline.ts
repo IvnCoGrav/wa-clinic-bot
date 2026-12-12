@@ -9,10 +9,13 @@ import {
   cleanTreatmentDetailForDisplay,
   resolveReservationDuration,
 } from './durationCalculator';
+import { abbreviatePatientHonorific } from './patientName';
+import { formatReservationAreaShort } from './reservationAddress';
 
 export interface TimelineStaffInput {
   id: string;
   name: string;
+  active?: boolean | null;
 }
 
 export interface TimelineReservationInput {
@@ -24,8 +27,18 @@ export interface TimelineReservationInput {
   duration_minutes?: number | null;
   treatment_detail?: string | null;
   category?: string | null;
-  customer?: { name?: string | null } | null;
+  customer?: {
+    name?: string | null;
+    kecamatan?: string | null;
+    kelurahan?: string | null;
+    kota?: string | null;
+  } | null;
   customer_name?: string | null;
+  customer_address?: {
+    kecamatan?: string | null;
+    kelurahan?: string | null;
+    kota?: string | null;
+  } | null;
   raw?: unknown;
 }
 
@@ -239,6 +252,8 @@ export interface DayGridEvent {
   staffId: string | null;
   staffName: string;
   customerName: string;
+  customerLabel: string;
+  areaLabel: string;
   treatmentLabel: string;
   status: string;
   startMin: number;
@@ -299,6 +314,9 @@ export function buildDayGridEvents(params: {
       'Belum Assign';
 
     const rawCustomerName = res.customer?.name || res.customer_name || 'Pasien';
+    const fullCustomerName = rawCustomerName.replace(/\s+/g, ' ').trim();
+    const customerLabel = abbreviatePatientHonorific(fullCustomerName) || fullCustomerName;
+    const areaLabel = formatReservationAreaShort(res);
     const treatmentLabel =
       cleanTreatmentDetailForDisplay(res.treatment_detail, res.category) ||
       res.treatment_detail ||
@@ -308,7 +326,9 @@ export function buildDayGridEvents(params: {
       id: res.id,
       staffId,
       staffName,
-      customerName: rawCustomerName.trim(),
+      customerName: fullCustomerName,
+      customerLabel,
+      areaLabel,
       treatmentLabel,
       status,
       startMin: clampedStart,
@@ -357,4 +377,54 @@ export function buildDayGridEvents(params: {
   flushCluster();
 
   return result;
+}
+
+export interface StaffFilterOption {
+  id: string;
+  name: string;
+  count: number;
+  isActive: boolean;
+}
+
+/**
+ * Opsi dropdown bidan: gabungkan daftar staff + bidan yang hanya muncul di
+ * reservasi hari itu, hitung beban, urutkan terbanyak -> tersedikit.
+ * Bidan nonaktif tanpa jadwal disembunyikan.
+ */
+export function buildStaffFilterOptions(params: {
+  staffList: TimelineStaffInput[];
+  events: DayGridEvent[];
+}): StaffFilterOption[] {
+  const byId = new Map<string, StaffFilterOption>();
+  for (const s of params.staffList) {
+    if (!s?.id) continue;
+    byId.set(s.id, {
+      id: s.id,
+      name: s.name || 'Bidan',
+      count: 0,
+      isActive: s.active !== false,
+    });
+  }
+  for (const ev of params.events) {
+    if (!ev.staffId) continue;
+    const found = byId.get(ev.staffId);
+    if (found) {
+      found.count += 1;
+    } else {
+      byId.set(ev.staffId, {
+        id: ev.staffId,
+        name: ev.staffName || 'Bidan',
+        count: 1,
+        isActive: true,
+      });
+    }
+  }
+  return [...byId.values()]
+    .filter((opt) => opt.count > 0 || opt.isActive)
+    .sort(
+      (a, b) =>
+        b.count - a.count ||
+        a.name.localeCompare(b.name, 'id') ||
+        a.id.localeCompare(b.id)
+    );
 }
