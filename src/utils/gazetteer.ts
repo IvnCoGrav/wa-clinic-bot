@@ -748,5 +748,5 @@ export function __resetGazetteerCache(): void {
     if (resolver && typeof resolver.__resetGazetteerResolverCache === 'function') {
       resolver.__resetGazetteerResolverCache();
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
 }

@@ -4,6 +4,7 @@ import path from 'path';
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { trackInterval } from '../lifecycle/interval-registry';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface AdminSession {
   id: string;
@@ -90,7 +91,7 @@ try {
     console.log('[ADMIN SESSION] Legacy plaintext storage/admin_sessions.json removed.');
   }
 } catch {
-  // Abaikan — file akan ditimpa alur baru (tidak dibaca lagi).
+  // safe-catch-ok: best-effort temporary file or dir cleanup
 }
 
 // --- Hot cache sesi (Fase 2, anti-logout-paksa) ---
@@ -249,7 +250,7 @@ export class AdminSessionService {
       }
       if (session) {
         // Kedaluwarsa/direvoke → fakta definitif dari DB: 401 yang jujur.
-        await prisma.adminSession.delete({ where: { token_hash: hash } }).catch(() => {});
+        await prisma.adminSession.delete({ where: { token_hash: hash } }).catch((_scErr2) => logBestEffortError('admin_session.adminSession_delete', _scErr2));
         return null;
       }
       // Baris tidak ada di DB yang sehat → 401 yang jujur (jatuh ke memori dulu di bawah,
@@ -276,8 +277,8 @@ export class AdminSessionService {
     try {
       await prisma.adminSession.delete({ where: { token_hash: hash } });
       revoked = true;
-    } catch {
-      // Baris tidak ada / DB offline — lanjut ke fallback memori.
+    } catch (_scErr2) {
+      logBestEffortError('admin_session.adminSession_delete', _scErr2);
     }
     sessionCache.delete(hash);
     destroyedHashes.set(hash, Date.now());
@@ -298,8 +299,8 @@ export class AdminSessionService {
   static async cleanupExpiredSessions(): Promise<void> {
     try {
       await prisma.adminSession.deleteMany({ where: { expires_at: { lt: new Date() } } });
-    } catch {
-      // DB offline — hanya bersihkan fallback memori.
+    } catch (_scErr2) {
+      logBestEffortError('admin_session.adminSession_deleteMany', _scErr2);
     }
     const now = new Date();
     for (const [hash, entry] of memoryFallback.entries()) {
@@ -316,5 +317,5 @@ export class AdminSessionService {
 
 // Periodically clean up expired sessions every hour
 trackInterval(() => {
-  AdminSessionService.cleanupExpiredSessions().catch(() => {});
+  AdminSessionService.cleanupExpiredSessions().catch((_scErr1) => logBestEffortError('admin_session.best_effort', _scErr1));
 }, 60 * 60 * 1000);

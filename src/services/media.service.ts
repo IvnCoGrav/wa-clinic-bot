@@ -7,6 +7,7 @@ import { DEFAULT_BRAND_IDENTITY } from '../config/brand';
 import { resolveExtForSave, detectKindFromMagic } from '../utils/media-kind';
 import { assertValidTenantId } from '../utils/tenant-id';
 import { assertInboundMediaBudget } from '../utils/media-limits';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Escape XML standar untuk teks yang disuntik ke SVG watermark.
@@ -270,8 +271,8 @@ export class MediaService {
       try {
         fs.writeFileSync(path.join(dir, thumbFile), this.decodeBase64(thumbB64));
         thumbUrl = toRelativeUrl('outbound', tenantId, thumbFile);
-      } catch {
-        // thumbnail opsional — gagal ditulis tidak menghalangi kirim HD
+      } catch (_scErr2) {
+        logBestEffortError('media.best_effort', _scErr2);
       }
     } else {
       const blur = await this.createBlurThumb(hdBuf, mime);
@@ -280,8 +281,8 @@ export class MediaService {
         try {
           fs.writeFileSync(path.join(dir, thumbFile), blur.data);
           thumbUrl = toRelativeUrl('outbound', tenantId, thumbFile);
-        } catch {
-          // best-effort
+        } catch (_scErr2) {
+          logBestEffortError('media.best_effort', _scErr2);
         }
       }
     }
@@ -369,8 +370,8 @@ export class MediaService {
           thumbPath = path.join(dir, thumbFile);
           fs.writeFileSync(thumbPath, blur.data);
           thumbUrl = toRelativeUrl('inbound', tenantId, thumbFile);
-        } catch {
-          // best-effort
+        } catch (_scErr2) {
+          logBestEffortError('media.best_effort', _scErr2);
         }
       }
     }
@@ -745,8 +746,8 @@ export class MediaService {
         select: { media_quota_bytes: true },
       });
       if (tenant && tenant.media_quota_bytes > 0) return tenant.media_quota_bytes;
-    } catch {
-      // DB offline → fallback env/default
+    } catch (_scErr2) {
+      logBestEffortError('media.tenant_findUnique', _scErr2);
     }
     const n = parseInt(process.env.MEDIA_QUOTA_BYTES || '', 10);
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_QUOTA_BYTES;
@@ -763,8 +764,8 @@ export class MediaService {
         select: { message_retention_days: true },
       });
       if (tenant && tenant.message_retention_days > 0) return tenant.message_retention_days;
-    } catch {
-      // DB offline → fallback env/default
+    } catch (_scErr2) {
+      logBestEffortError('media.tenant_findUnique', _scErr2);
     }
     const n = parseInt(process.env.MESSAGE_RETENTION_DAYS || '', 10);
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_MESSAGE_RETENTION_DAYS;
@@ -814,7 +815,7 @@ export class MediaService {
             fs.unlinkSync(wrongThumb);
           }
         } catch {
-          // best-effort
+          // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
         }
       }
     }
@@ -844,8 +845,8 @@ export class MediaService {
         try {
           const st = await fs.promises.stat(path.join(base, entry.name));
           total += st.size;
-        } catch {
-          // best-effort
+        } catch (_scErr2) {
+          logBestEffortError('media.best_effort', _scErr2);
         }
       }
     }
@@ -876,8 +877,8 @@ export class MediaService {
         if (!entry.isFile()) continue;
         try {
           total += fs.statSync(path.join(base, entry.name)).size;
-        } catch {
-          // best-effort
+        } catch (_scErr2) {
+          logBestEffortError('media.best_effort', _scErr2);
         }
       }
     }
@@ -915,8 +916,8 @@ export class MediaService {
         select: { pricelist_image_url: true },
       });
       if (tenant?.pricelist_image_url) pricelistRel = tenant.pricelist_image_url;
-    } catch {
-      // DB offline
+    } catch (_scErr2) {
+      logBestEffortError('media.tenant_findUnique', _scErr2);
     }
 
     // Prioritas pembersihan: inbound (media kiriman customer), baru kemudian outbound
@@ -956,8 +957,8 @@ export class MediaService {
             size: st.size,
             scope,
           });
-        } catch {
-          // file mungkin sudah dihapus
+        } catch (_scErr2) {
+          logBestEffortError('media.best_effort', _scErr2);
         }
       }
 
@@ -983,7 +984,7 @@ export class MediaService {
           try {
             await fs.promises.unlink(candidate.fullPath);
             filesRemoved++;
-          } catch {}
+          } catch { /* safe-catch-ok: best-effort temporary file or dir cleanup */ }
           continue;
         }
 
@@ -1055,8 +1056,8 @@ export class MediaService {
         select: { pricelist_image_url: true },
       });
       if (tenant?.pricelist_image_url) pricelistRel = tenant.pricelist_image_url;
-    } catch {
-      // DB offline → tanpa informasi proteksi
+    } catch (_scErr2) {
+      logBestEffortError('media.tenant_findUnique', _scErr2);
     }
 
     const processDir = async (scope: 'outbound' | 'inbound') => {
@@ -1094,7 +1095,7 @@ export class MediaService {
           try {
             fs.unlinkSync(full);
             removed++;
-          } catch {}
+          } catch { /* safe-catch-ok: best-effort temporary file or dir cleanup */ }
           continue;
         }
 
@@ -1235,8 +1236,8 @@ export class MediaService {
           });
         }
       }
-    } catch {
-      // DB offline / best-effort
+    } catch (_scErr2) {
+      logBestEffortError('media.message_findMany', _scErr2);
     }
   }
 
@@ -1278,8 +1279,8 @@ export class MediaService {
         where: { tenant_id: tenantId, created_at: { lt: cutoff } },
       });
       deleted = res?.count ?? 0;
-    } catch {
-      // DB offline → best-effort
+    } catch (_scErr2) {
+      logBestEffortError('media.message_findMany', _scErr2);
     }
     return { deleted, mediaFiles };
   }
@@ -1426,7 +1427,7 @@ export class MediaService {
           deleted++;
           freedBytes += st.size;
         } catch {
-          // best-effort
+          // safe-catch-ok: best-effort temporary file or dir cleanup
         }
       }
     }
@@ -1459,8 +1460,8 @@ export async function getAllTenantIds(): Promise<string[]> {
   try {
     const rows = await (await import('../db/client')).prisma.tenant.findMany({ select: { id: true } });
     if (rows.length > 0) return rows.map((r) => r.id);
-  } catch {
-    // DB offline → fallback ke tenant default saja
+  } catch (_scErr2) {
+    logBestEffortError('media.tenant_findMany', _scErr2);
   }
   return [DEFAULT_TENANT_ID];
 }

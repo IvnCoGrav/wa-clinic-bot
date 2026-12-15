@@ -7,6 +7,7 @@ import { customerService } from './customer.service';
 import { conversationService } from './conversation.service';
 import { StagingStatus, TreatmentCategory } from '@prisma/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export function parseTimestampSafe(ts: any): Date {
   if (!ts) return new Date();
@@ -378,7 +379,7 @@ export class MigrationService {
               for (const one of toCreate) {
                 try {
                   await prisma.message.create({ data: one });
-                } catch (_) {}
+                } catch (_) { logBestEffortError('migration.message_create', _); }
               }
             }
           }
@@ -439,7 +440,7 @@ export class MigrationService {
               });
             }
           } catch (resErr) {
-            // Abaikan error per reservasi
+            logBestEffortError('migration.child_findFirst', resErr);
           }
         }
 

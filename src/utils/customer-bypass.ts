@@ -1,4 +1,5 @@
 import { prisma } from '../db/client';
+import { logBestEffortError } from './safe-catch';
 
 /**
  * Daftar nama label bawaan sistem yang esensial untuk operasi bot dan klinis.
@@ -178,7 +179,7 @@ export async function checkCustomerBypass(params: {
       return false;
     }
   } catch (err: any) {
-    // DB offline, lanjut ke memory fallback
+    logBestEffortError('customer_bypass.customer_findFirst', err);
   }
 
   // 2. Memory fallback (DB offline / mock testing)
@@ -189,7 +190,7 @@ export async function checkCustomerBypass(params: {
       if (memCust?.is_admin_labeled === true || hasBypassLabel(memCust)) {
         return true;
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('customer_bypass.best_effort', _scErr2); }
   }
 
   return false;

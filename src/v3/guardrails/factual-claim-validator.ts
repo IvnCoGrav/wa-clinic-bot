@@ -500,7 +500,7 @@ export function validateFactualClaims(
           isRealKecamatan = names.some(
             (n) => n && (claimed === n.toLowerCase() || claimed.includes(n.toLowerCase()))
           );
-        } catch {}
+        } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
         if (isRealKecamatan) {
           violations.push(`Domicile "${claimed}" disebut tanpa lokasi sesi — halusinasi slot kecamatan.`);
         }

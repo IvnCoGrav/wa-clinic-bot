@@ -1,5 +1,6 @@
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from './tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Konfigurasi kanal notifikasi staf (data-driven, tenant-aware).
@@ -45,8 +46,8 @@ export async function getStaffNotificationConfig(
     if (override && typeof override === 'object' && typeof override.telegramEnabled === 'boolean') {
       resolved = { telegramEnabled: override.telegramEnabled };
     }
-  } catch {
-    // DB offline / schema lag -> default deterministik (Telegram OFF)
+  } catch (_scErr2) {
+    logBestEffortError('staff_notification_config.best_effort', _scErr2);
   }
 
   configCache.set(tenantId, { config: resolved, expiresAt: Date.now() + CACHE_TTL_MS });

@@ -15,6 +15,7 @@ import { auditService } from '../../services/audit.service';
 import { customerService } from '../../services/customer.service';
 import { staffNotificationService } from '../../services/staff-notification.service';
 import { normalizeAddressText } from '../../domain/customer-address';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Reservation CRUD Routes — Read/Write dasar reservasi.
@@ -509,7 +510,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
               select: { id: true, name: true, phone: true },
             });
             memStaffMap = new Map(staffRows.map((s: any) => [s.id, s]));
-          } catch { /* DB offline */ }
+          } catch (_scErr5) { logBestEffortError('reservation_crud.staff_findMany', _scErr5); }
           let data = filterMemoryByTenant(memoryReservations.values(), tenantId).map((r) =>
             withPaymentEvaluation({
               ...r,
@@ -776,7 +777,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
         const cust = await customerService.getOrCreateCustomer(targetPhone, customerName, tenantId);
         customerId = cust.id;
       } else if (customerId && customerName) {
-        await customerService.updateCustomerName(customerId, customerName, tenantId, { force, source: 'admin' }).catch(() => {});
+        await customerService.updateCustomerName(customerId, customerName, tenantId, { force, source: 'admin' }).catch((_scErr2) => logBestEffortError('reservation_crud.customer_updateCustomerName', _scErr2));
       }
  
       if (!customerId) {
@@ -843,7 +844,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
             },
           });
           if (full) reservation = full;
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('reservation_crud.reservation_findFirst', _scErr4); }
  
         await auditService.logAdminAction({
           apiKey: (request as any).adminKeyUsed,
@@ -948,7 +949,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
         if (/^6289999/.test(ph) && !(customer as any)?.is_sandbox_test) {
           await prisma.customer.update({ where: { id: customerId }, data: { is_sandbox_test: true } });
         }
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('reservation_crud.customer_update', _scErr3); }
  
       // Validasi aturan Add-on: Tidak bisa berdiri sendiri tanpa layanan utama
       const { treatmentCatalogService } = await import('../../services/treatment-catalog.service');
@@ -986,7 +987,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
           const { customerService } = await import('../../services/customer.service');
           const ref = await customerService.getLastDeliveryFee(customerId, tenantId);
           if (ref !== null) parsedOngkir = ref;
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('reservation_crud.best_effort', _scErr3); }
       }
 
       // Wilayah kandidat & kartu kanonis (anti pencemaran wilayah root):
@@ -1022,7 +1023,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
           const cards = await customerService.getSavedAddresses(customerId, tenantId);
           const matches = cards.filter((card) => normalizeAddressText(card.address) === street);
           if (matches.length === 1) matchedCard = matches[0];
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('reservation_crud.best_effort', _scErr3); }
         const rootStreet = normalizeAddressText((customer.preferences as any)?.address);
         if (matchedCard) {
           resolvedCustomerAddressId = matchedCard.id;
@@ -1106,8 +1107,8 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
         // karena ReservationMutationParams tidak memiliki field landmark).
         if (landmark?.trim()) {
           try {
-            await customerService.updateCustomer(customerId, { landmark: landmark.trim() }, tenantId).catch(() => {});
-          } catch {}
+            await customerService.updateCustomer(customerId, { landmark: landmark.trim() }, tenantId).catch((_scErr4) => logBestEffortError('reservation_crud.customer_updateCustomer', _scErr4));
+          } catch (_scErr4) { logBestEffortError('reservation_crud.customer_updateCustomer', _scErr4); }
         }
  
         // Ambil ulang lengkap dengan relasi untuk respons dashboard.
@@ -1121,7 +1122,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
             },
           });
           if (full) reservation = full;
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('reservation_crud.reservation_findFirst', _scErr4); }
  
         if (assignedStaffId) {
           staffNotificationService.scheduleReservationAssignmentNotification(reservation.id, assignedStaffId).catch((err) => {
@@ -1148,7 +1149,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
             targetId: reservation.id,
             payload: { customerId, bookingDate: parsedDate, assignedStaffId, reason: 'admin force override konflik jadwal' },
             ipAddress: request.ip,
-          }).catch(() => {});
+          }).catch((_scErr3) => logBestEffortError('reservation_crud.audit_log', _scErr3));
         }
  
         return reply.status(201).send({ success: true, data: reservation });

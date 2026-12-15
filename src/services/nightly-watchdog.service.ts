@@ -2,6 +2,7 @@ import { prisma } from '../db/client';
 import { Direction } from '@prisma/client';
 import { formatReportDateWib } from './notification-delivery.service';
 import { hasStaffReaction } from './livechat-reply-state';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * NightlyWatchdogService (Fase 2r) — laporan pengawasan malam 21:00 WIB.
@@ -80,8 +81,8 @@ export class NightlyWatchdogService {
           staff: r.assigned_staff?.name || null,
         });
       }
-    } catch {
-      // DB offline → kategori kosong (jangan gagalkan laporan).
+    } catch (_scErr2) {
+      logBestEffortError('nightly_watchdog.reservation_findMany', _scErr2);
     }
 
     // 2. Chat belum dibalas (state: pesan nyata terakhir INBOUND, belum dibalas).
@@ -118,8 +119,8 @@ export class NightlyWatchdogService {
         }
       }
       unreplied.sort((a, b) => b.waitingMinutes - a.waitingMinutes);
-    } catch {
-      // DB offline.
+    } catch (_scErr2) {
+      logBestEffortError('nightly_watchdog.conversation_findMany', _scErr2);
     }
 
     // 3. Tanya jadwal belum booking (bukti minat slot, tanpa reservasi confirmed).
@@ -150,8 +151,8 @@ export class NightlyWatchdogService {
           });
         }
       }
-    } catch {
-      // DB offline.
+    } catch (_scErr2) {
+      logBestEffortError('nightly_watchdog.conversation_findMany', _scErr2);
     }
 
     // 4. Reservasi lampau belum terselesaikan (pastUnresolved): confirmed / en_route dengan booking_date < awal hari WIB ini
@@ -177,8 +178,8 @@ export class NightlyWatchdogService {
           status: r.status,
         });
       }
-    } catch {
-      // DB offline.
+    } catch (_scErr2) {
+      logBestEffortError('nightly_watchdog.reservation_findMany', _scErr2);
     }
 
     return {

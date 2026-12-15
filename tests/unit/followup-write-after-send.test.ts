@@ -6,11 +6,11 @@ import { prisma } from '../../src/db/client';
 import { DEFAULT_TENANT_ID } from '../../src/config/tenant';
 
 // V7 — write-after-send. Bila WAHA gagal, Live Chat DILARANG memuat bubble bot
-// fiktif, dan follow-up harus ditandai FAILED (bukan SENT).
+// fiktif, dan follow-up TIDAK boleh SENT (Phase 4: gagal generik retryable → QUEUED + next_retry_at).
 describe('V7: write-after-send — WAHA gagal tidak meninggalkan bubble palsu', () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it('kirim WAHA gagal → status FAILED, logMessage TIDAK dipanggil', async () => {
+  it('kirim WAHA gagal → status QUEUED + next_retry_at, logMessage TIDAK dipanggil', async () => {
     const logSpy = vi.spyOn(messageService, 'logMessage');
     vi.spyOn(typingService, 'simulateHumanReply').mockResolvedValue({ success: false, error: 'WAHA down' } as any);
     // Klaim atomik sukses + re-check status masih aktif.
@@ -35,8 +35,13 @@ describe('V7: write-after-send — WAHA gagal tidak meninggalkan bubble palsu', 
     expect(ok).toBe(false);
     expect(logSpy).not.toHaveBeenCalled();
     expect(updateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) })
+      expect.objectContaining({ data: expect.objectContaining({ status: 'QUEUED' }) })
     );
+    const queuedCall = updateSpy.mock.calls.find((c: any) => c[0]?.data?.status === 'QUEUED');
+    expect(queuedCall).toBeDefined();
+    expect(queuedCall![0].data.next_retry_at).toBeInstanceOf(Date);
+    expect(queuedCall![0].data.last_error_class).toBeTruthy();
+    expect(updateSpy.mock.calls.some((c: any) => c[0]?.data?.status === 'SENT')).toBe(false);
   });
 
   it('kirim WAHA sukses → logMessage DIPANGGIL setelah sukses + status SENT', async () => {

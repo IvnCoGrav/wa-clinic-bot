@@ -12,6 +12,7 @@ import {
 } from './google-contacts-formatter';
 import { getGazetteerCoordinates, getGazetteerKecamatanNames, isCityHomonymKecamatan } from '../utils/gazetteer';
 import { encryptSecretIfPossible } from '../utils/encryption';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Klasifikasi tag wilayah hasil belahan nama impor komposit ("Nama - Wilayah").
@@ -45,7 +46,7 @@ export function classifyImportedAreaTag(areaTag: string | null): {
     }
     const known = getGazetteerKecamatanNames().some((k) => k.toLowerCase() === tag.toLowerCase());
     if (known) return { kecamatan: tag };
-  } catch {}
+  } catch { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
   // Fallback: slot label komposit "= kelurahan" bila tak dikenali
   return { kelurahan: tag };
 }
@@ -98,8 +99,8 @@ export class GoogleContactsService {
     try {
       const { googleContactsOutbox } = await import('./google-contacts-outbox.service');
       outboxPending = await googleContactsOutbox.pendingCount(tenantId);
-    } catch {
-      /* KV offline → tampilkan 0, bukan gagal status */
+    } catch (_scErr2) {
+      logBestEffortError('google_contacts.google_contacts', _scErr2);
     }
 
     return {
@@ -672,7 +673,7 @@ export class GoogleContactsService {
         where: { tenant_id: tenantId },
         data: { last_synced_at: new Date() },
       });
-    } catch (_) {}
+    } catch (_) { logBestEffortError('google_contacts.tenantGoogleIntegration_update', _); }
 
     return {
       totalFetched,

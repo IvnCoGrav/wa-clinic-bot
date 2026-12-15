@@ -1,6 +1,7 @@
 import path from 'path';
 import { prisma } from '../db/client';
 import { mediaService } from './media.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * pricelist-config.service.ts — Konfigurasi gambar pricelist per-tenant.
@@ -27,8 +28,8 @@ export async function getPricelistImageUrl(tenantId: string): Promise<string> {
       select: { pricelist_image_url: true },
     });
     if (tenant?.pricelist_image_url) return tenant.pricelist_image_url;
-  } catch {
-    // DB offline → lanjut ke fallback env/aset
+  } catch (_scErr2) {
+    logBestEffortError('pricelist_config.tenant_findUnique', _scErr2);
   }
   return process.env.CLINIC_PRICELIST_IMAGE_URL || DEFAULT_PRICELIST_IMAGE;
 }
@@ -64,7 +65,7 @@ export function toPricelistDisplayUrl(hd: string): string {
     const u = new URL(hd);
     if (u.protocol === 'http:' || u.protocol === 'https:') return hd;
   } catch {
-    // bukan URL absolut → lanjut ke pemetaan path
+    // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
   }
   if (hd.startsWith('/media/')) return hd;
   return `/media/asset/${path.basename(hd)}`;

@@ -302,7 +302,7 @@ describe('AUDIT 173f — request_id memuat jam (anti timpa pagi/sore)', () => {
 describe('AUDIT 173i-a — Follow-up WAHA gagal TIDAK boleh ditandai SENT', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('simulateHumanReply success=false → status FAILED, return false, bukan SENT', async () => {
+  it('simulateHumanReply success=false → status QUEUED + next_retry_at (Phase 4), return false, bukan SENT', async () => {
     const { FollowUpService } = await import('../../src/services/follow-up.service');
     const { typingService } = await import('../../src/services/typing.service');
     const svc = new FollowUpService();
@@ -326,8 +326,11 @@ describe('AUDIT 173i-a — Follow-up WAHA gagal TIDAK boleh ditandai SENT', () =
     expect(ok).toBe(false);
     const sentUpdate = updateSpy.mock.calls.find((c: any) => c[0]?.data?.status === 'SENT');
     expect(sentUpdate).toBeUndefined();
-    const failedUpdate = updateSpy.mock.calls.find((c: any) => c[0]?.data?.status === 'FAILED');
-    expect(failedUpdate).toBeDefined();
+    const queuedUpdate = updateSpy.mock.calls.find((c: any) => c[0]?.data?.status === 'QUEUED');
+    expect(queuedUpdate).toBeDefined();
+    expect(queuedUpdate![0].data.next_retry_at).toBeInstanceOf(Date);
+    expect(queuedUpdate![0].data.last_error_class).toBeTruthy();
+    expect(updateSpy.mock.calls.some((c: any) => c[0]?.data?.status === 'FAILED')).toBe(false);
   });
 });
 

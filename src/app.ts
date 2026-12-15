@@ -12,11 +12,15 @@ import { publicConfigRoutes } from './routes/public-config.route';
 import { telegramWebhookRoutes } from './routes/telegram-webhook.route';
 import rateLimit from '@fastify/rate-limit';
 import compress from '@fastify/compress';
-import { initializeConsoleWrapper } from './utils/context';
+import { randomUUID } from 'crypto';
+import { contextStorage, initializeConsoleWrapper } from './utils/context';
+import { appendLog, flushLogSinkSync } from './utils/log-sink';
+import { registerProcessGuards } from './lifecycle/process-guards';
 import { installLogBuffer } from './utils/log-buffer';
 import { trackTimeout } from './lifecycle/interval-registry';
 import { shouldLogAuthAccess, buildAuthAccessLogEntry, emitAuthAccessLog } from './utils/auth-access-log';
 import { startBackgroundCrons } from './lifecycle/background-crons';
+import { logBestEffortError } from './utils/safe-catch';
 
 dotenv.config();
 // URUTAN PENTING: installLogBuffer HARUS sebelum initializeConsoleWrapper.
@@ -29,11 +33,37 @@ initializeConsoleWrapper();
 
 // Rehydrate persistent logs asynchronously on startup (non-blocking)
 import('./utils/log-buffer').then(({ rehydrateLogBuffer }) => {
-  rehydrateLogBuffer().catch(() => {});
+  rehydrateLogBuffer().catch((_scErr1) => logBestEffortError('app.best_effort', _scErr1));
 });
 import('./utils/llm-execution-logger').then(({ rehydrateLlmBuffer }) => {
-  rehydrateLlmBuffer().catch(() => {});
+  rehydrateLlmBuffer().catch((_scErr1) => logBestEffortError('app.best_effort', _scErr1));
 });
+
+export function createFastifyLogSinkStream() {
+  return {
+    write(chunk: string) {
+      process.stdout.write(chunk);
+      if (process.env.LOG_SINK_MODE === 'console') return;
+      try {
+        const parsed = JSON.parse(chunk);
+        const numLevel = Number(parsed.level || 30);
+        const level = numLevel >= 50 ? 'error' : numLevel >= 40 ? 'warn' : 'info';
+        const errMsg = parsed.err?.message ? ` (${parsed.err.message})` : '';
+        const msg = `${parsed.msg || 'fastify'}${errMsg}`;
+        const meta: Record<string, unknown> = { source: 'fastify' };
+        if (parsed.reqId) meta.reqId = parsed.reqId;
+        if (parsed.method) meta.method = parsed.method;
+        if (parsed.url) meta.url = parsed.url;
+        if (parsed.statusCode) meta.statusCode = parsed.statusCode;
+        if (parsed.correlationId) meta.correlationId = parsed.correlationId;
+        if (parsed.err?.stack) meta.stack = String(parsed.err.stack).slice(0, 1200);
+        appendLog(level, msg, meta);
+      } catch {
+        // safe-catch-ok: abaikan chunk non-JSON di stream Fastify
+      }
+    },
+  };
+}
 
 export function buildApp() {
   if (!process.env.ADMIN_API_KEY) {
@@ -82,9 +112,25 @@ export function buildApp() {
     // Tutup koneksi long-lived (SSE hijack/keep-alive) saat shutdown agar
     // server.close() tidak menggantung sampai force-exit.
     forceCloseConnections: true,
+    genReqId: (req) => {
+      const hdr = req.headers['x-request-id'];
+      const raw = Array.isArray(hdr) ? hdr[0] : hdr;
+      return raw && String(raw).trim() ? String(raw).trim().slice(0, 128) : randomUUID();
+    },
     logger: {
       level: process.env.FASTIFY_LOG_LEVEL || (process.env.NODE_ENV === 'production' ? 'warn' : (process.env.LOG_LEVEL === 'debug' ? 'debug' : 'info')),
+      stream: createFastifyLogSinkStream(),
+      mixin() {
+        const store = contextStorage.getStore();
+        return store?.correlationId ? { correlationId: store.correlationId } : {};
+      },
     },
+  });
+
+  app.decorate('__hasLogSinkStream', true);
+
+  app.addHook('onRequest', (request, _reply, done) => {
+    contextStorage.run({ correlationId: String(request.id) }, done);
   });
 
   // Task S2.2: Fastify central error handler (log detail server, respons generik aman tanpa bocor stack trace)
@@ -187,7 +233,7 @@ export function buildApp() {
         })
       );
     } catch {
-      // Observabilitas TIDAK boleh mengganggu jalur request.
+      // safe-catch-ok: observability hook must not disrupt request pipeline
     }
   });
 
@@ -318,6 +364,7 @@ export function buildApp() {
 }
 
 if (require.main === module) {
+  registerProcessGuards();
   (async () => {
     const PORT = parseInt(process.env.PORT || '3000', 10);
     const HOST = process.env.HOST || '0.0.0.0';
@@ -396,9 +443,9 @@ if (require.main === module) {
     // + retention ledger. Non-blocking; beri jeda agar queue/Redis siap.
     trackTimeout(() => {
       import('./services/turn-recovery.service').then(({ turnRecoveryService }) => {
-        void turnRecoveryService.replayPendingTurns(50, { resetProcessingOnBoot: true }).catch(() => {});
-        void turnRecoveryService.cleanupOldTurns(60).catch(() => {});
-      }).catch(() => {});
+        void turnRecoveryService.replayPendingTurns(50, { resetProcessingOnBoot: true }).catch((_scErr4) => logBestEffortError('app.best_effort', _scErr4));
+        void turnRecoveryService.cleanupOldTurns(60).catch((_scErr4) => logBestEffortError('app.best_effort', _scErr4));
+      }).catch((_scErr3) => logBestEffortError('app.best_effort', _scErr3));
     }, 15000);
 
     // Inisialisasi background cron & sweep worker:
@@ -411,6 +458,7 @@ if (require.main === module) {
   });
   })().catch((err) => {
     console.error('[FATAL BOOT ERROR]', err);
+    flushLogSinkSync();
     process.exit(1);
   });
 }

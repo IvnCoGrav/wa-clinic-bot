@@ -14,7 +14,8 @@ import {
   Zap,
   FileCheck,
   FileClock,
-  FileX
+  FileX,
+  Pin
 } from 'lucide-react';
 import { ToggleSwitch } from '../common/ToggleSwitch';
 
@@ -30,6 +31,9 @@ interface Props {
   wahaOutboundCutoff?: boolean;
   togglingCutoff?: boolean;
   handleToggleOutboundCutoff?: (val: boolean) => void;
+  syncPinToWhatsApp?: boolean;
+  togglingSyncPin?: boolean;
+  handleToggleSyncPin?: (val: boolean) => void;
   qrData: { mimetype: string; data: string } | null;
   qrStatus: string;
   qrMessage: string;
@@ -77,6 +81,9 @@ export const WhatsAppProviderPanel: React.FC<Props> = ({
   wahaOutboundCutoff = false,
   togglingCutoff = false,
   handleToggleOutboundCutoff,
+  syncPinToWhatsApp = false,
+  togglingSyncPin = false,
+  handleToggleSyncPin,
   qrData,
   qrStatus,
   qrMessage,
@@ -227,6 +234,37 @@ export const WhatsAppProviderPanel: React.FC<Props> = ({
                     offLabel="NORMAL (TERHUBUNG)"
                     size="md"
                     title="Toggle Internal Outbound Cut-Off"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Sinkronisasi Pin ke WhatsApp (App State, opt-in berisiko #387) */}
+          <div className="p-4 rounded-xl border border-divider bg-surface shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-bold text-ink flex items-center space-x-1.5">
+                  <Pin size={14} className="text-accent" />
+                  <span>Sinkronkan Pin ke WhatsApp</span>
+                </h4>
+                <p className="text-[11px] text-ink-3 leading-relaxed">
+                  {syncPinToWhatsApp
+                    ? 'Pin di dashboard ikut disematkan di aplikasi WhatsApp (App State). Risiko: mutasi App State pernah memicu logout perangkat — hanya untuk nomor yang siap di-scan ulang bila bermasalah.'
+                    : 'Pin hanya berlaku di dashboard (database internal). Aktifkan hanya bila Anda menerima risiko App State WhatsApp.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 flex-shrink-0">
+                {handleToggleSyncPin && (
+                  <ToggleSwitch
+                    checked={syncPinToWhatsApp}
+                    onChange={(next) => handleToggleSyncPin(next)}
+                    disabled={togglingSyncPin}
+                    loading={togglingSyncPin}
+                    onLabel="PIN WHATSAPP AKTIF"
+                    offLabel="PIN INTERNAL SAJA"
+                    size="md"
+                    title="Toggle Sinkronisasi Pin ke WhatsApp"
                   />
                 )}
               </div>

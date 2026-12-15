@@ -341,7 +341,7 @@ export async function copilotAdminRoutes(fastify: FastifyInstance) {
         try {
           abortCtrl.abort();
         } catch {
-          /* sudah abort */
+          // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
         }
       };
       request.raw.once('close', cleanup);
@@ -413,7 +413,7 @@ export async function copilotAdminRoutes(fastify: FastifyInstance) {
             reply.raw.end();
           }
         } catch {
-          /* koneksi sudah tertutup */
+          // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
         }
       }
       return reply;

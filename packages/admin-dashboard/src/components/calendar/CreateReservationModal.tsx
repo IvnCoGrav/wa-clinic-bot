@@ -5,6 +5,7 @@ import { FormErrorSummary } from '../ui/FormErrorSummary';
 import { Modal } from '../ui/Modal';
 import { useUiFeedback } from '../common/UiFeedback';
 import { fireAndForget } from '../../services/errorPolicy';
+import { reportClientError } from '../../services/clientErrorReporter';
 import { ToggleSwitch } from '../common/ToggleSwitch';
 import { 
   X, 
@@ -226,8 +227,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
           name: typeof cl.name === 'string' && cl.name.trim() ? cl.name.trim() : 'Klinik',
         });
       })
-      .catch(() => {
-        /* DB offline → fallback netral */
+      .catch((err) => {
+        reportClientError(err, 'CreateReservationModal.fetchTenantSettings');
       });
     return () => {
       cancelled = true;
@@ -388,8 +389,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
           setBabies((prev) => (prev.length > 0 ? prev : mapped));
         }
       })
-      .catch(() => {
-        // DB/endpoint detail gagal: form tetap jalan dengan input manual.
+      .catch((err) => {
+        reportClientError(err, 'CreateReservationModal.fetchCustomerDetail');
       });
     return () => {
       cancelled = true;
@@ -481,8 +482,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
           const list = res?.data || (Array.isArray(res) ? res : []);
           if (Array.isArray(list) && list.length > 0) setInternalStaffList(list);
         })
-        .catch(() => {
-          // Dropdown staf opsional; daftar dari props tetap dipakai.
+        .catch((err) => {
+          reportClientError(err, 'CreateReservationModal.fetchStaffList');
         });
     }
   }, [staffList, isOpen]);
@@ -621,8 +622,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
           setDeliveryTiers(list);
         }
       })
-      .catch(() => {
-        // Tier ongkir opsional; perhitungan manual tetap tersedia.
+      .catch((err) => {
+        reportClientError(err, 'CreateReservationModal.fetchDeliveryTiers');
       });
   }, []);
 
@@ -722,7 +723,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
           toast(`Tanggal draf sudah lewat: disesuaikan ke besok (${sanitizedDate}).`, 'info');
         }
       } catch {
-        // Format draf lama tidak terbaca: biarkan tanggal apa adanya.
+        // safe-catch-ok: unparseable legacy draft date preserves existing value
       }
     }
     // Re-sinkronisasi harga dengan katalog aktif (hindari tarif usang) — hanya bila katalog tersedia
@@ -1104,8 +1105,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
           const c = res?.customer || res?.data || res;
           if (c?.id) handleSelectCustomer(c);
         })
-        .catch(() => {
-          // Pra-isi pelanggan opsional; staf tetap bisa mencari manual.
+        .catch((err) => {
+          reportClientError(err, 'CreateReservationModal.prefillCustomer');
         });
     }
   }, [isOpen, initialCustomer?.id, initialCustomerId, mode]);
@@ -1129,7 +1130,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
             const parsed = parseTreatmentsFromDetail(initialReservation.treatment_detail, services, initialReservation.purchase_value, rawBabies as any);
             if (parsed.length > 0) setSelectedTreatments(parsed);
           } catch {
-            // Detail treatment lama tidak terbaca: form diisi manual.
+            // safe-catch-ok: unparseable legacy treatment detail leaves form manual
           }
         }
         return;
@@ -1195,8 +1196,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
             const fullLandmark = c?.preferences?.landmark || c?.preferences?.address_notes || (data?.customer as any)?.preferences?.landmark || '';
             if (fullLandmark) setLandmark(fullLandmark);
           })
-          .catch(() => {
-            // Detail tambahan opsional; alamat dari reservasi tetap dipakai.
+          .catch((err) => {
+            reportClientError(err, 'CreateReservationModal.fetchReservationDetail');
           });
       }
 
@@ -1214,7 +1215,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
             setBookingTime(timeFormatted);
           }
         } catch {
-          // Tanggal tidak valid: biarkan nilai form sebelumnya.
+          // safe-catch-ok: invalid booking_date falls back to previous form value
         }
       }
 
@@ -1268,7 +1269,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
             setSelectedTreatments(parsed);
           }
         } catch {
-          // Detail treatment lama tidak terbaca: form diisi manual.
+          // safe-catch-ok: unparseable legacy treatment detail leaves form manual
         }
       }
     } else if (!isOpen) {
@@ -2051,7 +2052,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
           if (!backdate) return;
         }
       } catch {
-        // Format tanggal/jam tidak terbaca: biarkan validasi backend menangani.
+        // safe-catch-ok: invalid date format deferred to backend validation
       }
     }
 
@@ -2244,7 +2245,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
         window.history.pushState({ modal: 'create-reservation' }, '');
       }
     } catch (_) {
-      // Riwayat browser bisa dibatasi; modal tetap terbuka.
+      // safe-catch-ok: restricted browser history API ignored cleanly
     }
   }, [isOpen]);
 
@@ -2339,7 +2340,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
                 try {
                   timeLabel = `${getWibHoursAndMinutes(r.booking_date!).timeFormatted} WIB`;
                 } catch {
-                  // Tanggal bentrok tidak terbaca: tampilkan '-'.
+                  // safe-catch-ok: invalid conflict date falls back to '-' label
                 }
                 return (
                   <li key={r.id} className="flex items-center justify-between gap-2">
@@ -2669,7 +2670,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
                         minute: '2-digit',
                       });
                     } catch {
-                      // Tanggal tidak terbaca: label tetap '-'.
+                      // safe-catch-ok: invalid conflict timestamp falls back to '-' label
                     }
                     return (
                       <li key={item.id} className="text-xs text-amber-800 dark:text-warning">
@@ -4107,8 +4108,8 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
                 `/api/admin/customers/${cid}`
               );
               if (res?.success && res.data) setSelectedCustomerInfo(res.data);
-            } catch {
-              // Gagal refresh daftar kartu; kartu yang baru disimpan tetap dipakai dari onSaved.
+            } catch (err) {
+              reportClientError(err, 'CreateReservationModal.refreshCustomerAfterAddressChange');
             }
           }}
         />

@@ -2,6 +2,8 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { prisma } from '../../db/client';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { auditService } from '../../services/audit.service';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 // In-memory fallback store for offline tests
 export interface MemoryLabel {
@@ -282,6 +284,7 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
           mem.updated_at = new Date();
           return reply.status(200).send({ success: true, data: { ...mem, is_system: isSystemLabelName(mem.name) }, note: 'Fallback in-memory mode' });
         }
+        logRouteError(request, err, 'admin.labels.update');
         return reply.status(500).send({ success: false, error: 'Gagal memperbarui label.' });
       }
     }
@@ -347,6 +350,7 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
           }
           return reply.status(200).send({ success: true, message: 'Label dihapus.', note: 'Fallback in-memory mode' });
         }
+        logRouteError(request, err, 'admin.labels.delete');
         return reply.status(500).send({ success: false, error: 'Gagal menghapus label.' });
       }
     }
@@ -411,14 +415,14 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
               is_admin_labeled: hasAdmin || hasBypass,
               labels_synced_at: new Date(),
             },
-          }).catch(() => {});
+          }).catch((_scErr3) => logBestEffortError('labels.customer_update', _scErr3));
 
           // Jika terdapat label bypass/admin, batalkan seluruh follow-up aktif — SKIPPED kanonis, tenant-isolated
           if (hasBypass || hasAdmin) {
             try {
               const { followUpService } = await import('../../services/follow-up.service');
               await followUpService.skipFollowUpsForBypassCustomer(resolvedCustomerId, tenantId);
-            } catch {}
+            } catch (_scErr4) { logBestEffortError('labels.followup', _scErr4); }
           }
 
           const updatedCustomer = await prisma.customer.findUnique({
@@ -519,10 +523,10 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
             try {
               const { followUpService } = await import('../../services/follow-up.service');
               await followUpService.skipFollowUpsForBypassCustomer(resolvedCustomerId, tenantId);
-            } catch {}
+            } catch (_scErr5) { logBestEffortError('labels.followup', _scErr5); }
           }
-        } catch {
-          // Best-effort flag sync
+        } catch (_scErr4) {
+          logBestEffortError('labels.customer_updateMany', _scErr4);
         }
 
         const activeLabels = await prisma.customerLabel.findMany({

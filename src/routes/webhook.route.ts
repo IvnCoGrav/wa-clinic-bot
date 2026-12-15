@@ -24,6 +24,7 @@ import { parseCanonicalInboundMessage } from '../utils/canonical-message-normali
 import { extractWahaAdReferral } from '../integrations/whatsapp/waha-ctwa-referral';
 import { inboundEventDedup } from '../services/inbound-event-dedup.service';
 import { extractWahaEventMessageId, parseWahaRevokePayload } from '../integrations/waha/message-candidates';
+import { logBestEffortError } from '../utils/safe-catch';
 export { extractWahaEventMessageId };
 import { safeCompare } from '../utils/auth';
 import { isBypassLabelName } from '../utils/customer-bypass';
@@ -136,7 +137,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           const { prisma } = await import('../db/client');
           const t = await prisma.tenant.findUnique({ where: { id: resolvedTenantId }, select: { name: true } });
           tenantName = t?.name?.trim();
-        } catch {}
+        } catch (_scErr5) { logBestEffortError('webhook.tenant_findUnique', _scErr5); }
         if (eventSession && resolvedTenantId !== DEFAULT_TENANT_ID) {
           console.log(`[WAHA TENANT] session=${eventSession} → tenant=${resolvedTenantId}`);
         }
@@ -344,7 +345,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 if (pn && parseJidType(`${pn}@c.us`) === 'phone') {
                   phone = pn;
                 }
-              } catch (_) {}
+              } catch (_) { logBestEffortError('webhook.best_effort', _); }
             }
           }
           if (!phone && parseJidType(customerJid) === 'phone') {
@@ -448,7 +449,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
 
               if (isKnownBotId || isDuplicateOutbound || isRecentDuplicate || isInFlightBot) {
                 if ((isInFlightBot || isKnownBotId) && payload.id) {
-                  messageService.isDuplicateMessage(payload.id, resolvedTenantId).catch(() => {});
+                  messageService.isDuplicateMessage(payload.id, resolvedTenantId).catch((_scErr3) => logBestEffortError('webhook.best_effort', _scErr3));
                 }
                 console.log(`[OUTBOUND DUPLICATE SKIP] Outbound message ${payload.id} already recorded (Bot echo / in-flight / duplicate). Skipping manual reply escalation.`);
                 return reply.status(200).send({ status: 'OUTBOUND_DUPLICATE_SKIPPED' });
@@ -473,12 +474,12 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                       await prisma.message.updateMany({
                         where: { id: recentBotMsg.id, tenant_id: resolvedTenantId },
                         data: { wa_message_id: payload.id },
-                      }).catch(() => {});
+                      }).catch((_scErr4) => logBestEffortError('webhook.message_updateMany', _scErr4));
                     }
                     console.log(`[OUTBOUND AUTO-REPLY DEDUP] Skipped duplicate bot echo ${payload.id} matching recent bot outbound message in conversation ${conversation.id}.`);
                     return reply.status(200).send({ status: 'OUTBOUND_DUPLICATE_SKIPPED' });
                   }
-                } catch (_) {}
+                } catch (_) { logBestEffortError('webhook.message_findFirst', _); }
               }
 
               // JIKA BUKAN DUPLIKAT: Pesan ini berasal dari WhatsApp HP asli / bot echo
@@ -504,7 +505,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                         'manual_reply'
                       );
                     }
-                  } catch (_) {}
+                  } catch (_) { logBestEffortError('webhook.tenant_findUnique', _); }
                 }
                 // Stage 1: auto mark-as-read & broadcast — balasan admin WA HP menandakan sudah dibaca
                 try {
@@ -528,7 +529,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                       lastHandledBy: 'human',
                     },
                   });
-                } catch (_) {}
+                } catch (_) { logBestEffortError('webhook.livechat_hub', _); }
               }
 
               // 3. Self Learning Capture (hanya jika diaktifkan, ada teks, & bukan auto-reply)
@@ -784,7 +785,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
         try {
           const cObj = await tenantWaha.getContact(chatId);
           contactName = cObj?.pushname || cObj?.name || undefined;
-        } catch (_) {}
+        } catch (_) { logBestEffortError('webhook.wa_getContact', _); }
       }
 
       // --- MEDIA INBOUND (gambar customer) — DIEKSEKUSI SEBELUM STALE GUARD ---
@@ -927,7 +928,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           try {
             const { isReservationFormMessage: _isFormStale } = await import('../utils/reservation-text-parser');
             isStaleForm = _isFormStale(rawBodyForStale);
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('webhook.best_effort', _scErr4); }
           staleDecision = classifyStaleInbound({
             timestamp: payload.timestamp,
             maxAgeSeconds,
@@ -982,7 +983,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           const isAdmin = labels.some((l) => l.toLowerCase() === 'admin');
           const isHold = labels.some((l) => l.toLowerCase() === 'hold');
           if (existingCustomer) {
-            customerService.setLabelFlags(phone, { isAdminLabeled: isAdmin || hasBypass, isHoldLabeled: isHold }, resolvedTenantId).catch(() => {});
+            customerService.setLabelFlags(phone, { isAdminLabeled: isAdmin || hasBypass, isHoldLabeled: isHold }, resolvedTenantId).catch((_scErr3) => logBestEffortError('webhook.customer_setLabelFlags', _scErr3));
           }
           if (isAdmin || hasBypass) {
             isBypassChat = true;
@@ -1147,7 +1148,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             'Nomor berlabel Skip / Admin CS (Manual Handling)',
             resolvedTenantId,
             'admin_labeled'
-          ).catch(() => {});
+          ).catch((_scErr3) => logBestEffortError('webhook.best_effort', _scErr3));
         }
 
         return reply.status(200).send({ status: 'IGNORED_ADMIN' });
@@ -1199,7 +1200,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // Flag is_new_customer sudah tercatat di kolom created_at (record baru < 5 detik)
 
       let conversation = await conversationService.getOrCreateConversation(customer.id, resolvedTenantId);
-      conversationService.updateLastCustomerMessageAt(conversation.id, resolvedTenantId).catch(() => {});
+      conversationService.updateLastCustomerMessageAt(conversation.id, resolvedTenantId).catch((_scErr3) => logBestEffortError('webhook.best_effort', _scErr3));
 
       // --- GUARD CLAUSE: BLOCKED CUSTOMER (Tergolong di awal pemrosesan, setelah Idempotency Check) ---
       if (customer.status === 'blocked') {
@@ -1440,14 +1441,14 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           if (labels !== null) {
             hasHoldLabel = labels.some(l => l.toLowerCase() === 'hold');
             const isAdmin = labels.some(l => l.toLowerCase() === 'admin');
-            customerService.setLabelFlags(phone, { isAdminLabeled: isAdmin, isHoldLabeled: hasHoldLabel }, resolvedTenantId).catch(() => {});
+            customerService.setLabelFlags(phone, { isAdminLabeled: isAdmin, isHoldLabeled: hasHoldLabel }, resolvedTenantId).catch((_scErr3) => logBestEffortError('webhook.customer_setLabelFlags', _scErr3));
           }
         }
 
         if (!hasHoldLabel && enableHoldLabel) {
           console.log(`[ADMIN RELEASE] Hold label removed by admin for chat ${chatId}. Auto-releasing from HUMAN_HANDLING.`);
           // Sinkronkan kolom flag (event label.chat.deleted bisa terlewat; safety-net tetap reconciliation)
-          customerService.setLabelFlags(phone, { isHoldLabeled: false }, resolvedTenantId).catch(() => {});
+          customerService.setLabelFlags(phone, { isHoldLabeled: false }, resolvedTenantId).catch((_scErr3) => logBestEffortError('webhook.customer_setLabelFlags', _scErr3));
           const restoredState = conversation.previous_state || ConversationState.INITIAL;
           const updatedConv = await conversationService.updateConversationState(
             conversation.id,
@@ -1543,6 +1544,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             customerId: customer.id,
             conversationId: conversation.id,
             payload: { tenantId: resolvedTenantId, customerId: customer.id, phone: customer.phone, incomingMessage },
+            throwOnError: process.env.NODE_ENV === 'production',
           });
         } catch (turnErr: any) {
           console.warn('[WEBHOOK TURN PERSIST WARN]', turnErr?.message || turnErr);

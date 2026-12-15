@@ -121,7 +121,7 @@ export function validateNumericFacts(
         if (typeof treatmentCatalogService.isAddonService === 'function') {
           isAddon = isAddon || treatmentCatalogService.isAddonService(s);
         }
-      } catch (_) {}
+      } catch (_) { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       if (isAddon) {
         // Harga add-on (mis. Sinar Moksa) adalah set kecil & sah dikutip kapan pun
         // disebut — tetap diotorisasi standalone + untuk komposit.
@@ -138,7 +138,7 @@ export function validateNumericFacts(
       }
     }
   } catch (_) {
-    // Katalog offline → lanjut dengan data turn saja (tidak pernah melempar).
+    // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
   }
 
   // Ongkir dari session (turn sebelumnya sudah QUOTED) ikut mengotorisasi komposit

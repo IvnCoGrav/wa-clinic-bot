@@ -242,7 +242,9 @@ export function useLiveChatSse({
                   humanHandlingSince: payload.humanHandlingSince ?? c.humanHandlingSince,
                   escalationReason: payload.escalationReason ?? c.escalationReason,
                   isPinned: payload.isPinned !== undefined ? !!payload.isPinned : c.isPinned,
-                  pinnedAt: payload.pinnedAt ?? c.pinnedAt,
+                  // Unpin wajib memadamkan `pinnedAt`; `??` lama mempertahankan
+                  // timestamp basi sehingga urutan "terakhir disematkan" salah.
+                  pinnedAt: payload.isPinned === false ? null : payload.pinnedAt ?? c.pinnedAt,
                   unreadCount: payload.unreadCount !== undefined ? payload.unreadCount : c.unreadCount,
                   isManualUnread: payload.isManualUnread !== undefined ? payload.isManualUnread : c.isManualUnread,
                   // Pulse alert SLA: satu bentuk payload standar — selalu ikut terpetakan.

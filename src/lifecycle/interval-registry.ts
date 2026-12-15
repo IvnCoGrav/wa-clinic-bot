@@ -29,7 +29,7 @@ export function clearAllIntervals(): void {
     try {
       clearInterval(h);
     } catch {
-      // noop — best effort saat shutdown
+      // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
     }
   }
   intervalHandles.length = 0;
@@ -61,7 +61,7 @@ export function clearTimeoutTracked(handle?: TimeoutHandle | null): void {
   if (!handle) return;
   try {
     clearTimeout(handle);
-  } catch {}
+  } catch { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }
   timeoutHandles.delete(handle);
 }
 
@@ -70,7 +70,7 @@ export function clearIntervalTracked(handle?: IntervalHandle | null): void {
   if (!handle) return;
   try {
     clearInterval(handle);
-  } catch {}
+  } catch { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }
   const idx = intervalHandles.indexOf(handle);
   if (idx !== -1) {
     intervalHandles.splice(idx, 1);
@@ -82,7 +82,7 @@ export function clearAllTimeouts(): void {
   for (const h of timeoutHandles) {
     try {
       clearTimeout(h);
-    } catch {}
+    } catch { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }
   }
   timeoutHandles.clear();
 }

@@ -1,3 +1,4 @@
+import { logBestEffortError } from '../utils/safe-catch';
 /**
  * cron-health.ts — Status & alert kegagalan background cron (K-005).
  *
@@ -73,9 +74,7 @@ function persistHeartbeat(job: CronJobHealth): void {
   const previous = heartbeatChains.get(job.name) ?? Promise.resolve();
   const next = previous
     .then(() => writeHeartbeat(snapshot))
-    .catch(() => {
-      // DB offline: registry in-memory tetap menjadi sumber untuk proses ini.
-    });
+    .catch((_scErr1) => logBestEffortError('cron_health.best_effort', _scErr1));
   heartbeatChains.set(job.name, next);
 }
 
@@ -120,8 +119,8 @@ async function writeHeartbeat(job: CronJobHealth): Promise<void> {
   // create gagal P2002 dan sengaja diabaikan: data lama yang lebih baru menang.
   try {
     await delegate.create({ data: { job_name: job.name, ...data } });
-  } catch {
-    // row sudah ada dan lebih baru — jangan ditimpa
+  } catch (_scErr2) {
+    logBestEffortError('cron_health.best_effort', _scErr2);
   }
 }
 
@@ -277,8 +276,8 @@ export async function getCronHealthSnapshotAsync(): Promise<CronHealthSnapshot> 
         };
       }
     }
-  } catch {
-    // fallback ke registry lokal
+  } catch (_scErr2) {
+    logBestEffortError('cron_health.best_effort', _scErr2);
   }
   return getCronHealthSnapshot();
 }

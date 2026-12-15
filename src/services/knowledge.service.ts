@@ -3,6 +3,7 @@ import { SourceType } from '@prisma/client';
 import { chunkTextDocument } from '../utils/text-chunker';
 import { getStringSimilarity } from '../utils/similarity';
 import { rerankRagCandidates, applyRelativeRagGate } from './rag-score';
+import { logBestEffortError } from '../utils/safe-catch';
 
 const FAQ_SOURCE_TYPE = (SourceType && SourceType.FAQ) ? SourceType.FAQ : ('FAQ' as any);
 const DOC_SOURCE_TYPE = (SourceType && SourceType.DOCUMENT) ? SourceType.DOCUMENT : ('DOCUMENT' as any);
@@ -155,8 +156,8 @@ export class KnowledgeBaseService {
     }
     try {
       const { faqCacheService } = await import('./faq-cache.service');
-      await faqCacheService.invalidateAll(tenantId).catch(() => {});
-    } catch (_) {}
+      await faqCacheService.invalidateAll(tenantId).catch((_scErr2) => logBestEffortError('knowledge.cache_invalidate', _scErr2));
+    } catch (_) { logBestEffortError('knowledge.cache_invalidate', _); }
     return { imported: count, persisted, degraded: persisted < count };
   }
 
@@ -195,8 +196,8 @@ export class KnowledgeBaseService {
     }
     try {
       const { faqCacheService } = await import('./faq-cache.service');
-      await faqCacheService.invalidateAll(tenantId).catch(() => {});
-    } catch (_) {}
+      await faqCacheService.invalidateAll(tenantId).catch((_scErr2) => logBestEffortError('knowledge.cache_invalidate', _scErr2));
+    } catch (_) { logBestEffortError('knowledge.cache_invalidate', _); }
     return count;
   }
 

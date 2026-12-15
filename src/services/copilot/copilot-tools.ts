@@ -11,6 +11,7 @@ import {
   addRevenueAmounts,
 } from '../revenue-analytics.service';
 import type { RevenueStatusFilter } from '../../domain/analytics-contract';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * copilot-tools.ts (Fase 6r + fixing plan) — Tools database Copilot Admin
@@ -196,7 +197,7 @@ export const queryReservationsByFilter: CopilotTool = {
       if (Number.isInteger(customMin) && customMin > 0) {
         minSlotMinutes = customMin;
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('copilot_tools.best_effort', _scErr2); }
 
     const where: any = { tenant_id: tenantId };
     // Default (tanpa tanggal valid) = jadwal aktif mendatang, bukan 20 baris tertua.
@@ -312,7 +313,7 @@ export const queryReservationsByFilter: CopilotTool = {
             candidates = staffNames;
           }
         }
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('copilot_tools.staff_findMany', _scErr2); }
     }
 
     const fetchTruncated = rows.length >= MAX_FETCH_ROWS;
@@ -1735,7 +1736,7 @@ export const queryFollowups: CopilotTool = {
           if (latestItem?.scheduled_at) {
             rangeLatest = formatWibDateYYYYMMDD(new Date(latestItem.scheduled_at));
           }
-        } catch {}
+        } catch (_scErr2) { logBestEffortError('copilot_tools.followUp_findFirst', _scErr2); }
       }
     }
 

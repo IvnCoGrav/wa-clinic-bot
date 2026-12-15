@@ -23,12 +23,14 @@ import { parsePaymentSection } from '../../utils/conversation-transaction-extrac
 import { resolveZipcode } from '../../utils/gazetteer-zipcode-resolver';
 import { memoryReservations, filterMemoryByTenant } from './stores';
 import { shouldExcludeFromCapiQueue } from '../../utils/dummy-filter';
+import { logRouteError } from '../shared/route-error-logger';
 import { verifyReservationPayment } from '../../services/reservation-payment-verification.service';
 import { evaluatePurchaseValueMutation } from '../../domain/purchase-value-guard';
 import {
   getSeriesPurchaseValue,
   getSeriesPurchaseValues,
 } from '../../services/reservation-series.service';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInstance) {
   /**
@@ -176,6 +178,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
       } catch (error: any) {
         const fallback = memoryFallback();
         if (fallback) return fallback;
+        logRouteError(request, error, 'admin.dispatch.payment-proof');
         return reply.status(500).send({ success: false, error: error.message || 'Gagal memverifikasi pembayaran' });
       }
     }
@@ -341,7 +344,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
               const fin = parsePaymentSection(raw);
               if (fin.treatmentPrice > 0) autoResolvedVal = fin.treatmentPrice;
               else if (fin.totalPrice > 0) autoResolvedVal = Math.max(0, fin.totalPrice - fin.ongkir + fin.promo);
-            } catch {}
+            } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
           }
           if (!autoResolvedVal) {
             autoResolvedVal =
@@ -416,11 +419,11 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
               if (cleanName && !['bunda', 'ibu', 'mama', 'mom', 'mbak', 'mas', 'kak', 'kakak', 'pasien', 'customer', '-'].includes(cleanName.toLowerCase())) {
                 const formattedName = isMale ? `Ayah ${cleanName}`.trim() : `Bunda ${cleanName}`.trim();
                 const { customerService } = await import('../../services/customer.service');
-                await customerService.updateCustomerName(existing.customer.id, formattedName, tenantId, { source: 'reservation' }).catch(() => {});
+                await customerService.updateCustomerName(existing.customer.id, formattedName, tenantId, { source: 'reservation' }).catch((_scErr4) => logBestEffortError('reservation_dispatch_payment_proof.customer_updateCustomerName', _scErr4));
                 existing.customer.name = formattedName;
               }
             }
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('reservation_dispatch_payment_proof.customer_updateCustomerName', _scErr4); }
         }
 
         const { buildLegacyPurchaseEventId, buildDeterministicPurchaseEventId } = await import('../../services/capi.service');
@@ -515,7 +518,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
         });
 
         if (existing.purchase_occurred_at) {
-          await customerService.recalculateCustomerLtv(existing.customer_id, existing.tenant_id || tenantId).catch(() => {});
+          await customerService.recalculateCustomerLtv(existing.customer_id, existing.tenant_id || tenantId).catch((_scErr3) => logBestEffortError('reservation_dispatch_payment_proof.customer_recalculateCustomerLtv', _scErr3));
         }
 
         try {
@@ -822,7 +825,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           tenantLandingDomain = (tenant as any).landing_domain.trim();
         }
         wabaConfigured = Boolean((tenant as any)?.waba_business_account_id);
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('reservation_dispatch_payment_proof.tenant_findUnique', _scErr4); }
 
       const treatmentPriceCache = new Map<string, number | undefined>();
       const getCachedTreatmentValue = async (detail: string): Promise<number | undefined> => {
@@ -863,7 +866,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             totalConfirmedByCustomer.set(row.customer_id, next);
             orderNumberByReservation.set(row.id, next);
           }
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('reservation_dispatch_payment_proof.reservation_findMany', _scErr4); }
       }
 
       const reservationData = await Promise.all(
@@ -911,7 +914,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
                 const fin = parsePaymentSection(raw);
                 if (fin.treatmentPrice > 0) calculatedValue = fin.treatmentPrice;
                 else if (fin.totalPrice > 0) calculatedValue = Math.max(0, fin.totalPrice - fin.ongkir + fin.promo);
-              } catch {}
+              } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
             }
             if (!calculatedValue) {
               calculatedValue =
@@ -951,7 +954,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
                   previewKecamatan = previewKecamatan || parsedPreview.reservation.kec || null;
                   previewKota = previewKota || parsedPreview.reservation.kota || null;
                 }
-              } catch {}
+              } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
             }
             try {
               customerZipcode = resolveZipcode({
@@ -1189,7 +1192,7 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
                 metaDropRisk: Math.floor(ageMs / (24 * 60 * 60 * 1000)) > 7,
               });
             }
-          } catch {}
+          } catch (_scErr5) { logBestEffortError('reservation_dispatch_payment_proof.customer_findMany', _scErr5); }
         }
       } catch (leadErr) {
         console.warn('[CAPI QUEUE] Could not fetch unsent MQL leads:', leadErr);

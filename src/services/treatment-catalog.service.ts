@@ -5,10 +5,8 @@ import { canonicalMomStage } from './maternal-state.service';
 import { checkMedicalKeywords } from '../config/medical-keywords';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 // Taksonomi usia kanonis (modul murni, tanpa dependensi service → tanpa cycle).
-import {
-  CHILD_CATEGORY_AGE_THRESHOLD_MONTHS,
-  PatientProfileExtractor,
-} from '../v3/state/patient-extractor';
+import { CHILD_CATEGORY_AGE_THRESHOLD_MONTHS, PatientProfileExtractor } from '../v3/state/patient-extractor';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export type TreatmentCategoryType = 'BABY' | 'KIDS' | 'MOMS' | 'BOTH' | 'BUNDLE' | 'ADD_ON';
 
@@ -1006,7 +1004,7 @@ function loadFallbackCatalog(
       const fileData = JSON.parse(raw) as ClinicServiceItem[];
       if (Array.isArray(fileData) && fileData.length > 0) source = fileData;
     }
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('treatment_catalog.best_effort', _scErr2); }
   if (source.length === 0) source = [...DEFAULT_CLINIC_SERVICES];
 
   source.forEach((item) => targetCatalog.set(item.id, sanitizeCatalogItem(item)));

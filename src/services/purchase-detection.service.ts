@@ -6,6 +6,7 @@ import {
   extractValueByFormat,
 } from './capi.service';
 import { isPurchaseAlreadyApproved } from './capi-review-status';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Deteksi event Purchase dari pesan masuk customer.
@@ -95,7 +96,7 @@ export async function maybeFirePurchaseEvent(params: {
       const { parseReservationText } = await import('../utils/reservation-text-parser');
       const pr = parseReservationText(text);
       if (pr.success && pr.reservation?.bookingDate) extractedBookingDate = pr.reservation.bookingDate;
-    } catch {}
+    } catch (_scErr3) { logBestEffortError('purchase_detection.best_effort', _scErr3); }
     if (extractedBookingDate && !isNaN(extractedBookingDate.getTime())) {
       try {
         const candidates = await prisma.reservation.findMany({
@@ -154,7 +155,7 @@ export async function maybeFirePurchaseEvent(params: {
           const fin = parsePaymentSection(text);
           if (fin.treatmentPrice > 0) value = fin.treatmentPrice;
           else if (fin.totalPrice > 0) value = Math.max(0, fin.totalPrice - fin.ongkir + fin.promo);
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('purchase_detection.best_effort', _scErr3); }
       }
       if (!value) {
         const pureTreatmentVal = extractValueByFormat(text, formats.formatValue);
@@ -169,7 +170,7 @@ export async function maybeFirePurchaseEvent(params: {
         try {
           const { customerService } = await import('./customer.service');
           await customerService.recalculateCustomerLtv(customer.id, customer.tenant_id);
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('purchase_detection.customer_recalculateCustomerLtv', _scErr3); }
       }
       return false;
     }
@@ -191,7 +192,7 @@ export async function maybeFirePurchaseEvent(params: {
         const fin = parsePaymentSection(text);
         if (fin.treatmentPrice > 0) value = fin.treatmentPrice;
         else if (fin.totalPrice > 0) value = Math.max(0, fin.totalPrice - fin.ongkir + fin.promo);
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('purchase_detection.best_effort', _scErr3); }
     }
     if (!value) {
       const pureTreatmentVal = extractValueByFormat(text, formats.formatValue);
@@ -231,7 +232,7 @@ export async function maybeFirePurchaseEvent(params: {
       try {
         const { customerService } = await import('./customer.service');
         await customerService.recalculateCustomerLtv(customer.id, customer.tenant_id);
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('purchase_detection.customer_recalculateCustomerLtv', _scErr4); }
     } catch (dbErr) {
       console.warn('[CAPI] Failed to persist purchase review state:', (dbErr as Error).message);
     }

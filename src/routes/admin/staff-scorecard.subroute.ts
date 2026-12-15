@@ -6,6 +6,7 @@ import {
   StaffScorecardService,
   validateStaffScorecardPolicy,
 } from '../../services/staff-scorecard.service';
+import { logRouteError } from '../shared/route-error-logger';
 
 const evidenceService = new VisitEvidenceService();
 const staffScorecardService = new StaffScorecardService();
@@ -45,6 +46,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
       const policy = await staffScorecardService.getPolicy(tenantId);
       return reply.send({ success: true, data: policy });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.staff-scorecard');
       return reply.status(500).send({
         success: false,
         error: err?.message || 'Gagal memuat policy penilaian.',
@@ -101,6 +103,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
 
         return reply.send({ success: true, data: created });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.staff-scorecard');
         return reply.status(500).send({
           success: false,
           error: err?.message || 'Gagal menyimpan policy penilaian.',
@@ -157,6 +160,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
         meta: { total, limit, offset },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.staff-scorecard');
       return reply.status(500).send({
         success: false,
         error: err?.message || 'Gagal memuat antrean verifikasi.',
@@ -185,6 +189,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
         });
         return reply.send({ success: true, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.staff-scorecard');
         return reply.status(500).send({
           success: false,
           error: err?.message || 'Gagal menghitung preview dampak.',
@@ -215,6 +220,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
         }
         return reply.send({ success: true, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.staff-scorecard');
         return reply.status(500).send({
           success: false,
           error: err?.message || 'Gagal memuat percakapan.',
@@ -313,6 +319,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
 
         return reply.send({ success: true, data: result.data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.staff-scorecard');
         return reply.status(500).send({
           success: false,
           error: err?.message || 'Gagal menyimpan keputusan verifikasi.',
@@ -342,6 +349,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
       });
       return reply.send({ success: true, data: report });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.staff-scorecard');
       return reply.status(500).send({
         success: false,
         error: err?.message || 'Gagal menghitung raport penilaian.',
@@ -371,6 +379,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
       });
       return reply.send({ success: true, data: report });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.staff-scorecard');
       return reply.status(500).send({
         success: false,
         error: err?.message || 'Gagal menghitung ulang penilaian.',
@@ -426,6 +435,7 @@ export async function staffScorecardAdminRoutes(fastify: FastifyInstance) {
 
       return reply.send({ success: true, data: result });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.staff-scorecard');
       return reply.status(500).send({
         success: false,
         error: err?.message || 'Gagal membekukan snapshot penilaian.',

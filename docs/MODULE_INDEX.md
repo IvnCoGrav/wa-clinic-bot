@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **56 modul**.
+Total kapabilitas terdaftar: **59 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -23,12 +23,13 @@ Total kapabilitas terdaftar: **56 modul**.
 | `data.spreadsheet_escape` | **Netralisasi formula spreadsheet**<br>Encoder sel CSV/Google Sheets yang menetralkan awalan formula (= + - @ TAB CR) untuk mencegah formula injection. | [`src/utils/spreadsheet-escape.ts`](../src/utils/spreadsheet-escape.ts) | `neutralizeFormula`, `escapeCsvCell`, `escapeSheetCell` | [`spreadsheet-escape.test.ts`](../tests/unit/spreadsheet-escape.test.ts) |
 | `date.parse_indonesian` | **Parser tanggal bahasa Indonesia**<br>Parsing ekspresi tanggal bahasa alami Indonesia (hari, nama bulan teks/angka, relatif) menjadi objek Date standar. | [`src/utils/indonesian-date-parser.ts`](../src/utils/indonesian-date-parser.ts) | `parseIndonesianDate`, `parseHistoricalIndonesianDate`, `applyBookingTimeToDate` | [`indonesian-date-parser.test.ts`](../tests/unit/v3/indonesian-date-parser.test.ts) |
 | `followup.holiday_scheduling` | **Kontrak & resolusi Mode Libur Follow-Up**<br>Parser konfigurasi libur tenant, resolver state (active/exit_pending/manual_expired), clamp jadwal ke hari buka pertama, dan epoch skema repeat 25/50/75 hari yang non-retroaktif. | [`src/config/followup-scheduling.ts`](../src/config/followup-scheduling.ts) | `parseFollowUpHolidayConfig`, `parseFollowUpHolidayInput`, `resolveFollowUpHolidayState`, `clampScheduledAtToPostHoliday`, `countWibDaysBetween`, `isRepeatSchemeEligible`, `NEXT_TREATMENT_SCHEME_EPOCH` | [`followup-holiday-state.test.ts`](../tests/unit/followup-holiday-state.test.ts) |
+| `followup.provider_health` | **Kesehatan provider WhatsApp per tenant (suspend/probe follow-up)**<br>State persisten per tenant+provider (tabel whatsapp_provider_health) untuk kebijakan suspend/probe anti-flapping pengiriman follow-up: ALLOW/BLOCKED/PROBE, cooldown eksponensial, klaim probe atomik, dan alert transisi episode via last_alerted_at. Fail-open saat DB tidak tersedia. | [`src/services/whatsapp-provider-health.service.ts`](../src/services/whatsapp-provider-health.service.ts) | `WhatsappProviderHealthService`, `SendPermission`, `ProviderHealthSnapshot` | [`whatsapp-provider-health.test.ts`](../tests/unit/whatsapp-provider-health.test.ts) |
 | `followup.schedule_allocator` | **Alokator slot follow-up beban-aware**<br>Membagi antrean follow-up ke slot jam kerja WIB secara deterministik, menghormati beban existing per hari, dan mengisi celah slot kosong untuk mencegah blasting. | [`src/services/followup-schedule-allocator.ts`](../src/services/followup-schedule-allocator.ts) | `allocateFollowUpSlots`, `loadFollowUpDailyLoad`, `loadFollowUpDailyLoadDetailed`, `getWibMinutes` | [`followup-schedule-allocator.test.ts`](../tests/unit/followup-schedule-allocator.test.ts) |
 | `gesture.swipe` | **Fisika & klasifikasi gestur swipe kanonis**<br>Redaman eksponensial, dominansi sumbu, arah swipe, dan pemetaan kelas slide tab — murni tanpa DOM. | [`packages/admin-dashboard/src/utils/swipeGesture.ts`](../packages/admin-dashboard/src/utils/swipeGesture.ts) | `SWIPE_RATIO`, `EDGE_RATIO`, `TAB_SWIPE_MIN_PX`, `EDGE_OPEN_MIN_PX`, `EDGE_ZONE_PX`, `SWIPE_MAX_DURATION_MS`, `applyRubberBand`, `isDominantHorizontal`, `resolveSwipeDirection`, `slideClassFor` | [`swipe-gesture.test.ts`](../tests/unit/swipe-gesture.test.ts) |
 | `infra.sse_lifecycle` | **Lifecycle koneksi Server-Sent Events (SSE)**<br>Seam tunggal pembuatan fungsi cleanup SSE yang idempoten: menghentikan heartbeat, melepas subscription hub, dan menutup socket hanya bila belum ditutup klien. Dipakai endpoint SSE admin Live Chat, staff Live Chat, dan Copilot. | [`src/utils/sse-lifecycle.ts`](../src/utils/sse-lifecycle.ts) | `createSseCleanup` | [`sse-lifecycle.test.ts`](../tests/unit/sse-lifecycle.test.ts) |
 | `json.extract` | **Ekstraksi JSON dari output AI**<br>Mengekstrak blok JSON seimbang dari respons teks LLM yang mengandung markdown atau teks pelengkap. | [`src/utils/json-extract.ts`](../src/utils/json-extract.ts) | `extractBalancedJson`, `extractJsonContent`, `repairTruncatedJson` | [`json-extract.test.ts`](../tests/unit/json-extract.test.ts) |
 | `landing.field_contract` | **Kontrak field landing**<br>Validasi dan sanitasi metaPixelId/whatsappNumber pada batas tulis dan render landing agar tidak masuk ke konteks script sebagai nilai bebas. | [`src/utils/landing-fields.ts`](../src/utils/landing-fields.ts) | `parseMetaPixelId`, `parseWhatsappNumber`, `sanitizePixelForRender`, `sanitizePhoneForRender` | [`landing-fields.test.ts`](../tests/unit/landing-fields.test.ts) |
-| `livechat.serialize` | **Proyeksi DTO LiveChat**<br>Memetakan baris percakapan/kustomer/reservasi menjadi DTO LiveChat (badge reservasi, sumber lokasi, awaiting-reply) tanpa akses DB. | [`src/services/live-chat.serializer.ts`](../src/services/live-chat.serializer.ts) | `serializeLiveChatConversation` | [`livechat-payload-completeness.test.ts`](../tests/unit/livechat-payload-completeness.test.ts) |
+| `livechat.serialize` | **Proyeksi DTO LiveChat**<br>Memetakan baris percakapan/kustomer/reservasi menjadi DTO LiveChat (badge reservasi, sumber lokasi, awaiting-reply) tanpa akses DB. | [`src/services/live-chat.serializer.ts`](../src/services/live-chat.serializer.ts) | `serializeLiveChatConversation`, `buildLiveChatLocationFields`, `buildLiveChatLocationOverrides` | [`livechat-payload-completeness.test.ts`](../tests/unit/livechat-payload-completeness.test.ts) |
 | `livechat.thread_pagination` | **Paginasi dua arah thread pesan Live Chat**<br>Jendela fokus di sekitar pesan hasil pencarian dan paginasi dua arah (before/after) dengan penanda hasNewer/newestCursor, tenant-scoped dan tahan DB offline. | [`src/services/message-thread.service.ts`](../src/services/message-thread.service.ts) | `messageThreadService` | [`live-chat-paged-messages.test.ts`](../tests/unit/live-chat-paged-messages.test.ts) |
 | `location.adequacy` | **Kecukupan, presisi, dan precedence lokasi tugas**<br>Resolver kanonis kecukupan/presisi/kepercayaan lokasi serta precedence titik tugas (pemilik koordinat) berbasis status; mencegah penurunan label & shareloc palsu. | [`src/domain/location-adequacy.ts`](../src/domain/location-adequacy.ts) | `resolveLocationAdequacy`, `resolveTaskLocationPrecedence`, `extractStaffVerifiedCoords`, `SAME_PLACE_TOLERANCE_M` | [`location-adequacy.test.ts`](../tests/unit/location-adequacy.test.ts) |
 | `location.clinic_question` | **Klasifikasi pertanyaan lokasi klinik**<br>Mendeteksi apakah pesan customer menanyakan lokasi atau alamat klinik fisik. | [`src/utils/location-classifier.ts`](../src/utils/location-classifier.ts) | `isClinicLocationQuestion` | [`location-classifier.test.ts`](../tests/unit/location-classifier.test.ts) |
@@ -43,6 +44,7 @@ Total kapabilitas terdaftar: **56 modul**.
 | `migration.staging` | **Akses data staging migrasi & FAQ**<br>Query tenant-scoped untuk antrean staging migrasi legacy, LTV customer, serta staging FAQ medis/umum (termasuk batch chunk anti N+1). | [`src/services/migration-staging.service.ts`](../src/services/migration-staging.service.ts) | `listLegacyStaging`, `listLegacyStagingByStatus`, `updateLegacyStagingStatus`, `bulkApproveStagingPurchases`, `countTenantConversations`, `clearPendingFaqStaging`, `deleteAllFaqStaging`, `listFaqStaging`, `reviewMedicalFaqStaging`, `reviewGeneralFaqStaging` | [`migration-staging.test.ts`](../tests/unit/migration-staging.test.ts) |
 | `phone.normalize` | **Normalisasi nomor telepon Indonesia**<br>Normalisasi nomor HP format Indonesia (08x, +628x, 628x) ke format 628x standar atau E164. | [`src/utils/phone-normalizer.ts`](../src/utils/phone-normalizer.ts) | `normalizePhoneID`, `normalizePhoneToE164` | [`security-and-parsing-helpers.test.ts`](../tests/unit/security-and-parsing-helpers.test.ts) |
 | `pii.mask_phone` | **Masking nomor telepon (PII)**<br>Menyensor nomor HP untuk log internal, audit trail, dan tampilan staf. | [`src/utils/pii-masker.ts`](../src/utils/pii-masker.ts) | `maskPhoneNumber`, `maskPhoneInText`, `maskPhoneWithTenantSuffix` | [`staff-chat-pii-masker.test.ts`](../tests/unit/staff-chat-pii-masker.test.ts) |
+| `queue.job_age_gate` | **Gerbang umur job antrean (anti-replay)**<br>Menentukan apakah job antrean pesan sudah kedaluwarsa dan harus dibuang tanpa diproses (insiden replay job test 2026-12-14, #386). Ambang default 6 jam via env QUEUE_JOB_MAX_AGE_MS; timestamp tidak valid/masa depan fail-safe ke memproses. | [`src/utils/queue-job-age.ts`](../src/utils/queue-job-age.ts) | `resolveQueueJobMaxAgeMs`, `isQueueJobStale` | [`queue-job-age-gate.test.ts`](../tests/unit/queue-job-age-gate.test.ts) |
 | `rbac.role_module_scopes` | **Kebijakan Layer 1 RBAC & derivasi scope custom role**<br>Sumber kebenaran tunggal daftar batas keamanan Layer 1 RBAC (Super Admin only/write-only/restricted sub-paths) dan pemetaan deterministik modul UI ke role_api_scopes tanpa I/O. | [`src/domain/role-module-scopes.ts`](../src/domain/role-module-scopes.ts) | `SUPER_ADMIN_ONLY_PREFIXES`, `SETTINGS_READ_ALLOWLIST`, `SUPER_ADMIN_WRITE_PREFIXES`, `SUPER_ADMIN_RESTRICTED_SUBPATHS`, `SUPER_ADMIN_ONLY_MODULE_PATHS`, `BASELINE_STAFF_API_SCOPES`, `MODULE_PATH_TO_API_SCOPES`, `isScopeFullyBlockedByLayer1`, `deriveApiScopesForAllowedPaths` | [`rbac-route-contract-matrix.test.ts`](../tests/unit/rbac-route-contract-matrix.test.ts) |
 | `regex.escape` | **Escape string untuk ekspresi reguler**<br>Meng-escape karakter khusus regex (.*+?^${}()|[\]) agar aman digunakan di RegExp dinamis. | [`src/utils/regex-escape.ts`](../src/utils/regex-escape.ts) | `escapeRegex` | [`regex-escape.test.ts`](../tests/unit/regex-escape.test.ts) |
 | `reservation.payment_evaluation` | **Evaluasi status pembayaran reservasi**<br>Menentukan status evaluasi pembayaran dan snapshot ongkir reservasi secara kanonis (murni, tanpa I/O). | [`src/domain/payment-expected.ts`](../src/domain/payment-expected.ts) | `resolveReservationPaymentEvaluation`, `resolveDeliveryFeeSnapshot` | *Belum ada (Fase lanjutan)* |
@@ -67,6 +69,7 @@ Total kapabilitas terdaftar: **56 modul**.
 | `time.wib` | **Waktu Indonesia Barat (WIB)**<br>Operasi waktu dan tanggal berbasis WIB (UTC+7), offset milidetik, konversi UTC, dan batasan hari WIB. | [`src/utils/wib-time.ts`](../src/utils/wib-time.ts) | `WIB_OFFSET_MS`, `getWibNow`, `wibDayBoundsUtc`, `formatWibTime`, `wibDayRangeToUtc`, `formatWibDateYYYYMMDD`, `getWibDayName` | [`wib-time-consolidation.test.ts`](../tests/unit/wib-time-consolidation.test.ts) |
 | `treatment.catalog_value` | **Resolusi nilai treatment dari katalog**<br>Mencari harga treatment (promo/original) dari katalog tenant dengan pencocokan alias, bundle, multi-item, dan fallback kategori — tanpa DB langsung. | [`src/services/treatment-value.service.ts`](../src/services/treatment-value.service.ts) | `resolveTreatmentValue` | [`capi-value-no-hardcode.test.ts`](../tests/unit/capi-value-no-hardcode.test.ts) |
 | `whatsapp.message_id` | **Validasi & klasifikasi format WhatsApp Message ID**<br>Leaf util murni tanpa I/O untuk validasi format message ID reply_to per provider (WAHA serialized vs WABA wamid) dan deteksi error format ID untuk fallback fail-open. | [`src/utils/whatsapp-message-id.ts`](../src/utils/whatsapp-message-id.ts) | `isValidReplyToForProvider`, `isReplyIdFormatError` | [`whatsapp-message-id.test.ts`](../tests/unit/whatsapp-message-id.test.ts) |
+| `whatsapp.send_failure` | **Klasifikasi kegagalan kirim WhatsApp kanonis**<br>Klasifier murni kegagalan kirim WAHA/WABA menjadi PROVIDER_DOWN/RATE_LIMIT/RECIPIENT_INVALID/CONTENT_REJECTED/CUTOFF/UNKNOWN dengan httpStatus & retryable — satu seam agar driver tidak membuang status HTTP dan worker follow-up dapat membedakan gangguan provider dari kesalahan item. | [`src/integrations/whatsapp/send-failure.ts`](../src/integrations/whatsapp/send-failure.ts) | `classifySendFailure`, `SendFailureKind`, `NormalizedSendFailure` | [`whatsapp-send-failure-classifier.test.ts`](../tests/unit/whatsapp-send-failure-classifier.test.ts) |
 
 ## 2. Rincian Modul & Aturan Guardrail
 
@@ -178,6 +181,15 @@ Total kapabilitas terdaftar: **56 modul**.
 - **File yang Diizinkan:** `src/config/followup-scheduling.ts`
 - **File Test:** [`tests/unit/followup-holiday-state.test.ts`](../tests/unit/followup-holiday-state.test.ts)
 
+### `followup.provider_health` — Kesehatan provider WhatsApp per tenant (suspend/probe follow-up)
+
+- **Deskripsi:** State persisten per tenant+provider (tabel whatsapp_provider_health) untuk kebijakan suspend/probe anti-flapping pengiriman follow-up: ALLOW/BLOCKED/PROBE, cooldown eksponensial, klaim probe atomik, dan alert transisi episode via last_alerted_at. Fail-open saat DB tidak tersedia.
+- **File Kanonis:** [`src/services/whatsapp-provider-health.service.ts`](../src/services/whatsapp-provider-health.service.ts)
+- **Ekspor Kanonis:** `WhatsappProviderHealthService`, `SendPermission`, `ProviderHealthSnapshot`
+- **Simbol Terlarang di Luar Kanonis:** `WhatsappProviderHealthService`, `SendPermission`, `ProviderHealthSnapshot`
+- **File yang Diizinkan:** `src/services/whatsapp-provider-health.service.ts`, `src/services/follow-up-engine.service.ts`, `src/routes/admin/follow-up.subroute.ts`
+- **File Test:** [`tests/unit/whatsapp-provider-health.test.ts`](../tests/unit/whatsapp-provider-health.test.ts)
+
 ### `followup.schedule_allocator` — Alokator slot follow-up beban-aware
 
 - **Deskripsi:** Membagi antrean follow-up ke slot jam kerja WIB secara deterministik, menghormati beban existing per hari, dan mengisi celah slot kosong untuk mencegah blasting.
@@ -227,8 +239,8 @@ Total kapabilitas terdaftar: **56 modul**.
 
 - **Deskripsi:** Memetakan baris percakapan/kustomer/reservasi menjadi DTO LiveChat (badge reservasi, sumber lokasi, awaiting-reply) tanpa akses DB.
 - **File Kanonis:** [`src/services/live-chat.serializer.ts`](../src/services/live-chat.serializer.ts)
-- **Ekspor Kanonis:** `serializeLiveChatConversation`
-- **Simbol Terlarang di Luar Kanonis:** `serializeLiveChatConversation`
+- **Ekspor Kanonis:** `serializeLiveChatConversation`, `buildLiveChatLocationFields`, `buildLiveChatLocationOverrides`
+- **Simbol Terlarang di Luar Kanonis:** `serializeLiveChatConversation`, `buildLiveChatLocationFields`, `buildLiveChatLocationOverrides`
 - **File yang Diizinkan:** `src/services/live-chat.serializer.ts`
 - **File Test:** [`tests/unit/livechat-payload-completeness.test.ts`](../tests/unit/livechat-payload-completeness.test.ts)
 
@@ -357,6 +369,15 @@ Total kapabilitas terdaftar: **56 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `maskPhone`, `maskPhoneNumber`, `maskPhoneInText`, `maskPhoneWithTenantSuffix`
 - **File yang Diizinkan:** `src/utils/pii-masker.ts`
 - **File Test:** [`tests/unit/staff-chat-pii-masker.test.ts`](../tests/unit/staff-chat-pii-masker.test.ts)
+
+### `queue.job_age_gate` — Gerbang umur job antrean (anti-replay)
+
+- **Deskripsi:** Menentukan apakah job antrean pesan sudah kedaluwarsa dan harus dibuang tanpa diproses (insiden replay job test 2026-12-14, #386). Ambang default 6 jam via env QUEUE_JOB_MAX_AGE_MS; timestamp tidak valid/masa depan fail-safe ke memproses.
+- **File Kanonis:** [`src/utils/queue-job-age.ts`](../src/utils/queue-job-age.ts)
+- **Ekspor Kanonis:** `resolveQueueJobMaxAgeMs`, `isQueueJobStale`
+- **Simbol Terlarang di Luar Kanonis:** `resolveQueueJobMaxAgeMs`, `isQueueJobStale`
+- **File yang Diizinkan:** `src/utils/queue-job-age.ts`
+- **File Test:** [`tests/unit/queue-job-age-gate.test.ts`](../tests/unit/queue-job-age-gate.test.ts)
 
 ### `rbac.role_module_scopes` — Kebijakan Layer 1 RBAC & derivasi scope custom role
 
@@ -573,6 +594,15 @@ Total kapabilitas terdaftar: **56 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `isValidReplyToForProvider`, `isReplyIdFormatError`
 - **File yang Diizinkan:** `src/utils/whatsapp-message-id.ts`
 - **File Test:** [`tests/unit/whatsapp-message-id.test.ts`](../tests/unit/whatsapp-message-id.test.ts)
+
+### `whatsapp.send_failure` — Klasifikasi kegagalan kirim WhatsApp kanonis
+
+- **Deskripsi:** Klasifier murni kegagalan kirim WAHA/WABA menjadi PROVIDER_DOWN/RATE_LIMIT/RECIPIENT_INVALID/CONTENT_REJECTED/CUTOFF/UNKNOWN dengan httpStatus & retryable — satu seam agar driver tidak membuang status HTTP dan worker follow-up dapat membedakan gangguan provider dari kesalahan item.
+- **File Kanonis:** [`src/integrations/whatsapp/send-failure.ts`](../src/integrations/whatsapp/send-failure.ts)
+- **Ekspor Kanonis:** `classifySendFailure`, `SendFailureKind`, `NormalizedSendFailure`
+- **Simbol Terlarang di Luar Kanonis:** `classifySendFailure`, `SendFailureKind`, `NormalizedSendFailure`
+- **File yang Diizinkan:** `src/integrations/whatsapp/send-failure.ts`, `src/integrations/whatsapp/gateway.types.ts`, `src/integrations/whatsapp/waha.driver.ts`, `src/integrations/whatsapp/waba.driver.ts`, `src/services/typing.service.ts`, `src/services/follow-up-engine.service.ts`, `src/services/whatsapp-provider-health.service.ts`
+- **File Test:** [`tests/unit/whatsapp-send-failure-classifier.test.ts`](../tests/unit/whatsapp-send-failure-classifier.test.ts)
 
 ---
 

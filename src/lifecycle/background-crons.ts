@@ -8,6 +8,8 @@ import {
   recordCronSuccess,
   reconcileStaleHeartbeatsOnLeaderBoot,
 } from './cron-health';
+import { incrementLogMetric } from '../utils/log-sink';
+import { logBestEffortError } from '../utils/safe-catch';
 
 const inFlightCronTasks = new Set<string>();
 const inFlightCronPromises = new Set<Promise<void>>();
@@ -36,6 +38,20 @@ export function isCronLeadershipActive(): boolean {
 }
 
 /** Helper test: kembalikan state modul ke kondisi awal. */
+export async function runAdWatchdogCycle(): Promise<void> {
+  const [{ adWatchdogService }, { getAllTenantIds }] = await Promise.all([
+    import('../services/ad-watchdog.service'),
+    import('../services/media.service'),
+  ]);
+  const tenants = await getAllTenantIds();
+  for (const tId of tenants) {
+    const res = await adWatchdogService.checkAndNotify(tId);
+    if (res.sent) {
+      console.log(`🎯 [AD WATCHDOG] Alert dispatched for tenant ${tId}: ${res.signal}`);
+    }
+  }
+}
+
 export function resetCronLeadershipForTest(): void {
   cronLeadershipActive = true;
   cronWorkersRegistered = false;
@@ -71,6 +87,7 @@ export function createExclusiveCronTask(name: string, fn: () => Promise<void> | 
       recordCronSuccess(name, Date.now() - startedAt);
     } catch (err: any) {
       const consecutiveFailures = recordCronFailure(name, Date.now() - startedAt, err);
+      incrementLogMetric('cronFailures');
       console.error(`[CRON ERROR] Task '${name}' gagal:`, err?.message || err);
       // K-005: kegagalan beruntun menjadi alert, bukan hanya log.
       await notifyCronFailureIfNeeded(name, consecutiveFailures, err);
@@ -108,7 +125,7 @@ export async function drainInFlightCronTasks(timeoutMs = 8000): Promise<boolean>
 export function trackIntervalStaggered(fn: () => Promise<void>, intervalMs: number): NodeJS.Timeout {
   const jitter = Math.floor(Math.random() * 30_000); // 0-30 detik
   const starter = trackTimeout(() => {
-    fn().catch(() => {});
+    fn().catch((err) => logBestEffortError('cron.staggered_init', err));
     trackInterval(fn, intervalMs);
   }, jitter);
   return starter;
@@ -369,7 +386,7 @@ export function registerCronWorkers(): void {
   trackInterval(
     createExclusiveCronTask('staff-session-cleanup', async () => {
       const { StaffAuthService } = await import('../services/staff-auth.service');
-      await StaffAuthService.cleanExpiredSessions().catch(() => {});
+      await StaffAuthService.cleanExpiredSessions().catch((_scErr2) => logBestEffortError('background_crons.best_effort', _scErr2));
     }),
     24 * 60 * 60 * 1000
   );
@@ -575,9 +592,9 @@ export function registerCronWorkers(): void {
             15 * 60 * 1000
           );
           console.log('🌙 Nightly Watchdog cron registered (checks every 15m, target 21:00 WIB)');
-        }).catch(() => {});
-      }).catch(() => {});
-    }).catch(() => {});
+        }).catch((_scErr4) => logBestEffortError('background_crons.tenant_findUnique', _scErr4));
+      }).catch((_scErr3) => logBestEffortError('background_crons.tenant_findUnique', _scErr3));
+    }).catch((_scErr2) => logBestEffortError('background_crons.tenant_findUnique', _scErr2));
   }).catch(e => console.error('[NIGHTLY WATCHDOG START ERROR]', e));
 
   // Start LLM-as-Judge AI quality evaluation cron (interval 6 jam default)
@@ -637,8 +654,8 @@ export function registerCronWorkers(): void {
           30 * 60 * 1000
         );
         console.log(`📈 Daily Ops Report cron background worker started (checking every 30m WIB)`);
-      }).catch(() => {});
-    }).catch(() => {});
+      }).catch((_scErr3) => logBestEffortError('background_crons.tenant_findUnique', _scErr3));
+    }).catch((_scErr2) => logBestEffortError('background_crons.tenant_findUnique', _scErr2));
   }).catch(e => console.error('[DAILY REPORT START ERROR]', e));
 
   // Start Follow-Up Queue Worker & Morning Jobs (setiap 15 menit & pagi 06:00 WIB)
@@ -693,27 +710,11 @@ export function registerCronWorkers(): void {
   // Ad Funnel Watchdog cron (Fase 5 / flag: ENABLE_AD_WATCHDOG_CRON)
   if (process.env.ENABLE_AD_WATCHDOG_CRON === 'true') {
     const watchdogIntervalMinutes = parseInt(process.env.AD_WATCHDOG_INTERVAL_MINUTES || '30', 10);
-    import('../services/ad-watchdog.service').then(({ adWatchdogService }) => {
-      import('../services/media.service').then(({ getAllTenantIds }) => {
-        trackIntervalStaggered(
-          createExclusiveCronTask('ad-watchdog', async () => {
-            try {
-              const tenants = await getAllTenantIds();
-              for (const tId of tenants) {
-                const res = await adWatchdogService.checkAndNotify(tId);
-                if (res.sent) {
-                  console.log(`🎯 [AD WATCHDOG] Alert dispatched for tenant ${tId}: ${res.signal}`);
-                }
-              }
-            } catch (err: any) {
-              console.error('[AD WATCHDOG CRON ERROR]', err?.message || err);
-            }
-          }),
-          watchdogIntervalMinutes * 60 * 1000
-        );
-        console.log(`🎯 Ad Funnel Watchdog cron started (every ${watchdogIntervalMinutes}m, staggered)`);
-      }).catch(e => console.error('[AD WATCHDOG MEDIA SERVICE ERROR]', e));
-    }).catch(e => console.error('[AD WATCHDOG START ERROR]', e));
+    trackIntervalStaggered(
+      createExclusiveCronTask('ad-watchdog', () => runAdWatchdogCycle()),
+      watchdogIntervalMinutes * 60 * 1000
+    );
+    console.log(`🎯 Ad Funnel Watchdog cron started (every ${watchdogIntervalMinutes}m, staggered)`);
   } else {
     console.log(`🛑 Ad Funnel Watchdog cron is DISABLED (ENABLE_AD_WATCHDOG_CRON is not 'true')`);
   }

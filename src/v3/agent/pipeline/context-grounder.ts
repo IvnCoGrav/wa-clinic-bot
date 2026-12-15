@@ -48,6 +48,7 @@ import {
   POST_SCHEDULE_CHECK_CLOSING,
 } from './fast-response-gate';
 import type { FastGateArgs, FastGateResult } from './fast-response-gate';
+import { logBestEffortError } from '../../../utils/safe-catch';
 
 // Re-export total: pemanggil lama & unit test tak perlu mengubah impor.
 export type { ConversationPhase };
@@ -210,7 +211,7 @@ export class ContextGrounder {
       session.priceDiscussed = true;
       try {
         await GoalTracker.updateGoalSession(conversationId, { priceDiscussed: true }, tenantId);
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
     }
 
     // Fase 2 + 152a — LIFECYCLE pendingScheduleCheck (CASE-039, anti eskalasi palsu):
@@ -233,7 +234,7 @@ export class ContextGrounder {
       // kehilangan booking saat DB offline / fallback memory).
       try {
         await GoalTracker.updateGoalSession(conversationId, { booking: clearedBooking }, tenantId);
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
     }
 
     // Audit 337101 & Plan 7 (anti CTA-looping, latch resilience & pendingScheduleCheck):
@@ -286,7 +287,7 @@ export class ContextGrounder {
             ...session,
             booking: nextBooking,
           }, tenantId);
-        } catch (e) {}
+        } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
       }
     }
     // Kontraindikasi demam: suhu ≥ ambang (default 37.8°C, ClinicPolicy DB bila ada) atau demam terindikasi (feverSuspected).
@@ -304,12 +305,12 @@ export class ContextGrounder {
           const v = parseFloat(m[1].replace(',', '.'));
           if (Number.isFinite(v) && v >= 37 && v <= 39) feverThreshold = v;
         }
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('context_grounder.best_effort', _scErr2); }
       const isContraindicated = feverTemp !== null ? feverTemp >= feverThreshold : feverSuspected;
       if (isContraindicated) {
         try {
           session = await GoalTracker.updateGoalSession(conversationId, { feverContraindication: true, feverSuspected: true } as any, tenantId);
-        } catch {}
+        } catch (_scErr2) { logBestEffortError('context_grounder.goal_tracker', _scErr2); }
         (session as any).feverContraindication = true;
         (session as any).feverSuspected = true;
       }
@@ -324,7 +325,7 @@ export class ContextGrounder {
       if (hasBookingCommitSignal(cleanIncomingText)) {
         try {
           session = await GoalTracker.updateGoalSession(conversationId, { bookingCommitConfirmed: true }, tenantId);
-        } catch (e) {}
+        } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
       }
     }
     // Fase 2.1 (anti-sticky-leak): flag komitmen DILEPAS bila customer mundur /
@@ -337,7 +338,7 @@ export class ContextGrounder {
       session = { ...session, bookingCommitConfirmed: false } as CustomerGoalSession;
       try {
         await GoalTracker.updateGoalSession(conversationId, { bookingCommitConfirmed: false }, tenantId);
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
     }
 
     return session;
@@ -375,7 +376,7 @@ export class ContextGrounder {
           role: (m.direction === 'INBOUND' ? 'user' : 'assistant') as 'user' | 'assistant',
           content: m.content,
         }));
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.best_effort', e); }
     }
 
     // Auto-capture ringan: jika riwayat obrolan aktif menyebut layanan katalog yang
@@ -395,7 +396,7 @@ export class ContextGrounder {
             selectedTreatment: agreed,
           }, tenantId);
         }
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
     }
 
     const isFollowUp = conversationHistory.some((m) => m.role === 'assistant');
@@ -438,7 +439,7 @@ export class ContextGrounder {
             ...(swappedNow ? { selectedTreatment: swap.newName } : {}),
           }, tenantId);
         }
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
     }
 
     // Ekstraksi profil anak otomatis dari pesan masuk (usia, gejala, peran Adik/Kakak),
@@ -465,7 +466,7 @@ export class ContextGrounder {
             ...(multiLatch !== undefined ? { isMultiChildUnconfirmed: multiLatch } : {}),
           }, tenantId);
         }
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
     }
 
     // Ekstraksi profil ibu multi-audience (kehamilan/nifas/keluhan Bunda) + subjek perawatan.
@@ -489,7 +490,7 @@ export class ContextGrounder {
             ...(resolvedAudience ? { targetAudience: resolvedAudience } : {}),
           }, tenantId);
         }
-      } catch (e) {}
+      } catch (e) { logBestEffortError('context_grounder.goal_tracker', e); }
     }
 
     return { session, conversationHistory, cleanIncomingText, isFollowUp };
@@ -549,7 +550,7 @@ export class ContextGrounder {
           preGroundingBlock = `[PANDUAN KNOWLEDGE BASE]\nTidak ditemukan artikel spesifik untuk pertanyaan ini. Jawab berdasarkan informasi umum yang terverifikasi dan jangan mengarang informasi klinis di luar kewenangan.`;
         }
       }
-    } catch (e) {}
+    } catch (e) { logBestEffortError('context_grounder.best_effort', e); }
 
     return {
       phase,

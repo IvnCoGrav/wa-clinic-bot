@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../services/api';
+import { reportClientError } from '../../services/clientErrorReporter';
 import { useStaffAuth } from '../../contexts/StaffAuthContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUiFeedback } from '../../components/common/UiFeedback';
@@ -129,7 +130,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
         return tabParam;
       }
     } catch {
-      // Fallback safe
+      // safe-catch-ok: URLSearchParams query parse fallback defaults to today tab
     }
     return 'today';
   });
@@ -406,7 +407,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
             return;
           }
         } catch {
-          /* lanjut coba subscribe */
+          // safe-catch-ok: Notification.requestPermission rejection handled by push subscribe flow
         }
       }
     }
@@ -480,7 +481,9 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
       // Info pembayaran wajib terlihat bila gagal: staf tidak boleh mengira
       // nominal/QRIS sudah termuat padahal request-nya gagal. Pesan sudah
       // ditampilkan mustSucceed; catch di sini hanya mencegah unhandled rejection.
-      void mustSucceed(() => ensurePaymentInfo(), 'Memuat info pembayaran').catch(() => {});
+      void mustSucceed(() => ensurePaymentInfo(), 'Memuat info pembayaran').catch(() => {
+        // safe-catch-ok: mustSucceed already shows toast and reports failure
+      });
     }
   }, [paymentModalTask, ensurePaymentInfo]);
 
@@ -537,7 +540,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
             const newAssignedTasks = combined.filter((t: StaffTask) => !prevIds.has(t.reservationId));
             if (newAssignedTasks.length > 0) {
               // Suara notifikasi opsional (browser bisa memblokir audio).
-              try { playIncomingMessageSound(true); } catch (_) {}
+              try { playIncomingMessageSound(true); } catch (_) { /* safe-catch-ok: browser audio autoplay policy */ }
               const first = newAssignedTasks[0];
               const timeLabel = formatTime(first.bookingDate);
               const extra = newAssignedTasks.length > 1 ? ' +' + (newAssignedTasks.length - 1) + ' lainnya' : '';
@@ -550,13 +553,13 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
                     tag: `new_task_${first.reservationId}`,
                   }, () => {
                     // Fokus jendela bisa ditolak browser; tidak memengaruhi aksi.
-                    try { window.focus(); } catch (_) {}
+                    try { window.focus(); } catch (_) { /* safe-catch-ok: browser may block window.focus from notification */ }
                     const match = combined.find((t) => t.reservationId === first.reservationId) || first;
                     setSelectedTask(match as StaffTask);
                   });
                 }
               } catch (_) {
-                // Notifikasi sistem opsional; toast in-app di atas sudah tampil.
+                // safe-catch-ok: OS notification optional because in-app toast already shown
               }
             }
           }
@@ -565,8 +568,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
             const upcomingList2: StaffTask[] = Array.isArray(upcomingRes.data) ? upcomingRes.data : [];
             knownTaskIdsRef.current = new Set([...todayList2, ...upcomingList2].map((t: StaffTask) => t.reservationId));
           }
-        } catch (_) {
-          // Deteksi tugas baru bersifat tambahan; kegagalan tidak membatalkan muat jadwal.
+        } catch (err) {
+          reportClientError(err, 'StaffToday.newTaskDetection');
         }
       } catch (err: any) {
         if (!isPolling) setErrorMessage(err.message || 'Gagal memuat jadwal tugas.');
@@ -891,8 +894,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
           }
           lastEventIdRef.current = String(idNum);
         }
-      } catch {
-        /* abaikan */
+      } catch (err) {
+        reportClientError(err, 'StaffToday.sseHandleGap');
       }
     };
 
@@ -904,7 +907,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
       try {
         if (es) es.close();
       } catch {
-        /* abaikan */
+        // safe-catch-ok: EventSource.close cleanup on reconnect
       }
       es = new EventSource('/api/staff/live-chat/events');
 
@@ -983,7 +986,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
               playIncomingMessageSound();
             }
           } catch (_) {
-            // Audio pesan opsional; pesan tetap tampil walau suara gagal.
+            // safe-catch-ok: browser audio autoplay policy may block sound
           }
 
           // Fase 0.2: bila percakapan ini sedang dibuka & terlihat, pesan masuk otomatis
@@ -1005,14 +1008,14 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
                 },
                 () => {
                   // Fokus jendela opsional; navigasi tetap dilakukan di bawah.
-                  try { window.focus(); } catch (_) {}
+                  try { window.focus(); } catch (_) { /* safe-catch-ok: browser may block window.focus from notification */ }
                   const match = allTasksRef.current.find((t) => t.conversationId === convId);
                   if (match) handleOpenChat(match);
                 }
               );
             }
           } catch (_) {
-            // Notifikasi sistem opsional; bubble chat tetap diperbarui di bawah.
+            // safe-catch-ok: OS notification optional because chat bubble updates directly
           }
 
           // Append/reconcile message if matches currently open conversation (Maksimal 10 bubble)
@@ -1045,8 +1048,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
               return [...prev, msg].slice(-30);
             });
           }
-        } catch {
-          // Ignore non-JSON heartbeat
+        } catch (err) {
+          reportClientError(err, 'StaffToday.sseMessageCreated');
         }
       });
 
@@ -1073,8 +1076,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
               // Admin memulihkan: refetch agar pesan muncul kembali.
               try {
                 refreshActiveChatRef.current?.({ keepScroll: true });
-              } catch {
-                // Refresh bersifat best-effort; bubble lokal sudah diperbarui.
+              } catch (err) {
+                reportClientError(err, 'StaffToday.refreshActiveChatOnUnhide');
               }
             }
             setMessages((prev) =>
@@ -1097,8 +1100,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
               )
             );
           }
-        } catch {
-          // Payload SSE tidak terbaca: lewati event ini, koneksi tetap hidup.
+        } catch (err) {
+          reportClientError(err, 'StaffToday.sseMessageUpdated');
         }
       });
 
@@ -1116,8 +1119,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
                 : m
             )
           );
-        } catch {
-          // Payload SSE tidak terbaca: lewati event ini, koneksi tetap hidup.
+        } catch (err) {
+          reportClientError(err, 'StaffToday.sseMessageStatusUpdated');
         }
       });
 
@@ -1140,7 +1143,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
             tag: `staff_task_${payload.reservationId || Date.now()}`,
           }, () => {
             // Fokus jendela opsional; notifikasi in-app tetap tampil.
-            try { window.focus(); } catch (_) {}
+            try { window.focus(); } catch (_) { /* safe-catch-ok: browser may block window.focus from notification */ }
           });
 
           if (fetchTasksRef.current) fetchTasksRef.current(true);
@@ -1166,7 +1169,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
             tag: `staff_task_cancel_${payload.reservationId || Date.now()}`,
           }, () => {
             // Fokus jendela opsional; toast pembatalan tetap tampil.
-            try { window.focus(); } catch (_) {}
+            try { window.focus(); } catch (_) { /* safe-catch-ok: browser may block window.focus from notification */ }
           });
 
           if (fetchTasksRef.current) fetchTasksRef.current(true);
@@ -1255,7 +1258,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
       try {
         if (es) es.close();
       } catch {
-        /* abaikan */
+        // safe-catch-ok: EventSource.close cleanup on unmount
       }
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
     };
@@ -1301,7 +1304,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
       document.body.removeChild(anchor);
       return;
     } catch {
-      /* lanjut ke fallback navigasi halaman */
+      // safe-catch-ok: anchor navigation failure falls back to window.location.href
     }
     try {
       window.location.href = navUrl;
@@ -1365,8 +1368,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
     try {
       const tplRes = await apiRequest(`/api/staff/otw-template?patientName=${encodeURIComponent(patientName)}`);
       if (tplRes?.success && tplRes.text) draft = tplRes.text;
-    } catch (_) {
-      /* pakai draf fallback */
+    } catch (err) {
+      reportClientError(err, 'StaffToday.fetchOtwTemplate');
     }
 
     setSendingOtwId(null);
@@ -1650,8 +1653,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
       if (tplRes.success && tplRes.text) {
         arrivalMessage = tplRes.text;
       }
-    } catch (_) {
-      // Template dari DB opsional; pakai draf cadangan di atas bila gagal.
+    } catch (err) {
+      reportClientError(err, 'StaffToday.fetchArrivalTemplate');
     }
 
     const missingPhotoNotice = needsHousePhoto(task)
@@ -2156,7 +2159,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
       const rec = await compressDataUrl(watermarked, { maxWidth: hp.maxWidth, maxHeight: hp.maxHeight, quality: hp.quality });
       if (rec) finalB64 = rec;
     } catch {
-      /* bila gagal, pakai hasil watermark apa adanya */
+      // safe-catch-ok: re-compress failure falls back to watermarked image
     }
     setLocHousePhotoB64(finalB64);
     return finalB64;

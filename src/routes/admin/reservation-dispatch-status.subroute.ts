@@ -11,6 +11,8 @@ import {
   InvalidTransitionError,
   PrematureCompletionError,
 } from '../../services/reservation-status.service';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Hasil operasi tandai-selesai. `reason` hanya terisi saat gagal, dan dipetakan
@@ -168,7 +170,7 @@ export async function reservationDispatchStatusRoutes(fastify: FastifyInstance) 
             payload: { previousStatus: 'hold', deleted: true },
             ipAddress: request.ip,
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('reservation_dispatch_status.audit_log', _scErr3); }
         return reply.status(200).send({ success: true, data: mem, deleted: true });
       }
       try {
@@ -186,11 +188,11 @@ export async function reservationDispatchStatusRoutes(fastify: FastifyInstance) 
         try {
           const { customerService } = await import('../../services/customer.service');
           await customerService.recalculateCustomerLtv(reservation.customer_id, tenantId);
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('reservation_dispatch_status.customer_recalculateCustomerLtv', _scErr4); }
         try {
           const { followUpService } = await import('../../services/follow-up.service');
           await followUpService.onReservationCancelled(reservation.id, tenantId);
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('reservation_dispatch_status.followup', _scErr4); }
         await auditService.logAdminAction({
           apiKey: (request as any).adminKeyUsed,
           adminIdentity: (request as any).adminIdentity,
@@ -207,6 +209,7 @@ export async function reservationDispatchStatusRoutes(fastify: FastifyInstance) 
           memoryReservations.delete(id);
           return reply.status(200).send({ success: true, data: mem2, deleted: true });
         }
+        logRouteError(request, err, 'admin.dispatch.delete-hold');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -631,7 +634,7 @@ export async function reservationDispatchStatusRoutes(fastify: FastifyInstance) 
                 staffNotificationService.sendReservationCancelledNotification(id, existing.assigned_staff_id!, cancelReason).catch((e: any) =>
                   console.warn('[Admin API] Failed to send Telegram cancelled notification (status patch):', e.message)
                 );
-              }).catch(() => {});
+              }).catch((_scErr4) => logBestEffortError('reservation_dispatch_status.best_effort', _scErr4));
             }
           }
         } catch (fuErr: any) {

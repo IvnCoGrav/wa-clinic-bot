@@ -63,6 +63,9 @@ jobs:
       - name: Architecture Gate
         run: node scripts/reuse/check-architecture.mjs --json > architecture-report.json
 
+      - name: Silent Catch Ratchet Gate
+        run: npm run check:silent-catch
+
       - name: Upload Architecture Report
         uses: actions/upload-artifact@v4
         if: always()

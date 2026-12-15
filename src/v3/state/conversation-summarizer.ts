@@ -211,7 +211,7 @@ export class V3ConversationSummarizer {
           const name = String(c || '').toLowerCase();
           if (name.length >= 3 && lower.split(/[^a-z0-9]+/).includes(name)) return true;
         }
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       return false;
     })();
     if (askedLocationRecently && !locationResolved && !userAnsweredLocation && !hasOngkirOrCoverageEvidence) {
@@ -259,7 +259,7 @@ export class V3ConversationSummarizer {
           // alias 'sby'/'sda' → treat as surabaya/sidoarjo broad
           if ((name === 'sby' && tokens.includes('sby')) || (name === 'sda' && tokens.includes('sda'))) return true;
         }
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       return false;
     })();
     const broadConsultationFirst = Boolean(userAnsweredLocation && isBroadCoverageCity && !session.selectedTreatment && !(session.cartItems && session.cartItems.length > 0));
@@ -276,7 +276,7 @@ export class V3ConversationSummarizer {
             return name.charAt(0).toUpperCase() + name.slice(1);
           }
         }
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       return 'kota tersebut';
     })();
 

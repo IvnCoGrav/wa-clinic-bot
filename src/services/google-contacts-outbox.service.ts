@@ -1,5 +1,6 @@
 import { distributedKv, type DistributedKv } from '../utils/distributed-kv';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * google-contacts-outbox.service.ts — antrean retry sinkronisasi Google Contacts
@@ -127,8 +128,8 @@ export class GoogleContactsOutbox {
     } finally {
       try {
         await this.kv.del(lockKey);
-      } catch {
-        /* lock kedaluwarsa sendiri */
+      } catch (_scErr3) {
+        logBestEffortError('google_contacts_outbox.kv_del', _scErr3);
       }
     }
   }
@@ -147,8 +148,8 @@ export class GoogleContactsOutbox {
         const item = safeParse(await this.kv.get(itemKey(tenantId, id)));
         if (item) items.push(item);
         else await this.kv.srem(indexKey(tenantId), id);
-      } catch {
-        /* abaikan item rusak */
+      } catch (_scErr2) {
+        logBestEffortError('google_contacts_outbox.kv_get', _scErr2);
       }
     }
     return items.sort((a, b) => a.nextAttemptAt - b.nextAttemptAt);
@@ -166,8 +167,8 @@ export class GoogleContactsOutbox {
     try {
       await this.kv.del(itemKey(tenantId, customerId));
       await this.kv.srem(indexKey(tenantId), customerId);
-    } catch {
-      /* best-effort */
+    } catch (_scErr2) {
+      logBestEffortError('google_contacts_outbox.kv_del', _scErr2);
     }
   }
 
@@ -241,7 +242,7 @@ export class GoogleContactsOutbox {
             JSON.stringify({ ...item, attempts, lastError: errorMessage, droppedAt: this.now() }),
             7 * 24 * 60 * 60 * 1000
           );
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('google_contacts_outbox.kv_set', _scErr3); }
         result.dropped++;
         console.warn(JSON.stringify({
           event: 'GOOGLE_CONTACTS_OUTBOX_DROPPED',
@@ -259,7 +260,7 @@ export class GoogleContactsOutbox {
             message: `[GOOGLE CONTACTS DEAD-LETTER] Sinkronisasi kontak customer ${item.customerId} dibuang setelah ${attempts} percobaan: ${errorMessage || 'unknown'}`,
             metadata: { tenantId, customerId: item.customerId, attempts },
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('google_contacts_outbox.alert_notify', _scErr3); }
         continue;
       }
 
@@ -274,15 +275,15 @@ export class GoogleContactsOutbox {
         await this.kv.set(itemKey(tenantId, item.customerId), JSON.stringify(next), OUTBOX_TTL_MS);
         await this.kv.sadd(indexKey(tenantId), item.customerId, OUTBOX_TTL_MS);
         await this.kv.sadd(TENANTS_KEY, tenantId, OUTBOX_TTL_MS);
-      } catch {
-        /* biarkan item lama; percobaan berikutnya mencoba lagi */
+      } catch (_scErr3) {
+        logBestEffortError('google_contacts_outbox.kv_set', _scErr3);
       }
       result.failed++;
       } finally {
         try {
           await this.kv.del(lockKey);
-        } catch {
-          /* lock akan kedaluwarsa sendiri */
+        } catch (_scErr3) {
+          logBestEffortError('google_contacts_outbox.kv_del', _scErr3);
         }
       }
     }
@@ -309,8 +310,8 @@ export class GoogleContactsOutbox {
       if ((await this.pendingCount(tenant)) === 0) {
         try {
           await this.kv.srem(TENANTS_KEY, tenant);
-        } catch {
-          /* best-effort */
+        } catch (_scErr2) {
+          logBestEffortError('google_contacts_outbox.kv_srem', _scErr2);
         }
       }
     }
@@ -325,8 +326,8 @@ export class GoogleContactsOutbox {
       for (const item of items) await this.remove(tenant, item.customerId);
       try {
         await this.kv.srem(TENANTS_KEY, tenant);
-      } catch {
-        /* best-effort */
+      } catch (_scErr2) {
+        logBestEffortError('google_contacts_outbox.kv_srem', _scErr2);
       }
     }
   }

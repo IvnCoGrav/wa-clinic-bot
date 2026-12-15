@@ -1,55 +1,55 @@
 {
   "version": 1,
-  "generatedFromCommit": "9b60a1d4",
+  "generatedFromCommit": "13f5339d",
   "deadExports": [
     {
       "type": "DEAD_EXPORT",
       "name": "SUMOPOD_SECONDARY_MODEL",
       "kind": "variable",
       "file": "src/config/ai-models.config.ts",
-      "line": 31
+      "line": 32
     },
     {
       "type": "DEAD_EXPORT",
       "name": "KENARI_SECONDARY_MODEL",
       "kind": "variable",
       "file": "src/config/ai-models.config.ts",
-      "line": 33
+      "line": 34
     },
     {
       "type": "DEAD_EXPORT",
       "name": "DISPLAY_MODEL_LABEL",
       "kind": "variable",
       "file": "src/config/ai-models.config.ts",
-      "line": 37
+      "line": 38
     },
     {
       "type": "DEAD_EXPORT",
       "name": "SUMOPOD_CATALOG",
       "kind": "variable",
       "file": "src/config/ai-models.config.ts",
-      "line": 40
+      "line": 41
     },
     {
       "type": "DEAD_EXPORT",
       "name": "DEEPSEEK_DIRECT_CATALOG",
       "kind": "variable",
       "file": "src/config/ai-models.config.ts",
-      "line": 58
+      "line": 59
     },
     {
       "type": "DEAD_EXPORT",
       "name": "SUPPORTED_PROVIDERS",
       "kind": "variable",
       "file": "src/config/ai-models.config.ts",
-      "line": 251
+      "line": 252
     },
     {
       "type": "DEAD_EXPORT",
       "name": "RUNTIME_LLM_PROVIDERS",
       "kind": "variable",
       "file": "src/config/ai-models.config.ts",
-      "line": 257
+      "line": 258
     },
     {
       "type": "DEAD_EXPORT",
@@ -91,7 +91,7 @@
       "name": "updatePersonaInMemoryAndFile",
       "kind": "function",
       "file": "src/config/persona.ts",
-      "line": 178
+      "line": 179
     },
     {
       "type": "DEAD_EXPORT",
@@ -105,14 +105,14 @@
       "name": "MIN_ESTIMATE_TTL_DAYS",
       "kind": "variable",
       "file": "src/config/tenant-settings.config.ts",
-      "line": 27
+      "line": 38
     },
     {
       "type": "DEAD_EXPORT",
       "name": "MAX_ESTIMATE_TTL_DAYS",
       "kind": "variable",
       "file": "src/config/tenant-settings.config.ts",
-      "line": 28
+      "line": 39
     },
     {
       "type": "DEAD_EXPORT",
@@ -137,13 +137,6 @@
     },
     {
       "type": "DEAD_EXPORT",
-      "name": "SAME_PLACE_TOLERANCE_M",
-      "kind": "variable",
-      "file": "src/domain/location-adequacy.ts",
-      "line": 72
-    },
-    {
-      "type": "DEAD_EXPORT",
       "name": "PAUSED_STATUS",
       "kind": "variable",
       "file": "src/domain/reservation-status.ts",
@@ -154,21 +147,21 @@
       "name": "ACTIVE_TREATMENT_WINDOW_MS",
       "kind": "variable",
       "file": "src/domain/reservation-status.ts",
-      "line": 40
+      "line": 46
     },
     {
       "type": "DEAD_EXPORT",
       "name": "activeHoldCutoff",
       "kind": "function",
       "file": "src/domain/reservation-status.ts",
-      "line": 46
+      "line": 52
     },
     {
       "type": "DEAD_EXPORT",
       "name": "PREMATURE_COMPLETION_TOLERANCE_MS",
       "kind": "variable",
       "file": "src/domain/reservation-status.ts",
-      "line": 155
+      "line": 161
     },
     {
       "type": "DEAD_EXPORT",
@@ -196,7 +189,7 @@
       "name": "hasResolvableSpecificity",
       "kind": "function",
       "file": "src/integrations/google-maps/geocoding.ts",
-      "line": 44
+      "line": 45
     },
     {
       "type": "DEAD_EXPORT",
@@ -228,31 +221,24 @@
     },
     {
       "type": "DEAD_EXPORT",
-      "name": "registerCronWorkers",
-      "kind": "function",
-      "file": "src/lifecycle/background-crons.ts",
-      "line": 101
-    },
-    {
-      "type": "DEAD_EXPORT",
       "name": "isCronHealthDegraded",
       "kind": "function",
       "file": "src/lifecycle/cron-health.ts",
-      "line": 142
+      "line": 226
     },
     {
       "type": "DEAD_EXPORT",
       "name": "clearAdminStaticCache",
       "kind": "function",
       "file": "src/routes/admin.route.ts",
-      "line": 53
+      "line": 61
     },
     {
       "type": "DEAD_EXPORT",
       "name": "buildProvidersStatus",
       "kind": "function",
       "file": "src/routes/admin/settings-ai.subroute.ts",
-      "line": 11
+      "line": 13
     },
     {
       "type": "DEAD_EXPORT",
@@ -308,7 +294,7 @@
       "name": "isSafeUrlForFetch",
       "kind": "function",
       "file": "src/routes/media.route.ts",
-      "line": 165
+      "line": 201
     },
     {
       "type": "DEAD_EXPORT",
@@ -343,70 +329,70 @@
       "name": "MAX_ADMIN_SESSION_TTL_MS",
       "kind": "variable",
       "file": "src/services/admin-session.service.ts",
-      "line": 28
+      "line": 29
     },
     {
       "type": "DEAD_EXPORT",
       "name": "resolveTenantCapiCredentials",
       "kind": "function",
       "file": "src/services/capi.service.ts",
-      "line": 106
+      "line": 115
     },
     {
       "type": "DEAD_EXPORT",
       "name": "getTenantAutoSendPurchaseCapi",
       "kind": "function",
       "file": "src/services/capi.service.ts",
-      "line": 351
+      "line": 392
     },
     {
       "type": "DEAD_EXPORT",
       "name": "renderConversationBlocks",
       "kind": "function",
       "file": "src/services/chat-export.service.ts",
-      "line": 96
+      "line": 97
     },
     {
       "type": "DEAD_EXPORT",
       "name": "ChatExportService",
       "kind": "class",
       "file": "src/services/chat-export.service.ts",
-      "line": 184
+      "line": 185
     },
     {
       "type": "DEAD_EXPORT",
       "name": "RESERVATION_STATUS_VALUES",
       "kind": "variable",
       "file": "src/services/copilot/copilot-tools.ts",
-      "line": 55
+      "line": 62
     },
     {
       "type": "DEAD_EXPORT",
       "name": "loadCopilotStyle",
       "kind": "function",
       "file": "src/services/copilot/copilot.service.ts",
-      "line": 619
+      "line": 636
     },
     {
       "type": "DEAD_EXPORT",
       "name": "DEFAULT_HERMES_BASE_URL",
       "kind": "variable",
       "file": "src/services/copilot/hermes-adapter.ts",
-      "line": 20
+      "line": 21
     },
     {
       "type": "DEAD_EXPORT",
       "name": "DEFAULT_HERMES_OPENAI_URL",
       "kind": "variable",
       "file": "src/services/copilot/hermes-adapter.ts",
-      "line": 22
+      "line": 23
     },
     {
       "type": "DEAD_EXPORT",
       "name": "DEFAULT_HERMES_OPENAI_MODEL",
       "kind": "variable",
       "file": "src/services/copilot/hermes-adapter.ts",
-      "line": 28
+      "line": 29
     },
     {
       "type": "DEAD_EXPORT",
@@ -448,7 +434,7 @@
       "name": "FrustrationSignalService",
       "kind": "class",
       "file": "src/services/frustration-signal.service.ts",
-      "line": 58
+      "line": 59
     },
     {
       "type": "DEAD_EXPORT",
@@ -462,14 +448,14 @@
       "name": "GoogleContactsService",
       "kind": "class",
       "file": "src/services/google-contacts.service.ts",
-      "line": 68
+      "line": 69
     },
     {
       "type": "DEAD_EXPORT",
       "name": "HumanBackgroundEnrichmentService",
       "kind": "class",
       "file": "src/services/human-background-enrichment.service.ts",
-      "line": 65
+      "line": 66
     },
     {
       "type": "DEAD_EXPORT",
@@ -490,14 +476,14 @@
       "name": "KnowledgeBaseService",
       "kind": "class",
       "file": "src/services/knowledge.service.ts",
-      "line": 92
+      "line": 93
     },
     {
       "type": "DEAD_EXPORT",
       "name": "LocationIngestService",
       "kind": "class",
       "file": "src/services/location-ingest.service.ts",
-      "line": 87
+      "line": 51
     },
     {
       "type": "DEAD_EXPORT",
@@ -511,14 +497,14 @@
       "name": "IMAGE_EXT_RE",
       "kind": "variable",
       "file": "src/services/media.service.ts",
-      "line": 137
+      "line": 207
     },
     {
       "type": "DEAD_EXPORT",
       "name": "MessagePinService",
       "kind": "class",
       "file": "src/services/message-pin.service.ts",
-      "line": 10
+      "line": 11
     },
     {
       "type": "DEAD_EXPORT",
@@ -532,7 +518,7 @@
       "name": "MessageReadStatusService",
       "kind": "class",
       "file": "src/services/message-read-status.service.ts",
-      "line": 11
+      "line": 12
     },
     {
       "type": "DEAD_EXPORT",
@@ -560,35 +546,35 @@
       "name": "parseTimestampSafe",
       "kind": "function",
       "file": "src/services/migration.service.ts",
-      "line": 11
+      "line": 12
     },
     {
       "type": "DEAD_EXPORT",
       "name": "MigrationService",
       "kind": "class",
       "file": "src/services/migration.service.ts",
-      "line": 24
+      "line": 25
     },
     {
       "type": "DEAD_EXPORT",
       "name": "MAX_MEMORY_NOTIFICATION_LOGS",
       "kind": "variable",
       "file": "src/services/notification-delivery.service.ts",
-      "line": 57
+      "line": 58
     },
     {
       "type": "DEAD_EXPORT",
       "name": "ACTIVE_APPOINTMENT_WINDOW_BEFORE_HOURS",
       "kind": "variable",
       "file": "src/services/patient-lifecycle.service.ts",
-      "line": 29
+      "line": 30
     },
     {
       "type": "DEAD_EXPORT",
       "name": "ACTIVE_APPOINTMENT_WINDOW_AFTER_HOURS",
       "kind": "variable",
       "file": "src/services/patient-lifecycle.service.ts",
-      "line": 30
+      "line": 31
     },
     {
       "type": "DEAD_EXPORT",
@@ -609,28 +595,28 @@
       "name": "CapacityExceededError",
       "kind": "class",
       "file": "src/services/reservation-core.service.ts",
-      "line": 104
+      "line": 105
     },
     {
       "type": "DEAD_EXPORT",
       "name": "MissingBookingDateError",
       "kind": "class",
       "file": "src/services/reservation-core.service.ts",
-      "line": 121
+      "line": 122
     },
     {
       "type": "DEAD_EXPORT",
       "name": "runWithAdvisoryLock",
       "kind": "function",
       "file": "src/services/reservation-core.service.ts",
-      "line": 276
+      "line": 279
     },
     {
       "type": "DEAD_EXPORT",
       "name": "ReservationCoreService",
       "kind": "class",
       "file": "src/services/reservation-core.service.ts",
-      "line": 780
+      "line": 786
     },
     {
       "type": "DEAD_EXPORT",
@@ -651,14 +637,14 @@
       "name": "SharelocReminderService",
       "kind": "class",
       "file": "src/services/shareloc-reminder.service.ts",
-      "line": 36
+      "line": 37
     },
     {
       "type": "DEAD_EXPORT",
       "name": "resolveLocation",
       "kind": "function",
       "file": "src/services/sheets/row-formatter.ts",
-      "line": 107
+      "line": 110
     },
     {
       "type": "DEAD_EXPORT",
@@ -714,77 +700,70 @@
       "name": "StaffPreVisitBriefService",
       "kind": "class",
       "file": "src/services/staff-notification-previsit.service.ts",
-      "line": 14
-    },
-    {
-      "type": "DEAD_EXPORT",
-      "name": "estimateTravelDurationMinutes",
-      "kind": "function",
-      "file": "src/services/staff-reservation.service.ts",
-      "line": 413
+      "line": 15
     },
     {
       "type": "DEAD_EXPORT",
       "name": "DEFAULT_RETENTION_POLICY",
       "kind": "variable",
       "file": "src/services/staff-retention.service.ts",
-      "line": 39
+      "line": 40
     },
     {
       "type": "DEAD_EXPORT",
       "name": "GEOFENCE_STALLED_SEC",
       "kind": "variable",
       "file": "src/services/staff-trip-tracking.service.ts",
-      "line": 62
+      "line": 87
     },
     {
       "type": "DEAD_EXPORT",
       "name": "GEOFENCE_MIN_DIST_M",
       "kind": "variable",
       "file": "src/services/staff-trip-tracking.service.ts",
-      "line": 63
+      "line": 88
     },
     {
       "type": "DEAD_EXPORT",
       "name": "GEOFENCE_MAX_DIST_M",
       "kind": "variable",
       "file": "src/services/staff-trip-tracking.service.ts",
-      "line": 64
+      "line": 89
     },
     {
       "type": "DEAD_EXPORT",
       "name": "GPS_LOW_ACCURACY_M",
       "kind": "variable",
       "file": "src/services/staff-trip-tracking.service.ts",
-      "line": 66
+      "line": 91
     },
     {
       "type": "DEAD_EXPORT",
       "name": "GPS_ACCURACY_MAX_M",
       "kind": "variable",
       "file": "src/services/staff-trip-tracking.service.ts",
-      "line": 80
+      "line": 105
     },
     {
       "type": "DEAD_EXPORT",
       "name": "SERVICES_FILE",
       "kind": "variable",
       "file": "src/services/treatment-catalog.service.ts",
-      "line": 91
+      "line": 89
     },
     {
       "type": "DEAD_EXPORT",
       "name": "loadServices",
       "kind": "function",
       "file": "src/services/treatment-catalog.service.ts",
-      "line": 952
+      "line": 950
     },
     {
       "type": "DEAD_EXPORT",
       "name": "saveServices",
       "kind": "function",
       "file": "src/services/treatment-catalog.service.ts",
-      "line": 981
+      "line": 979
     },
     {
       "type": "DEAD_EXPORT",
@@ -812,28 +791,28 @@
       "name": "WabaTenantService",
       "kind": "class",
       "file": "src/services/waba-tenant.service.ts",
-      "line": 16
+      "line": 17
     },
     {
       "type": "DEAD_EXPORT",
       "name": "WAHA_STATUS_WITHOUT_QR",
       "kind": "variable",
       "file": "src/services/whatsapp-provider.service.ts",
-      "line": 19
+      "line": 42
     },
     {
       "type": "DEAD_EXPORT",
       "name": "SYSTEM_LABEL_NAMES",
       "kind": "variable",
       "file": "src/utils/customer-bypass.ts",
-      "line": 6
+      "line": 7
     },
     {
       "type": "DEAD_EXPORT",
       "name": "KvUnavailableError",
       "kind": "class",
       "file": "src/utils/distributed-kv.ts",
-      "line": 155
+      "line": 157
     },
     {
       "type": "DEAD_EXPORT",
@@ -924,21 +903,14 @@
       "name": "redactPiiText",
       "kind": "function",
       "file": "src/utils/llm-execution-logger.ts",
-      "line": 92
+      "line": 93
     },
     {
       "type": "DEAD_EXPORT",
       "name": "normalizeCustomerInput",
       "kind": "function",
       "file": "src/utils/llm-execution-logger.ts",
-      "line": 345
-    },
-    {
-      "type": "DEAD_EXPORT",
-      "name": "cleanOldLogFiles",
-      "kind": "function",
-      "file": "src/utils/log-buffer.ts",
-      "line": 262
+      "line": 332
     },
     {
       "type": "DEAD_EXPORT",
@@ -959,21 +931,21 @@
       "name": "maskAddress",
       "kind": "function",
       "file": "src/utils/pii-masker.ts",
-      "line": 450
+      "line": 457
     },
     {
       "type": "DEAD_EXPORT",
       "name": "getTenantFormHeadersAsync",
       "kind": "function",
       "file": "src/utils/reservation-text-parser.ts",
-      "line": 132
+      "line": 133
     },
     {
       "type": "DEAD_EXPORT",
       "name": "preprocessReservationText",
       "kind": "function",
       "file": "src/utils/reservation-text-parser.ts",
-      "line": 244
+      "line": 243
     },
     {
       "type": "DEAD_EXPORT",
@@ -1092,28 +1064,28 @@
       "name": "NIFAS_MAX_AGE_MONTHS",
       "kind": "variable",
       "file": "src/v3/state/goal-tracker.ts",
-      "line": 52
+      "line": 53
     },
     {
       "type": "DEAD_EXPORT",
       "name": "TODDLER_MAX_AGE_MONTHS",
       "kind": "variable",
       "file": "src/v3/state/goal-tracker.ts",
-      "line": 53
+      "line": 54
     },
     {
       "type": "DEAD_EXPORT",
       "name": "__getMemorySessionsMap",
       "kind": "function",
       "file": "src/v3/state/goal-tracker.ts",
-      "line": 89
+      "line": 90
     },
     {
       "type": "DEAD_EXPORT",
       "name": "__getMemorySessionTimestampsMap",
       "kind": "function",
       "file": "src/v3/state/goal-tracker.ts",
-      "line": 92
+      "line": 93
     },
     {
       "type": "DEAD_EXPORT",
@@ -1127,7 +1099,7 @@
       "name": "POSTPARTUM_MAX_CHILD_AGE_MONTHS",
       "kind": "variable",
       "file": "src/v3/tools/save-reservation.tool.ts",
-      "line": 174
+      "line": 175
     },
     {
       "type": "DEAD_EXPORT",

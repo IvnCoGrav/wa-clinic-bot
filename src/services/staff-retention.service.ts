@@ -13,6 +13,7 @@ import {
   addDays,
   subtractMonths,
 } from '../domain/staff-retention';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface RetentionPolicyModel {
   id?: string;
@@ -303,8 +304,8 @@ export class StaffRetentionService {
           });
         }
       }
-    } catch {
-      // Offline fallback: tidak ada previous snapshot
+    } catch (_scErr2) {
+      logBestEffortError('staff_retention.staffRetentionSnapshot_findMany', _scErr2);
     }
 
     const items: StaffRetentionReportItem[] = [];
@@ -695,8 +696,8 @@ export class StaffRetentionService {
       for (const cust of customers) {
         customerMap.set(cust.id, { name: cust.name ?? '', phone: cust.phone ?? '' });
       }
-    } catch {
-      // Offline fallback
+    } catch (_scErr2) {
+      logBestEffortError('staff_retention.customer_findMany', _scErr2);
     }
 
     return filteredCohort.map((c) => {

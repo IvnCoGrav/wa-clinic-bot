@@ -7,10 +7,8 @@ import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { hasBypassLabel } from '../utils/customer-bypass';
 import { tenantScopedRow } from '../utils/tenant-scope';
 import { activeReservationWhere, isActiveReservation } from '../domain/reservation-status';
-import {
-  resolveLocationAdequacy,
-  extractStaffVerifiedCoords,
-} from '../domain/location-adequacy';
+import { buildLiveChatLocationOverrides } from './live-chat.serializer';
+import { logBestEffortError } from '../utils/safe-catch';
 
 const memoryConversations = new Map<string, any>();
 
@@ -52,28 +50,6 @@ export function getLastCustomerActivityMs(conversation: any): number {
 }
 
 export function buildConversationUpdatedPayload(conversation: any) {
-  const customer = conversation?.customer || {};
-  const prefs = (customer as any)?.preferences || {};
-  const savedAddresses = Array.isArray(prefs.saved_addresses) ? prefs.saved_addresses : [];
-  const primaryAddress = savedAddresses.find((a: any) => a?.isPrimary) || savedAddresses[0] || null;
-  const adequacy = resolveLocationAdequacy({
-    columnSource: (customer as any)?.location_source ?? null,
-    preferenceSource: prefs.location_source ?? prefs.source ?? null,
-    primaryAddressSource: primaryAddress?.locationSource ?? null,
-    shareLocationSent: Boolean((customer as any)?.share_location_sent),
-    lat: (customer as any)?.lat ?? null,
-    lng: (customer as any)?.lng ?? null,
-    staffVerified: Boolean(
-      prefs.location_updated_by_staff_id ||
-        prefs.location_updated_by_staff_name ||
-        prefs.location_accuracy_m != null
-    ),
-    staffVerifiedCoords: extractStaffVerifiedCoords(prefs),
-    housePhotoUrl: prefs.house_photo_url || null,
-    purchaseCount: (customer as any)?.reservations?.length ?? 0,
-    hasVisitedAddress: Boolean(primaryAddress?.lastUsedAt),
-    hasCompleteAddress: Boolean(primaryAddress?.address || (customer as any)?.kelurahan),
-  });
   return {
     conversationId: conversation.id,
     currentState: conversation.current_state,
@@ -86,23 +62,18 @@ export function buildConversationUpdatedPayload(conversation: any) {
     isPinned: !!conversation.is_pinned,
     pinnedAt: conversation.pinned_at ?? null,
     isManualUnread: !!conversation.is_manual_unread,
-    isSandboxTest: Boolean(conversation.customer?.is_sandbox_test),
     // Pulse alert SLA: status frustrasi disiarkan dalam SATU bentuk payload
     // standar agar frontend tidak perlu event/shape kedua.
     isFrustrated: !!conversation.is_frustrated,
     frustratedAt: conversation.frustrated_at ?? null,
     frustratedReason: conversation.frustrated_reason ?? null,
-    locationSource: (conversation.customer as any)?.location_source ?? null,
-    effectiveLocationSource: adequacy.source,
-    locationAdequacy: adequacy.reason,
-    sharelocNeeded: adequacy.needsShareloc,
-    shareLocationSent: Boolean((conversation.customer as any)?.share_location_sent),
-    pinFromCustomerAt: (conversation.customer as any)?.preferences?.pin_from_customer_at || null,
-    pinFromStaffAt: (conversation.customer as any)?.preferences?.pin_from_staff_at || null,
-    sharelocRequestedAt:
-      (conversation as any)?.session_data?.shareloc_requested_at ??
-      (conversation.customer as any)?.preferences?.share_location_requested_at ??
-      null,
+    // Lokasi/sandbox hanya ikut bila relasi `customer` benar-benar dimuat.
+    // Baris hasil mutasi tidak membawanya; default kosong dulu menimpa badge
+    // yang benar di dashboard lain (anti-fabrikasi).
+    ...buildLiveChatLocationOverrides(
+      conversation,
+      conversation.customer?.reservations?.length ?? 0
+    ),
   };
 }
 
@@ -173,28 +144,64 @@ export class ConversationService {
 
   /**
    * Sematkan / lepas sematan percakapan (Pin/Unpin).
+   *
+   * Kontrak: target state WAJIB eksplisit (bukan toggle implisit). Dua admin
+   * yang menekan bersamaan dengan target berbeda tidak boleh saling menebak
+   * dari hasil baca-then-write (TOCTOU).
    */
-  public async togglePinConversation(conversationId: string, tenantId: string, isPinned?: boolean): Promise<any> {
+  public async togglePinConversation(
+    conversationId: string,
+    tenantId: string,
+    isPinned: boolean
+  ): Promise<any> {
+    if (typeof isPinned !== 'boolean') {
+      throw new TypeError('togglePinConversation: isPinned wajib boolean eksplisit');
+    }
     const current = await this.getConversationById(conversationId, tenantId);
-    const nextPinned = typeof isPinned === 'boolean' ? isPinned : !current?.is_pinned;
-    const now = nextPinned ? new Date() : null;
+    const now = isPinned ? new Date() : null;
 
     try {
       const updated = await this.updateConversationScoped(conversationId, tenantId, {
-        is_pinned: nextPinned,
+        is_pinned: isPinned,
         pinned_at: now,
       });
       if (!updated) return null;
       setMemoryConversation(conversationId, updated);
       return updated;
     } catch (error) {
+      // Fallback memory dicatat, tetapi route wajib memverifikasi persistensi
+      // sebelum mengklaim "tersimpan" (lihat isConversationPinStatePersisted).
       if (current) {
-        current.is_pinned = nextPinned;
+        current.is_pinned = isPinned;
         current.pinned_at = now;
         setMemoryConversation(conversationId, current);
         return current;
       }
       return null;
+    }
+  }
+
+  /**
+   * Status sematan + kesehatan baca DB dalam SATU panggilan.
+   *
+   * Route pin memakainya untuk dua hal yang tidak boleh ditebak dari memory
+   * fallback: (a) membedakan "tidak ada" vs "DB tidak terjangkau", (b)
+   * memverifikasi persistensi sebelum menyiarkan SSE (paritas T-01). Route
+   * dilarang mengakses Prisma langsung (architecture gate).
+   */
+  public async getPinStatus(
+    conversationId: string,
+    tenantId: string
+  ): Promise<{ reachable: boolean; exists: boolean; isPinned: boolean }> {
+    try {
+      const row = await prisma.conversation.findFirst({
+        where: { id: conversationId, tenant_id: tenantId },
+        select: { is_pinned: true },
+      });
+      if (!row) return { reachable: true, exists: false, isPinned: false };
+      return { reachable: true, exists: true, isPinned: row.is_pinned === true };
+    } catch {
+      return { reachable: false, exists: false, isPinned: false };
     }
   }
 
@@ -438,8 +445,8 @@ export class ConversationService {
                   ? (r: any) => !r.assigned_staff_id
                   : (r: any) => r.assigned_staff_id === staffId;
             if (res.some((r: any) => isActiveReservation(r) && matchesStaff(r))) next.push(c);
-          } catch {
-            // Data customer tak tersedia → fail-closed (jangan tampilkan reservasi palsu).
+          } catch (_scErr3) {
+            logBestEffortError('conversation.best_effort', _scErr3);
           }
         }
         working = next;
@@ -490,7 +497,7 @@ export class ConversationService {
               if (msgs.some((m: any) => wordRegex.test(m.content || ''))) {
                 matched = true;
               }
-            } catch {}
+            } catch (_scErr3) { logBestEffortError('conversation.best_effort', _scErr3); }
           }
 
           if (matched) next.push(c);
@@ -573,7 +580,7 @@ export class ConversationService {
             url: `/admin/live-chat?conversationId=${conversation.id}`,
             tag: `autorelease-warn-${conversation.id}`,
           })
-        ).catch(() => {});
+        ).catch((_scErr1) => logBestEffortError('conversation.web_push', _scErr1));
       }
       if (hoursEarly < MANUAL_LEASE_HOURS) {
         console.log(`[AUTO-RELEASE SEWA] Conversation ${conversation.id} manual ${hoursEarly.toFixed(1)}h <12h — belum release.`);
@@ -701,7 +708,7 @@ export class ConversationService {
         tenantId,
         payload: buildConversationUpdatedPayload(conversation),
       })
-      .catch(() => {});
+      .catch((_scErr1) => logBestEffortError('conversation.livechat_hub', _scErr1));
   }
 
   /**
@@ -794,7 +801,7 @@ export class ConversationService {
           url: `/admin/live-chat?conversationId=${conversation.id}`,
           tag: `escalation-${conversation.id}`,
         });
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('conversation.web_push', _scErr2); }
     }
 
     return await this.updateConversationState(
@@ -942,7 +949,7 @@ export class ConversationService {
           await customerService.setLabelFlags(cust.phone, { isHoldLabeled: false }, tenantId);
         }
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('conversation.customer_findUnique', _scErr2); }
     return restoredState;
   }
 
@@ -995,7 +1002,7 @@ export class ConversationService {
 
     // 2. Sinkronisasi repository seam & in-memory caches
     const { customerService } = await import('./customer.service');
-    await customerService.clearPendingLocation(customerId, tenantId).catch(() => {});
+    await customerService.clearPendingLocation(customerId, tenantId).catch((_scErr1) => logBestEffortError('conversation.best_effort', _scErr1));
 
     await this.updateConversationState(
       conversationId,
@@ -1008,7 +1015,7 @@ export class ConversationService {
     ).catch((err) => {
       console.warn('[RESET CONVERSATION] Gagal updateConversationState:', err?.message);
     });
-    await this.updateLastDiscussedTreatment(conversationId, tenantId, null as any).catch(() => {});
+    await this.updateLastDiscussedTreatment(conversationId, tenantId, null as any).catch((_scErr1) => logBestEffortError('conversation.best_effort', _scErr1));
 
     // 3. Pembersihan sesi episodik GoalTracker V3
     try {

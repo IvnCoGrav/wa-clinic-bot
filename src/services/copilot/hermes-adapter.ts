@@ -15,6 +15,7 @@
  */
 
 import { extractBalancedJson } from '../../utils/json-extract';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export const HERMES_ASK_PATH = '/ask';
 export const DEFAULT_HERMES_BASE_URL = 'http://hermes-agent:9119';
@@ -165,8 +166,8 @@ async function requestOpenaiText(
   if (data?.usage) {
     try {
       opts.onUsage?.(data.usage);
-    } catch {
-      /* akuntansi best-effort */
+    } catch (_scErr2) {
+      logBestEffortError('hermes_adapter.best_effort', _scErr2);
     }
   }
   const content = data?.choices?.[0]?.message?.content;

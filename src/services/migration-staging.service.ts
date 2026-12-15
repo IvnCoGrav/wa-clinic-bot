@@ -1,4 +1,5 @@
 import { prisma } from '../db/client';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * migration-staging.service.ts — Akses data staging migrasi/FAQ (tenant-scoped).
@@ -123,7 +124,7 @@ export async function listLegacyStaging(params: LegacyStagingListParams): Promis
       const sum = c.reservations.reduce((acc, r) => acc + (r.purchase_value || 0), 0);
       ltvMap.set(c.phone, sum);
     }
-  } catch (_) {}
+  } catch (_) { logBestEffortError('migration_staging.customer_findMany', _); }
 
   let enrichedItems = rawItems.map((item) => {
     const json: any = item.extractedReservationJson;

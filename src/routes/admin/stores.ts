@@ -138,7 +138,7 @@ export function pruneLoginAttempts(
 const loginAttemptsCleanupTimer: NodeJS.Timeout = setInterval(() => {
   try {
     pruneLoginAttempts();
-  } catch (_) {}
+  } catch (_) { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }
 }, LOGIN_ATTEMPTS_CLEANUP_INTERVAL_MS);
 if ((loginAttemptsCleanupTimer as any)?.unref) (loginAttemptsCleanupTimer as any).unref();
 

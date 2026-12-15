@@ -120,6 +120,7 @@ export const SUPER_ADMIN_ONLY_MODULE_PATHS: readonly string[] = [
 export const BASELINE_STAFF_API_SCOPES: readonly DerivedApiScope[] = [
   { apiPrefix: '/api/admin/roles', methods: 'GET' },
   { apiPrefix: '/api/admin/health', methods: 'GET' },
+  { apiPrefix: '/api/admin/client-errors', methods: 'POST' },
   { apiPrefix: '/api/admin/push/public-key', methods: 'GET' },
   { apiPrefix: '/api/admin/push/subscribe', methods: 'POST' },
   { apiPrefix: '/api/admin/push/unsubscribe', methods: 'POST' },

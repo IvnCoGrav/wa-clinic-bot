@@ -68,12 +68,14 @@ describe('WabaGatewayDriver', () => {
       expect(callBody.template.language.code).toBe('id');
     });
 
-    it('should handle 131047 error (template not approved)', async () => {
+    it('should handle 131047 error (template not approved) as content rejection (not rate limit)', async () => {
       mockPostError(131047, 'Template not approved');
       const result = await driver.sendTemplateMessage('628123', 'bad_template', 'id', []);
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe('131047');
-      expect(result.error?.isRateLimit).toBe(true);
+      // 131047 = content/template rejection, bukan rate limit (koreksi kontrak fase 1).
+      expect(result.error?.isRateLimit).toBe(false);
+      expect((result.error as any)?.kind).toBe('CONTENT_REJECTED');
     });
   });
 

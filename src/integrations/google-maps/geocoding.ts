@@ -9,6 +9,7 @@ import { escapeRegex, getGazetteerData, resolvePrefixMatches, findNearestSubdist
 import { normalizeToponymAbbreviations, extractCityScope } from '../../utils/toponym-normalizer';
 import { integrationGuard, type IntegrationGuard } from '../../services/integration-guard.service';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
+import { logBestEffortError } from '../../utils/safe-catch';
 dotenv.config();
 
 interface AddressComponent {
@@ -58,7 +59,7 @@ export function hasResolvableSpecificity(text: string | null | undefined): boole
         if (getStringSimilarity(t, kel) >= 0.80) return true;
       }
     }
-  } catch { /* fallback: tidak ada bukti spesifik → false */ }
+  } catch { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
   return false;
 }
 
@@ -406,7 +407,7 @@ export class GeocodingService {
         kecamatanMap.set(kecKey, existing);
       }
     } catch (e) {
-      // ignore — fallback ke list statis
+      // safe-catch-ok: pure in-memory parse/matching fallback
     }
 
     const cleanNorm = cleanText.replace(/\s+/g, '');
@@ -447,7 +448,7 @@ export class GeocodingService {
         if (kelKey.length < 5) return false;
         return querySpansSpaceless.some((s) => isTypoAtMostOne(s, kelKey));
       });
-    } catch (_) {}
+    } catch (_) { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
 
     // Cek apakah cleanText/lowerNorm mencocoki nama kecamatan luas di database (termasuk fuzzy typo)
     let matchedKecSubdistricts: any[] | null = null;
@@ -597,7 +598,7 @@ export class GeocodingService {
                   };
                 }
               }
-            } catch (_) {}
+            } catch (_) { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
           }
         }
 
@@ -1054,7 +1055,7 @@ export class GeocodingService {
           }
         }
       } catch (_) {
-        // Fallback to local gazetteer
+        logBestEffortError('geocoding.best_effort', _);
       }
     }
 
@@ -1075,7 +1076,7 @@ export class GeocodingService {
           isEstimatedCentroid: true,
         };
       }
-    } catch {}
+    } catch { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
     // Di luar coverage: koordinat murni tanpa nama — isPrecise false (kontrak tipe)
     return {
       isPrecise: false,
@@ -1223,8 +1224,8 @@ OUTPUT JSON:
             startedAt,
             error: err,
           });
-        } catch {
-          // Fire-and-forget
+        } catch (_scErr4) {
+          logBestEffortError('geocoding.best_effort', _scErr4);
         }
         throw err;
       }
@@ -1240,8 +1241,8 @@ OUTPUT JSON:
           startedAt,
           usage: responseData?.usage,
         });
-      } catch {
-        // Fire-and-forget
+      } catch (_scErr3) {
+        logBestEffortError('geocoding.best_effort', _scErr3);
       }
 
       let content = responseData?.choices?.[0]?.message?.content?.trim();

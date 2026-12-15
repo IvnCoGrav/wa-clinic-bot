@@ -1,5 +1,6 @@
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from './tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Konfigurasi jendela akses chat per-jadwal untuk terapis (data-driven, tenant-aware).
@@ -61,8 +62,8 @@ export async function getStaffChatWindowConfig(
         closeHoursAfter: sanitizeHours(override.closeHoursAfter, resolved.closeHoursAfter),
       };
     }
-  } catch {
-    // DB offline / schema lag -> fallback ke default deterministik
+  } catch (_scErr2) {
+    logBestEffortError('staff_chat_window_config.best_effort', _scErr2);
   }
 
   configCache.set(tenantId, { config: resolved, expiresAt: Date.now() + CACHE_TTL_MS });

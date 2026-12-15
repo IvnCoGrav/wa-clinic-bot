@@ -1,6 +1,7 @@
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { type GpsCandidate, pickGpsTier } from '../domain/gps-tier';
 import { distanceMeters, hasValidCoords, SAME_PLACE_TOLERANCE_M } from '../domain/location-adequacy';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export type { GpsCandidate };
 export { pickGpsTier };
@@ -213,7 +214,7 @@ export class LocationIngestService {
           targetId: customer?.id,
           payload: { error: msg, lat, lng, phone: customer?.phone, phase },
           tenantId,
-        } as any).catch(() => {});
+        } as any).catch((_scErr3) => logBestEffortError('location_ingest.audit_log', _scErr3));
       } catch (auditErr: any) {
         console.warn('[LOCATION_INGEST_FAILED] audit persisten gagal:', auditErr?.message);
       }

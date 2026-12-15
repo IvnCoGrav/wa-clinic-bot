@@ -11,6 +11,7 @@ import { maskPhoneWithTenantSuffix } from '../utils/pii-masker';
 import { normalizePhoneToE164 } from '../utils/phone-normalizer';
 import { sanitizeCustomUserData } from './capi-user-data-contract';
 import { buildServerEventId } from './capi-event-id';
+import { logBestEffortError } from '../utils/safe-catch';
 import {
   DEFAULT_CAPI_MATCHING_GEO,
   buildDeterministicPurchaseEventId,
@@ -262,8 +263,8 @@ export async function getTenantEchoPatterns(tenantId?: string): Promise<string[]
           if (snippet) patterns.push(snippet);
         }
       }
-    } catch {
-      // ClinicPolicy optional / offline fallback
+    } catch (_scErr3) {
+      logBestEffortError('capi.clinicPolicy_findMany', _scErr3);
     }
 
     return Array.from(new Set(patterns.filter(Boolean)));
@@ -552,7 +553,9 @@ export class CapiService {
             orderBy: [{ matchedAt: 'desc' }, { createdAt: 'desc' }],
           });
         }
-      } catch {}
+      } catch (err) {
+        logBestEffortError('capi.lookup_adclick', err, { tenantId, eventName: params.eventName, eventId: params.eventId });
+      }
     }
 
     const isPaid = !!effectiveAdClick;
@@ -571,7 +574,9 @@ export class CapiService {
     if (tenantId) {
       try {
         tenantRecord = await prisma.tenant.findUnique({ where: { id: tenantId } });
-      } catch {}
+      } catch (err) {
+        logBestEffortError('capi.lookup_tenant', err, { tenantId, eventId: params.eventId });
+      }
     }
     const tenantSettings = (tenantRecord?.settings as any) || {};
     const matchingGeo = normalizeCapiMatchingGeo(tenantSettings.capiMatchingGeo);
@@ -609,7 +614,9 @@ export class CapiService {
               rawName = pr.reservation.name;
             }
           }
-        } catch {}
+        } catch (err) {
+          logBestEffortError('capi.lookup_reservation_name', err, { tenantId, reservationId: params.reservationId });
+        }
       }
 
       if (rawName) {
@@ -702,8 +709,8 @@ export class CapiService {
                 reservationKota = pr.reservation.kota || '';
               }
             }
-          } catch {
-            // DB offline / reservasi tidak ada — tetap coba data customer.
+          } catch (_scErr4) {
+            logBestEffortError('capi.reservation_findFirst', _scErr4);
           }
 
           const gazInput = {
@@ -726,13 +733,15 @@ export class CapiService {
                     gazetteerZip,
                     tenantId || fullCustomer?.tenant_id || DEFAULT_TENANT_ID
                   );
-                } catch {}
+                } catch (err) {
+                  logBestEffortError('capi.enrich_zipcode', err, { tenantId, eventId: params.eventId });
+                }
               })();
             }
             console.log(`[CAPI] zp enriched via Gazetteer: ${gazetteerZip} (kec=${gazInput.kecamatan || '-'}, text="${gazInput.text.slice(0, 40)}")`);
           }
         } catch (e) {
-          // gazetteer resolver unavailable — silent
+          logBestEffortError('capi.reservation_findFirst', e);
         }
       }
       if (rawZip) {
@@ -774,7 +783,7 @@ export class CapiService {
         if (effectiveAdClick?.landingUrl) {
           host = new URL(effectiveAdClick.landingUrl).hostname;
         }
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
 
       builder.processRequest(
         host,
@@ -863,7 +872,7 @@ export class CapiService {
         try {
           const parsedDomain = new URL(tenantDomain.startsWith('http') ? tenantDomain : `https://${tenantDomain}`);
           eventSourceUrl = `${parsedDomain.origin}${parsedDomain.pathname && parsedDomain.pathname !== '/' ? parsedDomain.pathname : '/'}`;
-        } catch {}
+        } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       }
 
       // 3b. Business Messaging envelope (Meta CTWA spec):
@@ -942,7 +951,7 @@ export class CapiService {
             try {
               const ts = new Date(anchorRaw as any).getTime();
               if (!Number.isNaN(ts)) purchaseAnchorSec = Math.floor(ts / 1000);
-            } catch {}
+            } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
           }
         }
       }
@@ -952,7 +961,7 @@ export class CapiService {
         try {
           const ts = new Date(mqlTriggeredAt).getTime();
           if (!Number.isNaN(ts)) leadAnchorSec = Math.floor(ts / 1000);
-        } catch {}
+        } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       }
 
       eventData.event_id = buildServerEventId({

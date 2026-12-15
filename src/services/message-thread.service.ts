@@ -11,6 +11,7 @@
 import { prisma } from '../db/client';
 import { decodeMessageCursor, encodeMessageCursor } from '../utils/message-cursor';
 import { memoryMessages } from './message-memory.store';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface MessageThreadPage {
   messages: any[];
@@ -159,7 +160,7 @@ class MessageThreadService {
           };
         }
       } catch (_) {
-        // Fallback memory di bawah bila DB offline
+        logBestEffortError('message_thread.message_findFirst', _);
       }
 
       // Memory fallback untuk focus-window (DB offline / target hanya di memori)

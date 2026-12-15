@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface WebPushPayload {
   title: string;
@@ -222,8 +223,8 @@ export class WebPushService {
       if (list && list.length > 0) {
         return list;
       }
-    } catch {
-      // DB offline fallback ke memory
+    } catch (_scErr2) {
+      logBestEffortError('web_push.pushSubscription_findMany', _scErr2);
     }
 
     const memoryList: StoredSubscription[] = [];
@@ -344,8 +345,8 @@ export class WebPushService {
       if (list && list.length > 0) {
         subscriptions = list;
       }
-    } catch {
-      // DB offline fallback ke memory
+    } catch (_scErr2) {
+      logBestEffortError('web_push.pushSubscription_findMany', _scErr2);
     }
 
     if (subscriptions.length === 0) {
@@ -430,7 +431,7 @@ export class WebPushService {
       try {
         const dbSub = await prisma.pushSubscription.findUnique({ where: { endpoint } });
         if (dbSub) targetSub = dbSub;
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('web_push.pushSubscription_findUnique', _scErr2); }
     }
 
     if (!targetSub) return false;

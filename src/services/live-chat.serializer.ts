@@ -6,6 +6,7 @@ import {
 import { resolveReservationPaymentEvaluation } from '../domain/payment-expected';
 import { computeIsAwaitingReply } from './livechat-reply-state';
 import { resolveLocationAdequacy, extractStaffVerifiedCoords } from '../domain/location-adequacy';
+import type { LocationAdequacyReason, LocationSourceKind } from '../domain/location-adequacy';
 import type { StaffOwnershipView } from './staff-ownership.service';
 import type { LiveChatConversationItem } from './live-chat.types';
 
@@ -27,6 +28,85 @@ function detectTrafficSource(adClick: any, isLegacy: boolean): 'meta' | 'legacy'
     return 'meta';
   }
   return isLegacy ? 'legacy' : null;
+}
+
+/**
+ * Field lokasi/sandbox yang diproyeksikan ke UI staf.
+ */
+export interface LiveChatLocationFields {
+  isSandboxTest: boolean;
+  locationSource: string | null;
+  effectiveLocationSource: LocationSourceKind | 'unknown';
+  locationAdequacy: LocationAdequacyReason;
+  sharelocNeeded: boolean;
+  shareLocationSent: boolean;
+  pinFromCustomerAt: string | null;
+  pinFromStaffAt: string | null;
+  sharelocRequestedAt: string | null;
+}
+
+/**
+ * Proyeksi lokasi + sandbox untuk satu baris percakapan.
+ *
+ * Seam tunggal agar payload SSE dan DTO LiveChat tidak pernah menghitung
+ * sumber lokasi dengan cara berbeda (kolom, preferences, dan kartu alamat
+ * primer bisa saling bertentangan — audit C-001/C-002).
+ */
+export function buildLiveChatLocationFields(c: any, purchaseCount = 0): LiveChatLocationFields {
+  const customer = c?.customer || {};
+  const prefs = customer.preferences || {};
+  const savedAddresses = Array.isArray(prefs.saved_addresses) ? prefs.saved_addresses : [];
+  const primaryAddress = savedAddresses.find((a: any) => a?.isPrimary) || savedAddresses[0] || null;
+
+  const adequacy = resolveLocationAdequacy({
+    columnSource: customer.location_source ?? null,
+    preferenceSource: prefs.location_source ?? prefs.source ?? null,
+    primaryAddressSource: primaryAddress?.locationSource ?? null,
+    shareLocationSent: Boolean(customer.share_location_sent),
+    lat: customer.lat ?? null,
+    lng: customer.lng ?? null,
+    staffVerified: Boolean(
+      prefs.location_updated_by_staff_id ||
+        prefs.location_updated_by_staff_name ||
+        prefs.location_accuracy_m != null
+    ),
+    staffVerifiedCoords: extractStaffVerifiedCoords(prefs),
+    housePhotoUrl: prefs.house_photo_url || null,
+    purchaseCount: purchaseCount ?? customer.reservations?.length ?? 0,
+    hasVisitedAddress: Boolean(primaryAddress?.lastUsedAt),
+    hasCompleteAddress: Boolean(primaryAddress?.address || customer.kelurahan),
+  });
+
+  return {
+    isSandboxTest: !!customer.is_sandbox_test,
+    locationSource: customer.location_source || null,
+    effectiveLocationSource: adequacy.source,
+    locationAdequacy: adequacy.reason,
+    sharelocNeeded: adequacy.needsShareloc,
+    shareLocationSent: Boolean(customer.share_location_sent),
+    pinFromCustomerAt: prefs.pin_from_customer_at || null,
+    pinFromStaffAt: prefs.pin_from_staff_at || null,
+    sharelocRequestedAt:
+      c?.session_data?.shareloc_requested_at ||
+      prefs.share_location_requested_at ||
+      null,
+  };
+}
+
+/**
+ * Versi bergerbang untuk payload mutasi (SSE).
+ *
+ * Baris hasil mutasi (`updateMany` + `findFirst`, `repository.updateState`)
+ * TIDAK membawa relasi `customer`. Default kosong di sini dulu menimpa badge
+ * yang sudah benar di dashboard lain (`sharelocNeeded:true` palsu,
+ * `isSandboxTest:false` palsu). Bila relasi tidak ada, field-nya tidak dikirim
+ * sama sekali — merge klien hanya menimpa saat nilai `!== undefined`.
+ */
+export function buildLiveChatLocationOverrides(
+  c: any,
+  purchaseCount = 0
+): Partial<LiveChatLocationFields> {
+  return c?.customer ? buildLiveChatLocationFields(c, purchaseCount) : {};
 }
 
 export function serializeLiveChatConversation(
@@ -140,32 +220,9 @@ export function serializeLiveChatConversation(
   const activeConfirmedReservation = formatReservationItem(activeConfirmed);
   const activePendingReservation = formatReservationItem(activePending);
 
-  // Sumber kebenaran tunggal lokasi (audit C-001/C-002): kolom, preferences,
-  // dan kartu alamat primer bisa berbeda. Jangan biarkan badge membaca kolom
-  // basi saja.
-  const prefs = (c.customer as any)?.preferences || {};
-  const savedAddresses = Array.isArray(prefs.saved_addresses) ? prefs.saved_addresses : [];
-  const primaryAddress =
-    savedAddresses.find((a: any) => a?.isPrimary) || savedAddresses[0] || null;
   const purchaseCount = stats?.purchaseCount ?? (c.customer?.reservations?.length || 0);
-  const adequacy = resolveLocationAdequacy({
-    columnSource: (c.customer as any)?.location_source ?? null,
-    preferenceSource: prefs.location_source ?? prefs.source ?? null,
-    primaryAddressSource: primaryAddress?.locationSource ?? null,
-    shareLocationSent: Boolean((c.customer as any)?.share_location_sent),
-    lat: (c.customer as any)?.lat ?? null,
-    lng: (c.customer as any)?.lng ?? null,
-    staffVerified: Boolean(
-      prefs.location_updated_by_staff_id ||
-        prefs.location_updated_by_staff_name ||
-        prefs.location_accuracy_m != null
-    ),
-    staffVerifiedCoords: extractStaffVerifiedCoords(prefs),
-    housePhotoUrl: prefs.house_photo_url || null,
-    purchaseCount,
-    hasVisitedAddress: Boolean(primaryAddress?.lastUsedAt),
-    hasCompleteAddress: Boolean(primaryAddress?.address || (c.customer as any)?.kelurahan),
-  });
+  // Proyeksi lokasi/sandbox memakai seam yang sama dengan payload SSE.
+  const locationFields = buildLiveChatLocationFields(c, purchaseCount);
 
   return {
     conversationId: c.id,
@@ -187,7 +244,6 @@ export function serializeLiveChatConversation(
     isMql: !!c.customer?.is_mql,
     mqlBubbleCount: c.customer?.mql_bubble_count || 0,
     mqlTriggeredAt: c.customer?.mql_triggered_at || null,
-    isSandboxTest: !!c.customer?.is_sandbox_test,
     trafficSource: detectTrafficSource(c.customer?.adClick, !!c.customer?.is_legacy_source),
     purchaseCount,
     ltv: stats?.ltv || 0,
@@ -208,17 +264,7 @@ export function serializeLiveChatConversation(
     activeConfirmedReservation,
     activePendingReservation,
     matchedMessage: (c as any).matchedMessage || null,
-    locationSource: (c.customer as any)?.location_source || null,
-    effectiveLocationSource: adequacy.source,
-    locationAdequacy: adequacy.reason,
-    sharelocNeeded: adequacy.needsShareloc,
-    shareLocationSent: Boolean((c.customer as any)?.share_location_sent),
-    pinFromCustomerAt: (c.customer as any)?.preferences?.pin_from_customer_at || null,
-    pinFromStaffAt: (c.customer as any)?.preferences?.pin_from_staff_at || null,
-    sharelocRequestedAt:
-      (c as any)?.session_data?.shareloc_requested_at ||
-      (c.customer as any)?.preferences?.share_location_requested_at ||
-      null,
+    ...locationFields,
     staffOwnership,
   };
 }

@@ -1,31 +1,31 @@
 {
   "version": 1,
-  "generatedFromCommit": "9b60a1d4",
+  "generatedFromCommit": "13f5339d",
   "maxLines": 1500,
   "files": [
     {
       "file": "src/services/customer.service.ts",
-      "lines": 3324
+      "lines": 3059
     },
     {
       "file": "src/services/staff-reservation.service.ts",
-      "lines": 3119
+      "lines": 2846
     },
     {
       "file": "src/services/treatment-catalog.service.ts",
-      "lines": 2536
-    },
-    {
-      "file": "src/services/copilot/copilot-tools.ts",
-      "lines": 1795
+      "lines": 2534
     },
     {
       "file": "src/integrations/waha/client.ts",
-      "lines": 1767
+      "lines": 1804
+    },
+    {
+      "file": "src/services/copilot/copilot-tools.ts",
+      "lines": 1790
     },
     {
       "file": "src/routes/webhook.route.ts",
-      "lines": 1624
+      "lines": 1588
     }
   ]
 }

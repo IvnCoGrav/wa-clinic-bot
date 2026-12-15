@@ -4,6 +4,7 @@ import { telegramService } from '../services/telegram.service';
 import { parsePositiveInt } from '../utils/env-numeric';
 import { safeCompare } from '../utils/auth';
 import dotenv from 'dotenv';
+import { logBestEffortError } from '../utils/safe-catch';
 dotenv.config();
 
 export async function telegramWebhookRoutes(fastify: FastifyInstance) {
@@ -361,7 +362,7 @@ _Ketik \`/help\` untuk melihat perintah konfigurasi topik._`,
         if (totalTick > 0) {
           cpuPercent = Math.max(0, Math.min(100, Math.round(((totalTick - totalIdle) / totalTick) * 100)));
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('telegram_webhook.best_effort', _); }
 
       // 4. Memory Metrics (Total OS RAM + Node.js Process)
       const totalRamBytes = os.totalmem();

@@ -119,6 +119,8 @@ export const Settings: React.FC = () => {
   const [savingProvider, setSavingProvider] = useState(false);
   const [providerTab, setProviderTab] = useState<'WAHA' | 'WABA'>('WAHA');
   const [wahaOutboundCutoff, setWahaOutboundCutoff] = useState(false);
+  const [syncPinToWhatsApp, setSyncPinToWhatsApp] = useState(false);
+  const [togglingSyncPin, setTogglingSyncPin] = useState(false);
   const [togglingCutoff, setTogglingCutoff] = useState(false);
 
   // Fitur 1: Konek WhatsApp via QR (Admin UI)
@@ -516,6 +518,7 @@ export const Settings: React.FC = () => {
         setWahaStatus(d.wahaStatus || 'UNKNOWN');
         setWahaSessionId(d.wahaSessionId || 'default');
         setWahaOutboundCutoff(Boolean(d.wahaOutboundCutoff));
+        setSyncPinToWhatsApp(Boolean(d.syncPinToWhatsApp));
         setWabaConfigured(!!d.waba?.configured);
         setWabaPhoneNumberId(d.waba?.phoneNumberId || '');
         setWabaBusinessAccountId(d.waba?.businessAccountId || '');
@@ -524,6 +527,34 @@ export const Settings: React.FC = () => {
       }
     } catch (err) {
       console.warn('Failed to load WhatsApp provider config:', err);
+    }
+  };
+
+  const handleToggleSyncPin = async (newVal: boolean) => {
+    const isConfirm = await confirm({
+      title: newVal ? 'Sinkronkan Pin ke WhatsApp?' : 'Matikan Sinkronisasi Pin?',
+      message: newVal
+        ? 'Pin percakapan di dashboard akan ikut disematkan di aplikasi WhatsApp (App State). Mutasi App State pernah memicu logout perangkat (device_removed) — aktifkan hanya untuk nomor yang siap di-scan ulang QR bila terjadi masalah.'
+        : 'Pin percakapan kembali hanya berlaku di dashboard. Pin yang sudah terpasang di WhatsApp tidak diubah.',
+      confirmText: newVal ? 'Ya, Aktifkan' : 'Ya, Matikan',
+      danger: newVal,
+    });
+    if (!isConfirm) return;
+
+    setTogglingSyncPin(true);
+    try {
+      const res = await apiRequest('/api/admin/whatsapp-provider', {
+        method: 'PATCH',
+        body: JSON.stringify({ sync_pin_to_whatsapp: newVal }),
+      });
+      if (res && res.success) {
+        setSyncPinToWhatsApp(Boolean(res.data?.syncPinToWhatsApp ?? newVal));
+        toast(newVal ? 'Sinkronisasi pin ke WhatsApp aktif.' : 'Sinkronisasi pin dimatikan (pin internal saja).', 'success');
+      }
+    } catch (err: any) {
+      toast(`Gagal mengubah sinkronisasi pin: ${err.message}`, 'error');
+    } finally {
+      setTogglingSyncPin(false);
     }
   };
 
@@ -672,10 +703,24 @@ export const Settings: React.FC = () => {
         setQrData(null);
         if (d.status) setWahaStatus(d.status);
       }
-      toast('Koneksi WAHA berhasil diputuskan (Disconnected).', 'success');
+      // GERBANG JUJUR: WAHA yang masih melaporkan session aktif tidak boleh
+      // diumumkan "berhasil diputuskan" — toast sukses palsu inilah yang dulu
+      // membuat badge kembali hijau tanpa penjelasan.
+      if (d?.disconnected === false) {
+        toast(d.message || 'Koneksi WAHA masih tersambung. Coba lagi.', 'error');
+        await loadQr();
+        return;
+      }
+      if (d?.verified === false) {
+        toast(d.message || 'Perintah putus dikirim, status akhir belum terverifikasi.', 'info');
+      } else {
+        toast('Koneksi WAHA berhasil diputuskan (Disconnected).', 'success');
+      }
       await loadQr();
     } catch (err: any) {
       toast(`Gagal memutuskan koneksi WAHA: ${err.message}`, 'error');
+      // Respons gagal tetap bisa mengubah state server — muat ulang kebenarannya.
+      await loadQr();
     } finally {
       setDisconnectingSession(false);
     }
@@ -905,6 +950,9 @@ export const Settings: React.FC = () => {
             wahaOutboundCutoff={wahaOutboundCutoff}
             togglingCutoff={togglingCutoff}
             handleToggleOutboundCutoff={handleToggleOutboundCutoff}
+            syncPinToWhatsApp={syncPinToWhatsApp}
+            togglingSyncPin={togglingSyncPin}
+            handleToggleSyncPin={handleToggleSyncPin}
             qrData={qrData}
             qrStatus={qrStatus}
             qrMessage={qrMessage}

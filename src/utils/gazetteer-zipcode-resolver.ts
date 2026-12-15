@@ -59,7 +59,7 @@ function loadGazetteer(): GazetteerRow[] {
   try {
     const data = getGazetteerData() as GazetteerRow[];
     if (data && data.length > 0) return data as unknown as GazetteerRow[];
-  } catch (_) {}
+  } catch (_) { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   return [];
 }
 

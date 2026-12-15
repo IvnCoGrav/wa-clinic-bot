@@ -7,6 +7,9 @@ import {
   type HumanizerBubbleConfig,
 } from '../config/humanizer-bubble.config';
 import dotenv from 'dotenv';
+import { logBestEffortError } from '../utils/safe-catch';
+import type { NormalizedSendFailure } from '../integrations/whatsapp/send-failure';
+import { classifySendFailure } from '../integrations/whatsapp/send-failure';
 dotenv.config();
 
 export interface HumanReplyParams {
@@ -29,6 +32,7 @@ export interface HumanReplyResult {
   error?: string;
   /** ID WhatsApp resmi bubble terakhir (untuk ACK delivered/read & reaksi). */
   messageId?: string;
+  failure?: NormalizedSendFailure;
 }
 
 /** Pemisah label↔nilai yang selalu aktif; tambahan per tenant via DB settings. */
@@ -440,7 +444,7 @@ export class TypingService {
       for (const bubbleContent of bubbles) {
         messageService.registerInFlightBotOutbound(chatId, bubbleContent, effectiveTenantId);
       }
-    } catch (_) {}
+    } catch (_) { logBestEffortError('typing.best_effort', _); }
 
     try {
       // Step 1: Send Seen & Reading Delay
@@ -451,7 +455,7 @@ export class TypingService {
 
       if (isEnabled) {
         if (incomingMessageId) {
-          await doSendSeen(chatId, incomingMessageId).catch(() => {});
+          await doSendSeen(chatId, incomingMessageId).catch((_scErr2) => logBestEffortError('typing.best_effort', _scErr2));
         }
 
         if (incomingText) {
@@ -473,7 +477,7 @@ export class TypingService {
         if (shouldAbort && (await shouldAbort())) {
           console.log(`[TYPING ABORT] Human takeover detected for ${chatId} before bubble ${i + 1}. Aborting reply.`);
           if (!typingStopped) {
-            doStopTyping(chatId).catch(() => {});
+            doStopTyping(chatId).catch((_scErr2) => logBestEffortError('typing.best_effort', _scErr2));
             typingStopped = true;
           }
           return { success: false, bubblesSent, error: 'ABORTED_BY_HUMAN_HANDLING' };
@@ -494,7 +498,7 @@ export class TypingService {
           await measure(`TYPING_DELAY_BUBBLE_${i + 1}`, () => this.sleep(adjustedMs));
 
           // Stop typing secara non-blocking (fire-and-forget) agar tidak menunda pengiriman sendText
-          doStopTyping(chatId).catch(() => {});
+          doStopTyping(chatId).catch((_scErr2) => logBestEffortError('typing.best_effort', _scErr2));
           typingStopped = true; // Status typing di-stop secara normal
         }
 
@@ -502,7 +506,7 @@ export class TypingService {
         if (shouldAbort && (await shouldAbort())) {
           console.log(`[TYPING ABORT] Human takeover detected for ${chatId} right after typing delay of bubble ${i + 1}. Aborting sendText.`);
           if (!typingStopped) {
-            doStopTyping(chatId).catch(() => {});
+            doStopTyping(chatId).catch((_scErr2) => logBestEffortError('typing.best_effort', _scErr2));
             typingStopped = true;
           }
           return { success: false, bubblesSent, error: 'ABORTED_BY_HUMAN_HANDLING' };
@@ -520,28 +524,67 @@ export class TypingService {
             outboundAttemptId = await outboundLedger.begin({
               tenantId: effectiveTenantId, turnId, bubbleIndex: i, content: bubbleContent, provider,
             });
-          } catch {}
+          } catch (_scErr3) { logBestEffortError('typing.best_effort', _scErr3); }
         }
 
         let sentSuccess = false;
         let sentMessageId: string | undefined = undefined;
+        let lastFailure: NormalizedSendFailure | undefined;
         if (resolvedTransport) {
           const transportRes: any = await resolvedTransport.sendText(chatId, bubbleContent);
           sentSuccess = typeof transportRes === 'boolean' ? transportRes : !!transportRes?.success;
           sentMessageId = transportRes?.messageId;
+          if (!sentSuccess) {
+            const err = transportRes?.error;
+            if (err) {
+              lastFailure = classifySendFailure({
+                provider: ((err as any).provider || provider || 'WAHA') as 'WAHA' | 'WABA',
+                code: (err as any).code,
+                message: (err as any).message,
+                httpStatus: (err as any).httpStatus,
+                isRateLimit: (err as any).isRateLimit,
+              });
+              // Pertahankan kind/httpStatus dari driver bila sudah terklasifikasi.
+              if ((err as any).kind) {
+                lastFailure = {
+                  ...lastFailure,
+                  kind: (err as any).kind,
+                  retryable: (err as any).kind === 'PROVIDER_DOWN' || (err as any).kind === 'RATE_LIMIT',
+                  httpStatus: (err as any).httpStatus ?? lastFailure.httpStatus,
+                  code: (err as any).code ?? lastFailure.code,
+                  message: (err as any).message ?? lastFailure.message,
+                };
+              }
+            }
+          }
         } else if (typeof (this.client as any).sendTextDetailed === 'function') {
           const detailed = await (this.client as any).sendTextDetailed(chatId, bubbleContent);
           sentSuccess = !!detailed?.success;
           sentMessageId = detailed?.messageId;
+          if (!sentSuccess) {
+            lastFailure = classifySendFailure({
+              provider: (provider as 'WAHA' | 'WABA') || 'WAHA',
+              code: 'WAHA_SEND_TEXT',
+              message: detailed?.error || 'sendText failed',
+              httpStatus: (detailed as any)?.status,
+            });
+          }
         } else {
           sentSuccess = await this.client.sendText(chatId, bubbleContent);
+          if (!sentSuccess) {
+            lastFailure = classifySendFailure({
+              provider: (provider as 'WAHA' | 'WABA') || 'WAHA',
+              code: 'WAHA_SEND_TEXT',
+              message: 'sendText failed',
+            });
+          }
         }
 
         if (sentSuccess && sentMessageId) {
           try {
             const { messageService } = await import('./message.service');
             messageService.registerKnownBotMessageId(sentMessageId, effectiveTenantId);
-          } catch {}
+          } catch (_scErr3) { logBestEffortError('typing.best_effort', _scErr3); }
         }
 
         if (!sentSuccess) {
@@ -550,9 +593,10 @@ export class TypingService {
             try {
               const { outboundLedger } = await import('./outbound-ledger.service');
               await outboundLedger.markFailed(outboundAttemptId, `sendText failed bubble ${i + 1}`);
-            } catch {}
+            } catch (_scErr3) { logBestEffortError('typing.best_effort', _scErr3); }
           }
-          throw new Error(`WAHA sendText failed on bubble ${i + 1} of ${bubbles.length}`);
+          const err = new Error(`WAHA sendText failed on bubble ${i + 1} of ${bubbles.length}`);
+          throw Object.assign(err, { sendFailure: lastFailure });
         }
         if (sentMessageId) {
           lastMessageId = sentMessageId;
@@ -561,14 +605,14 @@ export class TypingService {
           try {
             const { messageService } = await import('./message.service');
             messageService.registerKnownBotMessageId(sentMessageId, effectiveTenantId);
-          } catch {}
+          } catch (_scErr3) { logBestEffortError('typing.best_effort', _scErr3); }
         }
         // Stage 5: tandai SENT + provider message id.
         if (outboundAttemptId) {
           try {
             const { outboundLedger } = await import('./outbound-ledger.service');
             await outboundLedger.markSent(outboundAttemptId, sentMessageId);
-          } catch {}
+          } catch (_scErr3) { logBestEffortError('typing.best_effort', _scErr3); }
         }
 
         const previewText = bubbleContent.slice(0, 45).replace(/\n/g, ' ');
@@ -591,7 +635,7 @@ export class TypingService {
       return { success: true, bubblesSent, messageId: lastMessageId };
     } catch (error: any) {
       const errMsg = error?.message || 'Unknown error during human reply simulation';
-      return { success: false, bubblesSent, error: errMsg, messageId: lastMessageId };
+      return { success: false, bubblesSent, error: errMsg, messageId: lastMessageId, failure: (error as any)?.sendFailure };
     } finally {
       // Catatan: inFlightBotOutbounds dibiarkan kedaluwarsa secara otomatis sesuai TTL (default 45 detik)
       // di messageService. Ini mencegah race condition di mana webhook echo WAHA untuk bubble terakhir

@@ -16,6 +16,7 @@ import {
 } from '../../config/delay-watchdog-config';
 import { clearFinancialTargetsCache } from '../../config/financial-targets';
 import { staffDepartureWatchdogService } from '../../services/staff-departure-watchdog.service';
+import { logRouteError } from '../shared/route-error-logger';
 
 /**
  * Cfg-011 — endpoint baca/tulis setelan tenant yang sebelumnya hanya punya
@@ -132,6 +133,7 @@ export async function settingsTenantRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, recipientCount: result.recipientCount });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-tenant.test');
         return reply.status(500).send({
           success: false,
           error: `Gagal menjalankan tes: ${err?.message || err}`,

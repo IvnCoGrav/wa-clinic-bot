@@ -30,6 +30,14 @@ import {
   FOLLOWUP_TYPE_PRIORITY,
 } from './follow-up-lifecycle.service';
 import { isRepeatSchemeEligible } from '../config/followup-scheduling';
+import { logBestEffortError } from '../utils/safe-catch';
+import { WhatsappProviderHealthService } from './whatsapp-provider-health.service';
+import { classifySendFailure, type NormalizedSendFailure } from '../integrations/whatsapp/send-failure';
+
+export interface FollowUpSendOutcome {
+  sent: boolean;
+  failure?: NormalizedSendFailure;
+}
 
 const FOLLOWUP_BATCH_LIMIT = parsePositiveInt(process.env.FOLLOWUP_BATCH_LIMIT, 20);
 const FOLLOWUP_THROTTLE_BASE_MS = parsePositiveInt(process.env.FOLLOWUP_THROTTLE_BASE_MS, 1500);
@@ -118,7 +126,10 @@ export class FollowUpEngineService {
   public async retryFollowUp(id: string, tenantId: string = DEFAULT_TENANT_ID): Promise<boolean> {
     const res = await prisma.followUp.updateMany({
       where: { id, tenant_id: tenantId, status: 'FAILED' },
-      data: { status: 'QUEUED', processing_claimed_at: null, cancel_reason: null },
+      data: {
+        status: 'QUEUED', processing_claimed_at: null, cancel_reason: null,
+        next_retry_at: null, attempts: 0, last_error_code: null, last_error_class: null, last_attempt_at: null,
+      },
     });
     if (res.count > 0) {
       console.log(`[FollowUp Engine] Retried follow-up #${id} (FAILED → QUEUED).`);
@@ -172,14 +183,56 @@ export class FollowUpEngineService {
     }
   }
 
+  // Penyebaran backlog saat provider pulih (probe tick): idempoten & best-effort,
+  // tidak pernah melempar ke pemanggil; dedupe 60 menit via lastRecoveryAt.
+  private async runProviderRecoveryReschedule(
+    tenantId: string,
+    providerType: 'WAHA' | 'WABA',
+    now: Date,
+    opts: { excludeIds?: string[] } = {},
+  ): Promise<{ rescheduled: number; days: number }> {
+    try {
+      const health = new WhatsappProviderHealthService();
+      const snap = await health.snapshot(tenantId, providerType);
+      const dedupeMs = parsePositiveInt(process.env.FOLLOWUP_RECOVERY_DEDUPE_MINUTES, 60) * 60 * 1000;
+      if (snap.lastRecoveryAt && now.getTime() - new Date(snap.lastRecoveryAt).getTime() < dedupeMs) {
+        return { rescheduled: 0, days: 0 };
+      }
+
+      const { getFollowUpMaxPerDay } = await import('../config/followup-quota');
+      const { getFollowUpHolidayConfig } = await import('./tenant-settings.store');
+      const { followUpService } = await import('./follow-up.service');
+      const maxPerDay = await getFollowUpMaxPerDay(tenantId);
+      const holidayCfg = await getFollowUpHolidayConfig(tenantId);
+      const { CANCEL_REASON: cancelReason } = await import('./follow-up-lifecycle.service');
+
+      const res = await followUpService.rescheduleOverdueFollowUps(tenantId, {
+        maxPerDay,
+        staleCapDays: holidayCfg.staleCapDays,
+        staleCancelReason: cancelReason.PROVIDER_STALE,
+        excludeIds: opts.excludeIds,
+        source: 'provider_recovery',
+      });
+      console.log(JSON.stringify({
+        event: 'FOLLOWUP_RECOVERY_RESCHEDULED', tenantId, provider: providerType,
+        rescheduled: res.rescheduledCount, days: res.daysCount,
+        staleCancelled: res.staleCancelledCount, timestamp: now.toISOString(),
+      }));
+      return { rescheduled: res.rescheduledCount, days: res.daysCount };
+    } catch (err) {
+      logBestEffortError('follow_up_engine.provider_recovery_reschedule', err);
+      return { rescheduled: 0, days: 0 };
+    }
+  }
+
   /**
    * Memproses seluruh follow-up yang jatuh tempo (scheduled_at <= NOW()).
    */
   public async processDueFollowUps(
     tenantId: string = DEFAULT_TENANT_ID,
-    executorFn?: (fu: any, tenantId: string) => Promise<boolean>
+    executorFn?: (fu: any, tenantId: string) => Promise<boolean | FollowUpSendOutcome>
   ): Promise<number> {
-    const execute = executorFn || this.executeFollowUp.bind(this);
+    const execute = executorFn || this.executeFollowUpDetailed.bind(this);
     const { whatsappProviderService } = await import('./whatsapp-provider.service');
     const isCutOff = await whatsappProviderService.isOutboundCutOff(tenantId);
     if (isCutOff) {
@@ -190,6 +243,19 @@ export class FollowUpEngineService {
     const { getFollowUpHolidayConfig } = await import('./tenant-settings.store');
     const { resolveFollowUpHolidayState } = await import('../config/followup-scheduling');
     const now = new Date();
+    {
+      const { getFollowUpPauseConfig } = await import('./tenant-settings.store');
+      const { resolveFollowUpPauseState } = await import('../config/followup-scheduling');
+      const pauseState = resolveFollowUpPauseState(await getFollowUpPauseConfig(tenantId));
+      if (pauseState.paused) {
+        console.log(JSON.stringify({
+          event: 'FOLLOWUP_DELIVERY_PAUSED_SKIP', tenantId,
+          reason: pauseState.reason, pausedAt: pauseState.pausedAt,
+          timestamp: now.toISOString(),
+        }));
+        return 0;
+      }
+    }
     const holidayConfig = await getFollowUpHolidayConfig(tenantId);
     const holidayState = resolveFollowUpHolidayState(holidayConfig, now);
 
@@ -211,11 +277,70 @@ export class FollowUpEngineService {
       return 0;
     }
 
+    // Gerbang health provider dipanggil SETELAH mode libur & jam kerja agar
+    // lease probe tidak terbakar di luar 09:00–17:00 WIB / saat klinik libur.
+    const guardEnabled = (process.env.FOLLOWUP_PROVIDER_GUARD_ENABLED ?? 'true') !== 'false';
+    const providerHealth = new WhatsappProviderHealthService();
+    let providerType: 'WAHA' | 'WABA' = 'WAHA';
+    let isProbeTick = false;
+    if (guardEnabled) {
+      providerType = (await resolveGatewayForTenant(tenantId)).providerType as 'WAHA' | 'WABA';
+      if (providerType === 'WAHA') {
+        const { whatsappProviderService } = await import('./whatsapp-provider.service');
+        const sessionStatus = await whatsappProviderService.getSessionStatusForTenant(tenantId);
+        if (sessionStatus && sessionStatus !== 'WORKING') {
+          const sessionFailure = classifySendFailure({
+            provider: 'WAHA',
+            code: `WAHA_SESSION_${sessionStatus}`,
+            message: `WAHA session not WORKING: ${sessionStatus}`,
+          });
+          await providerHealth.recordFailure(tenantId, providerType, sessionFailure);
+          console.log(JSON.stringify({
+            event: 'FOLLOWUP_PROVIDER_SESSION_NOT_WORKING', tenantId,
+            provider: providerType, sessionStatus, timestamp: now.toISOString(),
+          }));
+          return 0;
+        }
+      }
+      const permission = await providerHealth.acquireSendPermission(tenantId, providerType, now);
+      if (permission === 'BLOCKED') {
+        const snap = await providerHealth.snapshot(tenantId, providerType);
+        console.log(JSON.stringify({ event: 'FOLLOWUP_PROVIDER_SUSPENDED_SKIP', tenantId, provider: providerType, probeAllowedAt: snap.probeAllowedAt, consecutiveFailures: snap.consecutiveFailures, timestamp: now.toISOString() }));
+        return 0;
+      }
+      isProbeTick = permission === 'PROBE';
+    }
+
     const targetStatuses = process.env.AUTO_FOLLOWUP_ENABLED === 'true'
       ? ['QUEUED', 'PENDING']
       : ['QUEUED'];
 
     try {
+
+      // Urutan kritis: kandidat probe diambil SEBELUM reschedule recovery dan
+      // SEBELUM sweep EXPIRED_PENDING, agar backlog tersebar duluan dan probe tetap jatuh tempo.
+      if (isProbeTick) {
+        let probeCandidateId: string | null = null;
+        try {
+          const candidate = await prisma.followUp.findFirst({
+            where: {
+              tenant_id: tenantId,
+              type: { notIn: ['REMINDER_H1', 'REVIEW_H1_BABY', 'REVIEW_H1_MOMS'] },
+              status: { in: targetStatuses as any },
+              scheduled_at: { lte: now },
+              customer: buildNonBypassCustomerWhere() as any,
+            },
+            orderBy: [{ scheduled_at: 'asc' }, { created_at: 'asc' }],
+            select: { id: true },
+          });
+          probeCandidateId = candidate?.id ?? null;
+        } catch {
+          probeCandidateId = null;
+        }
+        await this.runProviderRecoveryReschedule(tenantId, providerType, now, {
+          excludeIds: probeCandidateId ? [probeCandidateId] : undefined,
+        });
+      }
 
       try {
         const nowWib = new Date(now.getTime() + 7 * 60 * 60 * 1000);
@@ -274,6 +399,7 @@ export class FollowUpEngineService {
           type: { notIn: ['REMINDER_H1', 'REVIEW_H1_BABY', 'REVIEW_H1_MOMS'] },
           status: { in: targetStatuses as any },
           scheduled_at: { lte: now },
+          OR: [{ next_retry_at: null }, { next_retry_at: { lte: now } }],
           customer: buildNonBypassCustomerWhere() as any,
         },
         include: {
@@ -304,7 +430,7 @@ export class FollowUpEngineService {
           },
         },
         orderBy: [{ scheduled_at: 'asc' }, { created_at: 'asc' }],
-        take: batchLimit,
+        take: isProbeTick ? 1 : batchLimit,
       });
 
       const dueFollowUps = (rawDueFollowUps || []).sort((a, b) => {
@@ -338,11 +464,30 @@ export class FollowUpEngineService {
                 scheduled_at: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
               },
             })
-            .catch(() => {});
+            .catch((_scErr2) => logBestEffortError('follow_up_engine.db_undefined', _scErr2));
           continue;
         }
 
-        if (fu.scheduled_at && (now.getTime() - new Date(fu.scheduled_at).getTime() > 48 * 60 * 60 * 1000)) {
+        const retryMaxAgeDays = parsePositiveInt(process.env.FOLLOWUP_RETRY_MAX_AGE_DAYS, 14);
+        if (
+          fu.next_retry_at &&
+          fu.scheduled_at &&
+          now.getTime() - new Date(fu.scheduled_at).getTime() > retryMaxAgeDays * 24 * 60 * 60 * 1000
+        ) {
+          console.log(`[FollowUp Worker] FollowUp #${fu.id} is CANCELLED (retry-wait > ${retryMaxAgeDays} hari).`);
+          await prisma.followUp.update({
+            where: { id: fu.id },
+            data: {
+              status: 'CANCELLED',
+              cancel_reason: CANCEL_REASON.PROVIDER_STALE,
+              processing_claimed_at: null,
+              next_retry_at: null,
+            },
+          });
+          continue;
+        }
+
+        if (fu.scheduled_at && !fu.next_retry_at && (now.getTime() - new Date(fu.scheduled_at).getTime() > 48 * 60 * 60 * 1000)) {
           console.log(`[FollowUp Worker] FollowUp #${fu.id} is SKIPPED (Overdue > 48h).`);
           await prisma.followUp.update({
             where: { id: fu.id },
@@ -396,13 +541,34 @@ export class FollowUpEngineService {
               where: { id: fu.id },
               data: { scheduled_at: finalDate },
             });
-          } catch (_) {}
+          } catch (_) { logBestEffortError('follow_up_engine.followUp_update', _); }
           console.log(`[FollowUp Worker] FollowUp #${fu.id} postponed to ${finalDate.toISOString()} due to recent chat.`);
           continue;
         }
 
-        const success = await execute(fu, tenantId);
-        if (success) processed++;
+        const raw = await execute(fu, tenantId);
+        const outcome = typeof raw === 'boolean' ? { sent: raw } : raw;
+        if (outcome.sent) {
+          processed++;
+          if (guardEnabled) {
+            if (isProbeTick) {
+              const probe = await providerHealth.confirmProbe(tenantId, providerType);
+              if (probe.recovered) console.log(JSON.stringify({ event: 'FOLLOWUP_PROVIDER_RECOVERED', tenantId, provider: providerType }));
+            } else {
+              await providerHealth.recordSuccess(tenantId, providerType);
+            }
+          }
+          continue;
+        }
+        if (outcome.failure && guardEnabled && (outcome.failure.kind === 'PROVIDER_DOWN' || outcome.failure.kind === 'RATE_LIMIT')) {
+          if (isProbeTick) {
+            await providerHealth.rejectProbe(tenantId, providerType);
+          } else {
+            await providerHealth.recordFailure(tenantId, providerType, outcome.failure);
+          }
+          console.log(JSON.stringify({ event: 'FOLLOWUP_BATCH_ABORTED', tenantId, provider: providerType, kind: outcome.failure.kind, probeOrNormal: isProbeTick ? 'PROBE' : 'NORMAL', reason: 'provider/rate-limit failure — sisa batch dibiarkan utuh' }));
+          break;
+        }
       }
 
       return processed;
@@ -518,13 +684,15 @@ export class FollowUpEngineService {
   /**
    * Eksekusi satu unit pengiriman follow-up (dengan rolling template & status update)
    */
-  public async executeFollowUp(fu: any, tenantId: string = DEFAULT_TENANT_ID): Promise<boolean> {
+  public async executeFollowUpDetailed(fu: any, tenantId: string = DEFAULT_TENANT_ID): Promise<FollowUpSendOutcome> {
+    const guardEnabled = (process.env.FOLLOWUP_PROVIDER_GUARD_ENABLED ?? 'true') !== 'false';
+    let providerType: 'WAHA' | 'WABA' = 'WAHA';
     try {
       const { whatsappProviderService } = await import('./whatsapp-provider.service');
       const isCutOff = await whatsappProviderService.isOutboundCutOff(tenantId);
       if (isCutOff) {
         console.warn(`[FollowUp Engine] Cannot execute follow-up #${fu.id} because Outbound Cut-Off is ACTIVE.`);
-        return false;
+        return { sent: false };
       }
 
       {
@@ -547,7 +715,7 @@ export class FollowUpEngineService {
         }
         if (claim && claim.count === 0) {
           console.log(`[FollowUp Engine] FollowUp #${fu.id} sudah diklaim/diproses proses lain. Dilewati (anti dobel-kirim).`);
-          return false;
+          return { sent: false };
         }
       }
 
@@ -556,7 +724,7 @@ export class FollowUpEngineService {
           where: { id: fu.id },
           data: { status: 'FAILED', processing_claimed_at: null },
         });
-        return false;
+        return { sent: false };
       }
 
       {
@@ -567,8 +735,8 @@ export class FollowUpEngineService {
           await prisma.followUp.update({
             where: { id: fu.id },
             data: { status: 'SKIPPED', cancel_reason: CANCEL_REASON.BYPASS_LABEL, processing_claimed_at: null },
-          }).catch(() => {});
-          return false;
+          }).catch((_scErr2) => logBestEffortError('follow_up_engine.followUp_update', _scErr2));
+          return { sent: false };
         }
       }
 
@@ -579,7 +747,7 @@ export class FollowUpEngineService {
         fu._milestone = true;
       } else if (fu.type === 'NEXT_TREATMENT') {
         const postponed = await this.suppressPrematureNextTreatment(fu, tenantId);
-        if (postponed) return false;
+        if (postponed) return { sent: false };
         templateType = this.resolveNextTreatmentTemplateType(fu);
       } else if (fu.type === 'NO_PURCHASE') {
         try {
@@ -596,9 +764,9 @@ export class FollowUpEngineService {
               where: { id: fu.id },
               data: { status: 'CANCELLED', cancel_reason: CANCEL_REASON.HAS_ACTIVE_RESERVATION, processing_claimed_at: null },
             });
-            return false;
+            return { sent: false };
           }
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_engine.reservation_findFirst', _); }
 
         const isMomsNoPurchase = isMomsCategory(
           (fu as any).treatment_category ?? (fu as any).reservation?.treatment_category
@@ -630,8 +798,9 @@ export class FollowUpEngineService {
       }
 
       const gateway = await resolveGatewayForTenant(tenantId);
+      providerType = gateway.providerType as 'WAHA' | 'WABA';
       if (gateway.providerType === 'WABA') {
-        return this.executeFollowUpWaba(fu, templateType, cleanName || 'Bunda', tenantId, timeStr, babyName);
+        return this.executeFollowUpWabaDetailed(fu, templateType, cleanName || 'Bunda', tenantId, timeStr, babyName);
       }
 
       const normalizeFollowUpGreeting = (text: string): string =>
@@ -709,8 +878,8 @@ export class FollowUpEngineService {
               processing_claimed_at: null,
             },
           });
-        } catch (_) {}
-        return false;
+        } catch (_) { logBestEffortError('follow_up_engine.followUp_update', _); }
+        return { sent: false };
       }
 
       console.log(`[FollowUp Worker] Sending ${fu.type} Stage ${fu.stage} to ${fu.customer.phone} (${greetingName}, Baby: ${babyName})`);
@@ -728,9 +897,9 @@ export class FollowUpEngineService {
         });
         if (fresh === null || (fresh && !['PENDING', 'QUEUED'].includes(fresh.status as string))) {
           console.log(`[FollowUp Worker] FollowUp #${fu.id} berubah status (${fresh?.status}) saat menunggu. Abort.`);
-          return false;
+          return { sent: false };
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('follow_up_engine.followUp_findUnique', _); }
 
       const sendResult = await typingService.simulateHumanReply({
         chatId: fu.customer.phone,
@@ -742,24 +911,13 @@ export class FollowUpEngineService {
       if (!sendResult || (sendResult as any).success !== true) {
         const reason = (sendResult as any)?.error || 'simulateHumanReply returned success=false';
         console.error(`[FollowUp Worker] WAHA send failed for ${fu.id}: ${reason}`);
+        const failure: NormalizedSendFailure = (sendResult as any)?.failure ?? classifySendFailure({ provider: 'WAHA', code: 'WAHA_SEND_TEXT', message: reason, httpStatus: (sendResult as any)?.httpStatus ?? (sendResult as any)?.failure?.httpStatus });
         try {
-          await prisma.followUp.update({
-            where: { id: fu.id },
-            data: { status: 'FAILED', processing_claimed_at: null },
-          });
+          await this.applySendFailure(fu, failure, tenantId, { guardEnabled });
         } catch (dbErr: any) {
-          console.warn(`[FollowUp Worker] FollowUp FAILED status update warning:`, dbErr.message);
+          logBestEffortError('follow_up_engine.apply_send_failure', dbErr);
         }
-        try {
-          const { AlertService, AlertType, AlertSeverity } = await import('./alert.service');
-          await new AlertService().notifyAlert({
-            type: AlertType.FOLLOWUP_FAILED,
-            severity: AlertSeverity.WARNING,
-            message: `Follow-up WAHA gagal terkirim ke ${fu.customer?.phone} (type=${fu.type}).`,
-            metadata: { tenantId, followUpId: fu.id, type: fu.type, reason },
-          });
-        } catch {}
-        return false;
+        return { sent: false, failure };
       }
 
       try {
@@ -798,33 +956,109 @@ export class FollowUpEngineService {
           const bookingDate = fu.reservation?.booking_date || new Date();
           const category = fu.treatment_category ?? fu.reservation?.treatment_category ?? null;
           await followUpLifecycleService.createNextTreatmentFollowUps(fu.customer_id, bookingDate, tenantId, fu.reservation?.id, category);
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_engine.followup', _); }
       }
 
-      return true;
+      return { sent: true };
     } catch (err: any) {
       console.error(`[FollowUp Worker] Failed to send follow-up ${fu.id}:`, err.message);
+      const failure = classifySendFailure({ provider: providerType, message: err?.message, httpStatus: err?.response?.status });
       try {
-        await prisma.followUp.update({
-          where: { id: fu.id },
-          data: { status: 'FAILED', processing_claimed_at: null },
-        });
-      } catch (_) {}
-      return false;
+        await this.applySendFailure(fu, failure, tenantId, { guardEnabled });
+      } catch (_) { logBestEffortError('follow_up_engine.apply_send_failure', _); }
+      return { sent: false, failure };
     }
+  }
+
+  public async executeFollowUp(fu: any, tenantId: string = DEFAULT_TENANT_ID): Promise<boolean> {
+    return (await this.executeFollowUpDetailed(fu, tenantId)).sent;
+  }
+
+  private async applySendFailure(
+    fu: any,
+    failure: NormalizedSendFailure,
+    tenantId: string,
+    opts: { guardEnabled: boolean },
+  ): Promise<void> {
+    const nowTs = new Date();
+    const isRateLimit = failure.kind === 'RATE_LIMIT';
+    const currentAttempts = Number(fu.attempts) || 0;
+    const nextAttempt = isRateLimit ? currentAttempts : currentAttempts + 1;
+
+    if (!opts.guardEnabled) {
+      await prisma.followUp.update({ where: { id: fu.id }, data: {
+        status: 'FAILED', processing_claimed_at: null, attempts: currentAttempts + 1,
+        last_error_code: failure.code, last_error_class: failure.kind, last_attempt_at: nowTs,
+      }});
+      await this.notifyFollowUpFailed(fu, tenantId, failure);
+      return;
+    }
+
+    const maxAttempts = parsePositiveInt(process.env.FOLLOWUP_MAX_ATTEMPTS, 3);
+    if (failure.kind === 'CUTOFF') {
+      // Cut-off admin aktif → jangan ubah status/attempts; lepas klaim saja
+      // agar item bisa dikirim lagi setelah cut-off dimatikan.
+      await prisma.followUp.update({ where: { id: fu.id }, data: { processing_claimed_at: null } });
+      return;
+    }
+    if (failure.kind === 'RECIPIENT_INVALID') {
+      await prisma.followUp.update({ where: { id: fu.id }, data: {
+        status: 'SKIPPED', cancel_reason: CANCEL_REASON.RECIPIENT_INVALID,
+        processing_claimed_at: null, attempts: nextAttempt,
+        last_error_code: failure.code, last_error_class: failure.kind, last_attempt_at: nowTs,
+      }});
+      return;
+    }
+    if (failure.retryable && (isRateLimit || nextAttempt < maxAttempts)) {
+      const baseMin = failure.kind === 'RATE_LIMIT'
+        ? parsePositiveInt(process.env.FOLLOWUP_RATE_LIMIT_BACKOFF_MINUTES, 60)
+        : parsePositiveInt(process.env.FOLLOWUP_RETRY_BACKOFF_MINUTES, 15);
+      // Rate-limit: attempts tidak naik (lihat S-4), jadi eksponensial berbasis
+      // attempts tidak akan pernah maju; pakai basis tetap ter-cap 240 mnt agar
+      // jeda antar-coba stabil dan tidak menyusut/menumpuk tanpa batas.
+      const backoffMs = failure.kind === 'RATE_LIMIT'
+        ? Math.min(baseMin, 240) * 60 * 1000
+        : Math.min(baseMin * Math.pow(2, nextAttempt - 1), 240) * 60 * 1000;
+      const nextRetryAt = new Date(Date.now() + backoffMs);
+      await prisma.followUp.update({ where: { id: fu.id }, data: {
+        status: 'QUEUED', processing_claimed_at: null, attempts: nextAttempt,
+        next_retry_at: nextRetryAt, last_error_code: failure.code,
+        last_error_class: failure.kind, last_attempt_at: nowTs,
+      }});
+      console.log(JSON.stringify({ event: 'FOLLOWUP_RETRY_SCHEDULED', tenantId, followUpId: fu.id, kind: failure.kind, code: failure.code, attempt: nextAttempt, nextRetryAt: nextRetryAt.toISOString() }));
+      return;
+    }
+    await prisma.followUp.update({ where: { id: fu.id }, data: {
+      status: 'FAILED', processing_claimed_at: null, attempts: nextAttempt,
+      last_error_code: failure.code, last_error_class: failure.kind, last_attempt_at: nowTs,
+    }});
+    await this.notifyFollowUpFailed(fu, tenantId, failure);
+  }
+
+  private async notifyFollowUpFailed(fu: any, tenantId: string, failure: NormalizedSendFailure): Promise<void> {
+    try {
+      const { AlertService, AlertType, AlertSeverity } = await import('./alert.service');
+      await new AlertService().notifyAlert({
+        type: AlertType.FOLLOWUP_FAILED,
+        severity: AlertSeverity.WARNING,
+        message: `Follow-up WAHA gagal terkirim ke ${fu.customer?.phone} (type=${fu.type}).`,
+        metadata: { tenantId, followUpId: fu.id, type: fu.type, reason: failure.message || failure.code, code: failure.code, kind: failure.kind },
+      });
+    } catch (_scErr3) { logBestEffortError('follow_up_engine.best_effort', _scErr3); }
   }
 
   /**
    * Cabang WABA: kirim follow-up via HSM template (patuh regulasi Meta).
    */
-  public async executeFollowUpWaba(
+  public async executeFollowUpWabaDetailed(
     fu: any,
     templateType: FollowUpTemplateType,
     name: string,
     tenantId: string,
     timeStr?: string,
     babyName?: string
-  ): Promise<boolean> {
+  ): Promise<FollowUpSendOutcome> {
+    const guardEnabled = (process.env.FOLLOWUP_PROVIDER_GUARD_ENABLED ?? 'true') !== 'false';
     try {
       const gateway = await resolveGatewayForTenant(tenantId);
       const variant = fu.variant ? Math.min(3, Math.max(1, fu.variant)) : getRollingVariant(fu.customer_id || fu.customer?.id || '', fu.scheduled_at);
@@ -838,7 +1072,7 @@ export class FollowUpEngineService {
           data: { status: 'SKIPPED', cancel_reason: CANCEL_REASON.WABA_TEMPLATE_NOT_APPROVED, processing_claimed_at: null },
         });
         this.notifyTemplateNotApproved(tenantId, templateType, mapping.status);
-        return false;
+        return { sent: false };
       }
 
       if (mapping.category === 'MARKETING') {
@@ -849,7 +1083,7 @@ export class FollowUpEngineService {
             where: { id: fu.id },
             data: { status: 'SKIPPED', cancel_reason: CANCEL_REASON.WABA_NO_MARKETING_CONSENT, processing_claimed_at: null },
           });
-          return false;
+          return { sent: false };
         }
       }
 
@@ -893,7 +1127,7 @@ export class FollowUpEngineService {
             });
             renderedContent = text;
           }
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('follow_up_engine.followUpTemplate_findFirst', _scErr3); }
 
         try {
           const { conversationService } = await import('./conversation.service');
@@ -910,31 +1144,42 @@ export class FollowUpEngineService {
               senderName: 'Bot (Follow-Up WABA)',
             });
           }
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_engine.best_effort', _); }
 
         await prisma.followUp.update({
           where: { id: fu.id },
           data: { status: 'SENT', sent_at: new Date(), processing_claimed_at: null },
         });
-        return true;
+        return { sent: true };
       }
 
       console.error(`[FollowUp WABA] Send failed ${fu.id}:`, result.error?.message);
-      await prisma.followUp.update({
-        where: { id: fu.id },
-        data: { status: 'FAILED', processing_claimed_at: null },
-      });
-      return false;
+      const failure: NormalizedSendFailure = result.error?.kind
+        ? { kind: result.error.kind, code: result.error.code, message: result.error.message, ...(result.error.httpStatus !== undefined ? { httpStatus: result.error.httpStatus } : {}), retryable: result.error.kind === 'PROVIDER_DOWN' || result.error.kind === 'RATE_LIMIT' }
+        : classifySendFailure({ provider: 'WABA', code: result.error?.code, message: result.error?.message, httpStatus: result.error?.httpStatus, isRateLimit: result.error?.isRateLimit });
+      try {
+        await this.applySendFailure(fu, failure, tenantId, { guardEnabled });
+      } catch (_) { logBestEffortError('follow_up_engine.apply_send_failure', _); }
+      return { sent: false, failure };
     } catch (err: any) {
       console.error(`[FollowUp WABA] Failed to send follow-up ${fu.id}:`, err.message);
+      const failure = classifySendFailure({ provider: 'WABA', message: err?.message, httpStatus: err?.response?.status ?? err?.httpStatus });
       try {
-        await prisma.followUp.update({
-          where: { id: fu.id },
-          data: { status: 'FAILED', processing_claimed_at: null },
-        });
-      } catch (_) {}
-      return false;
+        await this.applySendFailure(fu, failure, tenantId, { guardEnabled });
+      } catch (_) { logBestEffortError('follow_up_engine.apply_send_failure', _); }
+      return { sent: false, failure };
     }
+  }
+
+  public async executeFollowUpWaba(
+    fu: any,
+    templateType: FollowUpTemplateType,
+    name: string,
+    tenantId: string,
+    timeStr?: string,
+    babyName?: string
+  ): Promise<boolean> {
+    return (await this.executeFollowUpWabaDetailed(fu, templateType, name, tenantId, timeStr, babyName)).sent;
   }
 
   public async notifyTemplateNotApproved(tenantId: string, templateType: string, status: string): Promise<void> {

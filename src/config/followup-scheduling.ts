@@ -276,6 +276,36 @@ export function resolveFollowUpHolidayState(cfg: FollowUpHolidayConfig, now: Dat
   return { status: 'inactive' };
 }
 
+export interface FollowUpPauseConfig {
+  enabled: boolean;
+  reason: string | null;
+  pausedAt: string | null;
+  pausedBy: string | null;
+}
+
+/** Parser defensif: raw JSONB bebas → config valid. Tidak melempar. */
+export function parseFollowUpPauseConfig(raw: unknown): FollowUpPauseConfig {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, any>) : {};
+  const enabled = typeof obj.enabled === 'boolean'
+    ? obj.enabled
+    : typeof obj.enabled === 'string'
+      ? obj.enabled.trim().toLowerCase() === 'true'
+      : false;
+  const reason = typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim().slice(0, 200) : null;
+  const pausedAt = typeof obj.pausedAt === 'string' && !isNaN(new Date(obj.pausedAt).getTime()) ? obj.pausedAt : null;
+  const pausedBy = typeof obj.pausedBy === 'string' && obj.pausedBy.trim() ? obj.pausedBy.trim().slice(0, 120) : null;
+  return { enabled, reason, pausedAt, pausedBy };
+}
+
+export function resolveFollowUpPauseState(cfg: FollowUpPauseConfig): {
+  paused: boolean;
+  reason: string | null;
+  pausedAt: string | null;
+  pausedBy: string | null;
+} {
+  return { paused: cfg.enabled === true, reason: cfg.reason, pausedAt: cfg.pausedAt, pausedBy: cfg.pausedBy };
+}
+
 export function clampScheduledAtToPostHoliday(scheduledAt: Date, cfg: FollowUpHolidayConfig): Date {
   const state = resolveFollowUpHolidayState(cfg, scheduledAt);
   if (state.status !== 'active') {

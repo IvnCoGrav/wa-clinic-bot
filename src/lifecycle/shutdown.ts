@@ -3,6 +3,7 @@ import { prisma } from '../db/client';
 import { queueService } from '../services/queue.service';
 import { burstCoalesceService } from '../services/burst-coalesce.service';
 import { clearAllIntervals } from './interval-registry';
+import { flushLogSink, flushLogSinkSync } from '../utils/log-sink';
 
 /**
  * shutdown.ts — Orkestrasi graceful shutdown (PLAN 8 FASE 1).
@@ -34,6 +35,7 @@ export async function gracefulShutdown(server: FastifyInstance, signal: string):
 
   const forceTimer = setTimeout(() => {
     console.error('[SHUTDOWN] Batas waktu terlampaui — force exit.');
+    flushLogSinkSync();
     process.exit(1);
   }, FORCE_EXIT_MS);
   forceTimer.unref();
@@ -115,6 +117,7 @@ export async function gracefulShutdown(server: FastifyInstance, signal: string):
 
   clearTimeout(forceTimer);
   console.log('[SHUTDOWN] Selesai. Keluar.');
+  await flushLogSink();
   process.exit(0);
 }
 

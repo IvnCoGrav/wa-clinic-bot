@@ -1013,6 +1013,10 @@
       {
         "file": "src/utils/geoUtils.ts",
         "reason": "Nominatim/ORS reverse geocode fetch"
+      },
+      {
+        "file": "src/services/clientErrorReporter.ts",
+        "reason": "Telemetry beacon fetch with keepalive avoiding circular apiRequest loop"
       }
     ]
   }

@@ -12,6 +12,8 @@ import {
 } from '../../services/staff-trip-tracking.service';
 import { reservationArchiveService } from '../../services/reservation-archive.service';
 import { isStaffTherapistRole } from '../../domain/staff-role';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
   /**
@@ -216,6 +218,7 @@ export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, ...result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.dispatch.trip');
         return reply.status(500).send({ success: false, message: err?.message });
       }
     }
@@ -335,7 +338,7 @@ export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
                 severity: AlertSeverity.WARNING,
                 message: `[STAFF-ASSIGN-LOG] Gagal membuat log penugasan staf: ${err.message}`,
                 metadata: { reservationId: id, tenantId, toStaffId: assigned_staff_id },
-              }).catch(() => {});
+              }).catch((_scErr5) => logBestEffortError('reservation_dispatch_trip.alert_notify', _scErr5));
             });
           } catch (err: any) {
             console.warn('[STAFF-ASSIGN-LOG] Exception initiating log on assign:', err.message);
@@ -344,7 +347,7 @@ export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
               severity: AlertSeverity.WARNING,
               message: `[STAFF-ASSIGN-LOG] Exception pembuatan log penugasan staf: ${err.message}`,
               metadata: { reservationId: id, tenantId, toStaffId: assigned_staff_id },
-            }).catch(() => {});
+            }).catch((_scErr4) => logBestEffortError('reservation_dispatch_trip.alert_notify', _scErr4));
           }
         }
 

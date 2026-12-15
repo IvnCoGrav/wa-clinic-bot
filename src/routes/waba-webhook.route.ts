@@ -12,6 +12,7 @@ import { wabaOptOutService } from '../services/waba-optout.service';
 import { inboundEventDedup } from '../services/inbound-event-dedup.service';
 import { enforceAiScopeGate } from '../services/ai-scope-gate.service';
 import { matchAdClickAndFireContact } from '../services/ad-attribution.service';
+import { logBestEffortError } from '../utils/safe-catch';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import {
   classifyStaleInbound,
@@ -72,7 +73,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
         if (phoneNumberId) {
           appSecret = await wabaTenantService.resolveAppSecretByPhoneNumberId(phoneNumberId);
         }
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('waba_webhook.best_effort', _scErr4); }
     }
 
     const rawBody = (request as any).rawBody ?? Buffer.from(JSON.stringify(request.body));
@@ -448,7 +449,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
             'Nomor berlabel Skip / Admin CS (Manual Handling)',
             tenantId,
             'admin_labeled'
-          ).catch(() => {});
+          ).catch((_scErr3) => logBestEffortError('waba_webhook.best_effort', _scErr3));
         }
         continue;
       }
@@ -464,7 +465,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
       let conversation = await conversationService.getOrCreateConversation(customer.id, tenantId);
       // Paritas WAHA (webhook.route.ts): catat chat MASUK customer agar gerbang AI-scope
       // mengukur idle dari chat customer (bukan aktivitas bot/outbound).
-      conversationService.updateLastCustomerMessageAt(conversation.id, tenantId).catch(() => {});
+      conversationService.updateLastCustomerMessageAt(conversation.id, tenantId).catch((_scErr3) => logBestEffortError('waba_webhook.best_effort', _scErr3));
 
       // --- ATTRIBUTION CHECK & CAPI CONTACT (SHARED SERVICE) ---
       const attributionResult = await matchAdClickAndFireContact({
@@ -503,7 +504,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
           console.warn(`[WABA ABUSE] Blocked ${msg.fromNumber} tenant ${tenantId}: ${abuseRes.reason}`);
           continue;
         }
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('waba_webhook.best_effort', _scErr4); }
 
       // --- AUTO-RELEASE SEWA (paritas WAHA): bersihkan sewa CS yang kedaluwarsa
       // SEBELUM scope gate, agar gate menilai state riil (pasien lama tetap
@@ -534,7 +535,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
             { customer, conversation, incomingMessage: { type: msg.type, text: msg.text ? { body: msg.text } : undefined, location: msg.location }, history: [] } as any,
             tenantId
           );
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('waba_webhook.best_effort', _scErr4); }
         await logInboundWithoutReply({
           tenantId,
           phone: msg.fromNumber,
@@ -605,8 +606,17 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
             customerId: customer.id,
             conversationId: conversation.id,
             payload: { tenantId, customerId: customer.id, phone: customer.phone, incomingMessage },
+            throwOnError: process.env.NODE_ENV === 'production',
           });
-        } catch {}
+        } catch (turnErr: any) {
+          logBestEffortError('waba.persist_inbound', turnErr, {
+            tenantId,
+            inboundMessageId: msg.messageId,
+          }, { level: 'error' });
+          if (process.env.NODE_ENV === 'production') {
+            throw new Error(`[WABA INGRESS DURABILITY] Gagal persist inbound turn: ${turnErr?.message || turnErr}`);
+          }
+        }
 
         await queueService.enqueueMessage({
           tenantId,

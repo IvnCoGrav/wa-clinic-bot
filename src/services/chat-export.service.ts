@@ -1,6 +1,7 @@
 import { prisma } from '../db/client';
 import fs from 'fs/promises';
 import path from 'path';
+import { logBestEffortError } from '../utils/safe-catch';
 
 // ============================================================================
 // Daily Chat Export — ekspor percakapan harian ke file Markdown terstruktur
@@ -233,8 +234,8 @@ export class ChatExportService {
             });
           }
         }
-      } catch {
-        // Evaluasi tidak wajib — lanjutkan tanpa skor.
+      } catch (_scErr2) {
+        logBestEffortError('chat_export.db_undefined', _scErr2);
       }
     }
 

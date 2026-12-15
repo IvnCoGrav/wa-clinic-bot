@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { safeCompare } from '../utils/auth';
 import { assertValidTenantId } from '../utils/tenant-id';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /** Avatar inisial lokal — pengganti ui-avatars tanpa egress nama pelanggan. */
 function renderInitialsAvatar(name?: string | null): Buffer {
@@ -529,7 +530,7 @@ export async function mediaRoutes(fastify: FastifyInstance) {
           try {
             fs.mkdirSync(avatarDir, { recursive: true });
             fs.writeFileSync(localAvatarPath, Buffer.from(picRes.data));
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('media.best_effort', _scErr4); }
           reply.header('Cache-Control', 'private, max-age=86400');
           reply.type('image/jpeg');
           return reply.send(Buffer.from(picRes.data));

@@ -8,6 +8,7 @@ import { getLiveChatHub } from './live-chat-hub.service';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { isGenericCustomerName } from '../utils/name-sanitizer';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface WahaHistorySyncResult {
   success: boolean;
@@ -124,8 +125,8 @@ export class WahaHistorySyncService {
     try {
       const { whatsappProviderService } = await import('./whatsapp-provider.service');
       sessionId = await whatsappProviderService.getSessionIdForTenant(tenantId);
-    } catch {
-      // DB offline → fallback env (single-tenant behavior).
+    } catch (_scErr2) {
+      logBestEffortError('waha_history_sync.best_effort', _scErr2);
     }
     const key = resolveWahaSessionKey(sessionId, envSession);
     if (key === envSession) return wahaClient;
@@ -170,8 +171,8 @@ export class WahaHistorySyncService {
           tenantId,
           payload: { ...progress },
         })
-        .catch(() => {});
-    } catch (_) {}
+        .catch((_scErr2) => logBestEffortError('waha_history_sync.livechat_hub', _scErr2));
+    } catch (_) { logBestEffortError('waha_history_sync.livechat_hub', _); }
   }
 
   public async startBackgroundFullSync(
@@ -277,7 +278,7 @@ export class WahaHistorySyncService {
               try {
                 const contact = await client.getContact(phone);
                 customerName = (contact?.name || contact?.pushname || contact?.shortName || '').trim() || undefined;
-              } catch (e) {}
+              } catch (e) { logBestEffortError('waha_history_sync.wa_getContact', e); }
             }
             if (!customerName) {
               customerName = extractCustomerNameFromMessages(validMessages);
@@ -294,7 +295,7 @@ export class WahaHistorySyncService {
               try {
                 await customerService.updateCustomerName(customer.id, customerName, tenantId, { source: 'sync' });
                 customer.name = customerName;
-              } catch (e) {}
+              } catch (e) { logBestEffortError('waha_history_sync.customer_updateCustomerName', e); }
             }
             if (customerName && !(customer as any).whatsapp_push_name) {
               (customer as any).whatsapp_push_name = customerName;
@@ -303,7 +304,7 @@ export class WahaHistorySyncService {
                   where: { id: customer.id },
                   data: { whatsapp_push_name: customerName },
                 });
-              } catch (_) {}
+              } catch (_) { logBestEffortError('waha_history_sync.customer_update', _); }
             }
 
             const conversation = await conversationService.getOrCreateConversation(customer.id, tenantId);
@@ -378,8 +379,8 @@ export class WahaHistorySyncService {
                       },
                     };
                   }
-                } catch {
-                  // Best-effort
+                } catch (_scErr4) {
+                  logBestEffortError('waha_history_sync.best_effort', _scErr4);
                 }
               }
 
@@ -423,7 +424,7 @@ export class WahaHistorySyncService {
                     memConv.updated_at = latestMsgDate;
                   }
                 }
-              } catch (_) {}
+              } catch (_) { logBestEffortError('waha_history_sync.conversation_updateMany', _); }
             }
 
             initialProgress.syncedMessages += chatSynced;
@@ -531,7 +532,7 @@ export class WahaHistorySyncService {
           try {
             const contact = await client.getContact(phone);
             customerName = (contact?.name || contact?.pushname || contact?.shortName || '').trim() || undefined;
-          } catch (e) {}
+          } catch (e) { logBestEffortError('waha_history_sync.wa_getContact', e); }
         }
         if (!customerName) {
           customerName = extractCustomerNameFromMessages(validMessages);
@@ -548,7 +549,7 @@ export class WahaHistorySyncService {
             await customerService.updateCustomerName(customer.id, customerName, tenantId, { source: 'sync' });
             customer.name = customerName;
           } catch (e) {
-            // abaikan — nama tidak wajib
+            logBestEffortError('waha_history_sync.customer_updateCustomerName', e);
           }
         }
         if (customerName && !(customer as any).whatsapp_push_name) {
@@ -558,7 +559,7 @@ export class WahaHistorySyncService {
               where: { id: customer.id },
               data: { whatsapp_push_name: customerName },
             });
-          } catch (_) {}
+          } catch (_) { logBestEffortError('waha_history_sync.customer_update', _); }
         }
         const conversation = await conversationService.getOrCreateConversation(customer.id, tenantId);
 
@@ -632,8 +633,8 @@ export class WahaHistorySyncService {
                   },
                 };
               }
-            } catch {
-              // Best-effort
+            } catch (_scErr3) {
+              logBestEffortError('waha_history_sync.best_effort', _scErr3);
             }
           }
 
@@ -676,7 +677,7 @@ export class WahaHistorySyncService {
                 memConv.updated_at = latestMsgDate;
               }
             }
-          } catch (_) {}
+          } catch (_) { logBestEffortError('waha_history_sync.conversation_updateMany', _); }
         }
 
         syncedMessages += chatSynced;

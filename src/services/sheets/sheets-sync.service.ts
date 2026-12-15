@@ -7,6 +7,7 @@ import {
   SHEETS_NOT_CONNECTED,
   TEMPLATE_SHEET_NOT_FOUND,
 } from './sheets-client';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * sheets-sync.service.ts — orkestrasi sinkronisasi reservasi → Google Sheets.
@@ -421,8 +422,8 @@ export class SheetsSyncService {
         message: `[SHEETS DEAD-LETTER] Sinkronisasi reservasi ${item.reservation_id} gagal permanen: ${message}`,
         metadata: { reservationId: item.reservation_id, source: 'sheets_outbox' },
       });
-    } catch {
-      // Alert best-effort; kegagalan alert tidak boleh menggagalkan worker.
+    } catch (_scErr2) {
+      logBestEffortError('sheets_sync.alert_notify', _scErr2);
     }
   }
 

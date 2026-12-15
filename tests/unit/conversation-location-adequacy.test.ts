@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { buildConversationUpdatedPayload } from '../../src/services/conversation.service';
+import {
+  buildLiveChatLocationFields,
+  serializeLiveChatConversation,
+} from '../../src/services/live-chat.serializer';
 
 /**
  * Kontrak payload SSE `conversation.updated` (audit C-001/C-002):
@@ -114,5 +118,99 @@ describe('buildConversationUpdatedPayload — lokasi kanonik', () => {
 
     expect(payload.effectiveLocationSource).toBe('estimated_area');
     expect(payload.sharelocNeeded).toBe(true);
+  });
+});
+
+/**
+ * Audit Pin Percakapan (2026-12-14) Fase 2.
+ *
+ * Baris hasil mutasi (`updateMany` + `findFirst`, `repository.updateState`)
+ * TIDAK membawa relasi `customer`. Builder lama tetap mengisi field lokasi
+ * dengan default kosong — hasilnya `sharelocNeeded:true` + `isSandboxTest:false`
+ * palsu menimpa badge yang sudah benar di dashboard lain.
+ */
+describe('buildConversationUpdatedPayload — gerbang anti-fabrikasi & paritas seam', () => {
+  const LOCATION_KEYS = [
+    'locationSource',
+    'effectiveLocationSource',
+    'locationAdequacy',
+    'sharelocNeeded',
+    'shareLocationSent',
+    'pinFromCustomerAt',
+    'pinFromStaffAt',
+    'sharelocRequestedAt',
+  ] as const;
+
+  it('baris tanpa relasi customer → TIDAK mengirim field lokasi/sandbox sama sekali', () => {
+    const payload = buildConversationUpdatedPayload({
+      id: 'conv-bare',
+      current_state: 'HUMAN_HANDLING',
+      customer_id: 'cust-1',
+      is_pinned: true,
+    } as any);
+
+    for (const key of LOCATION_KEYS) {
+      expect(payload, `payload tanpa customer tidak boleh memuat ${key}`).not.toHaveProperty(key);
+    }
+    expect(payload).not.toHaveProperty('isSandboxTest');
+    // Field inti percakapan tetap harus ada (SSE tetap berfungsi).
+    expect(payload.conversationId).toBe('conv-bare');
+    expect(payload.isPinned).toBe(true);
+  });
+
+  it('satu seam: nilai lokasi payload SSE identik dengan serializer kanonis', () => {
+    const row: any = {
+      id: 'conv-parity',
+      current_state: 'HUMAN_HANDLING',
+      customer_id: 'cust-1',
+      last_message_at: new Date('2026-12-14T01:00:00Z'),
+      customer: {
+        id: 'cust-1',
+        name: 'Bunda Paritas',
+        phone: '628111222333',
+        is_sandbox_test: false,
+        location_source: 'estimated_area',
+        share_location_sent: false,
+        lat: -7.3,
+        lng: 112.7,
+        kelurahan: 'Rungkut',
+        preferences: {
+          location_source: 'manual_staff',
+          location_updated_by_staff_id: 'staff-1',
+          location_accuracy_m: 14,
+          location_history: [
+            { source: 'manual_staff', lat: -7.3, lng: 112.7, updatedAt: '2026-12-10T00:00:00Z' },
+          ],
+          saved_addresses: [{ id: 'addr-1', isPrimary: true, address: 'Jl. Baru', locationSource: 'estimated_area' }],
+        },
+        reservations: [],
+      },
+      session_data: { shareloc_requested_at: '2026-12-13T10:00:00Z' },
+    };
+
+    const payload: any = buildConversationUpdatedPayload(row);
+    const dto: any = serializeLiveChatConversation(row);
+    const helper: any = buildLiveChatLocationFields(row, 0);
+
+    for (const key of LOCATION_KEYS) {
+      expect(payload[key], `payload.${key} berbeda dari DTO serializer`).toEqual(dto[key]);
+      expect(helper[key], `helper.${key} berbeda dari DTO serializer`).toEqual(dto[key]);
+    }
+    expect(payload.isSandboxTest).toBe(false);
+    // Regresi badge: titik terverifikasi staf tidak boleh dicap butuh shareloc.
+    expect(payload.sharelocNeeded).toBe(false);
+    expect(payload.effectiveLocationSource).toBe('manual_staff');
+  });
+
+  it('unpin menyertakan pinnedAt null (bukan dihilangkan) agar merge SSE bisa memadamkan', () => {
+    const payload = buildConversationUpdatedPayload({
+      id: 'conv-unpin',
+      current_state: 'INITIAL',
+      customer_id: 'cust-1',
+      is_pinned: false,
+      pinned_at: null,
+    } as any);
+
+    expect(payload).toHaveProperty('pinnedAt', null);
   });
 });

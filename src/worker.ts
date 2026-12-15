@@ -17,6 +17,8 @@ import { queueService } from './services/queue.service';
 import { clearAllIntervals } from './lifecycle/interval-registry';
 import { startBackgroundCrons } from './lifecycle/background-crons';
 import { installLogBuffer } from './utils/log-buffer';
+import { flushLogSink, flushLogSinkSync } from './utils/log-sink';
+import { registerProcessGuards } from './lifecycle/process-guards';
 import { initializeConsoleWrapper } from './utils/context';
 
 installLogBuffer();
@@ -36,6 +38,7 @@ export async function shutdownWorker(signal: string, shouldExit = true): Promise
 
   const forceTimer = setTimeout(() => {
     console.error('[WORKER SHUTDOWN] Batas waktu terlampaui — force exit.');
+    flushLogSinkSync();
     if (shouldExit) process.exit(1);
   }, FORCE_EXIT_MS);
   forceTimer.unref();
@@ -101,6 +104,7 @@ export async function shutdownWorker(signal: string, shouldExit = true): Promise
 
   clearTimeout(forceTimer);
   console.log('[WORKER SHUTDOWN] Worker selesai. Keluar.');
+  await flushLogSink();
   if (shouldExit) {
     process.exit(0);
   }
@@ -134,6 +138,7 @@ async function main(): Promise<void> {
 }
 
 if (require.main === module) {
+  registerProcessGuards();
   process.on('SIGTERM', () => void shutdownWorker('SIGTERM'));
   process.on('SIGINT', () => void shutdownWorker('SIGINT'));
   void main();

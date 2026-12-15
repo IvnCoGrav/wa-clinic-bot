@@ -1,6 +1,7 @@
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { getWibNow } from '../utils/wib-time';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Jam operasional klinis per-tenant (data-driven dari ClinicPolicy topik
@@ -71,8 +72,8 @@ export async function getOperationalHours(tenantId: string = DEFAULT_TENANT_ID):
         }
       }
     }
-  } catch {
-    // DB offline → default terdokumentasi.
+  } catch (_scErr2) {
+    logBestEffortError('operational_hours.best_effort', _scErr2);
   }
 
   hoursCache.set(tenantId, { hours: resolved, expiresAt: Date.now() + CACHE_TTL_MS });

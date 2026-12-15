@@ -1,0 +1,134 @@
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * P0 Audit Pin Percakapan (2026-12-14) — kontrak DDL.
+ *
+ * Empat kolom `Conversation` dipakai di runtime tetapi tidak pernah masuk
+ * migrasi (hanya ada di `schema.prisma`). Di environment yang dibangun lewat
+ * `prisma migrate deploy` (bukan `db push`), query yang menyentuh kolom ini
+ * gagal `P2022` lalu diam-diam jatuh ke memory fallback: daftar chat kosong,
+ * pin/unread tidak tersimpan, dan `last_customer_message_at` tidak pernah
+ * ter-update.
+ *
+ * Migrasi tidak bisa dijalankan di unit test (DB offline), jadi yang dikunci:
+ * 1. Schema memang mendeklarasikan kolom-kolom tersebut.
+ * 2. File migrasi memuat DDL idempoten yang sama.
+ * 3. Nama index mengikuti default Prisma (agar `migrate diff` tidak menambah
+ *    drift baru).
+ * 4. Urutan folder migrasi monoton (deploy memakai urutan nama folder).
+ */
+
+const root = process.cwd();
+const schema = fs.readFileSync(path.join(root, 'prisma/schema.prisma'), 'utf8');
+const conversationModel = schema.match(/model Conversation \{[\s\S]*?\n\}/)?.[0] ?? '';
+
+const MIGRATION_DIR_NAME = '20261214100000_add_conversation_pin_columns';
+const migrationPath = path.join(root, 'prisma/migrations', MIGRATION_DIR_NAME, 'migration.sql');
+const migration = fs.existsSync(migrationPath) ? fs.readFileSync(migrationPath, 'utf8') : '';
+
+// TRIPWIRE urutan deploy: setiap migrasi baru WAJIB memperbarui konstanta ini
+// beserta assertion DDL-nya. Tujuannya menangkap migrasi yang disisipkan dengan
+// timestamp lebih lama dari yang sudah ter-deploy (Prisma akan melewatinya di
+// environment yang sudah jalan).
+// Diperbarui Phase 8 (#388): migrasi outage follow-up (Phase 2) terlewat
+// didaftarkan di tripwire ini; assertion DDL-nya ditambahkan di describe bawah.
+const LATEST_MIGRATION_DIR_NAME = '20261214131912_add_followup_provider_outage_control';
+const latestMigrationPath = path.join(root, 'prisma/migrations', LATEST_MIGRATION_DIR_NAME, 'migration.sql');
+const latestMigration = fs.existsSync(latestMigrationPath)
+  ? fs.readFileSync(latestMigrationPath, 'utf8')
+  : '';
+
+const PIN_SYNC_MIGRATION_DIR_NAME = '20261214110000_add_tenant_sync_pin_whatsapp';
+const pinSyncMigrationPath = path.join(root, 'prisma/migrations', PIN_SYNC_MIGRATION_DIR_NAME, 'migration.sql');
+const pinSyncMigration = fs.existsSync(pinSyncMigrationPath)
+  ? fs.readFileSync(pinSyncMigrationPath, 'utf8')
+  : '';
+
+const REQUIRED_COLUMNS = [
+  'is_pinned',
+  'pinned_at',
+  'is_manual_unread',
+  'last_customer_message_at',
+];
+
+describe('Migrasi kolom pin percakapan (P0)', () => {
+  it('schema mendeklarasikan seluruh kolom yang dipakai runtime', () => {
+    for (const col of REQUIRED_COLUMNS) {
+      expect(conversationModel, `schema.prisma kehilangan kolom ${col}`).toMatch(
+        new RegExp(`\\b${col}\\b`)
+      );
+    }
+    expect(conversationModel).toContain('@@index([tenant_id, is_pinned, last_message_at])');
+  });
+
+  it('migrasi menambah empat kolom secara idempoten (ADD COLUMN IF NOT EXISTS)', () => {
+    expect(migration, `migrasi belum ada: ${MIGRATION_DIR_NAME}`).not.toBe('');
+    for (const col of REQUIRED_COLUMNS) {
+      expect(migration).toMatch(
+        new RegExp(`ADD COLUMN IF NOT EXISTS "${col}"`, 'i')
+      );
+    }
+  });
+
+  it('migrasi membuat index pin dengan nama default Prisma', () => {
+    expect(migration).toMatch(
+      /CREATE INDEX IF NOT EXISTS "conversations_tenant_id_is_pinned_last_message_at_idx"\s+ON "conversations"\("tenant_id", "is_pinned", "last_message_at"\)/i
+    );
+  });
+
+  it('folder migrasi terbaru terdaftar di tripwire (urutan deploy monoton)', () => {
+    const migrationRoot = path.join(root, 'prisma/migrations');
+    const dirs = fs
+      .readdirSync(migrationRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+    const last = dirs[dirs.length - 1];
+
+    expect(
+      last,
+      `Migrasi baru "${last}" ditemukan. Perbarui LATEST_MIGRATION_DIR_NAME di test ini ` +
+        `dan tambahkan assertion DDL-nya — jangan hanya menghapus assertion.`
+    ).toBe(LATEST_MIGRATION_DIR_NAME);
+
+    // Migrasi pin kolom percakapan tetap ada dan mendahului migrasi terbaru.
+    expect(dirs).toContain(MIGRATION_DIR_NAME);
+    expect(MIGRATION_DIR_NAME < LATEST_MIGRATION_DIR_NAME).toBe(true);
+  });
+});
+
+describe('Migrasi flag sinkronisasi pin WhatsApp (tenant, #387)', () => {
+  it('menambah kolom boolean default false secara idempoten', () => {
+    expect(pinSyncMigration, `migrasi belum ada: ${PIN_SYNC_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(pinSyncMigration).toMatch(
+      /ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "sync_pin_to_whatsapp" BOOLEAN NOT NULL DEFAULT false/i
+    );
+  });
+
+  it('schema.prisma mendeklarasikan flag tersebut dengan default false (opt-in)', () => {
+    expect(schema).toMatch(/sync_pin_to_whatsapp\s+Boolean\s+@default\(false\)/);
+  });
+});
+
+describe('Migrasi kontrol outage follow-up (#388, Phase 2)', () => {
+  it('menambah kolom retry follow_ups', () => {
+    expect(latestMigration, `migrasi belum ada: ${LATEST_MIGRATION_DIR_NAME}`).not.toBe('');
+    for (const col of ['attempts', 'last_attempt_at', 'last_error_class', 'last_error_code', 'next_retry_at']) {
+      expect(latestMigration, `migrasi kehilangan kolom follow_ups ${col}`).toMatch(new RegExp(`ADD COLUMN\\s+"${col}"`, 'i'));
+    }
+    expect(latestMigration).toMatch(
+      /CREATE INDEX "follow_ups_tenant_id_status_next_retry_at_idx"\s+ON "follow_ups"\("tenant_id", "status", "next_retry_at"\)/i
+    );
+  });
+
+  it('membuat tabel whatsapp_provider_health dengan dedupe alert dan unique tenant+provider', () => {
+    expect(latestMigration).toMatch(/CREATE TABLE "whatsapp_provider_health"/i);
+    expect(latestMigration).toMatch(/"last_alerted_at" TIMESTAMP\(3\)/i);
+    expect(latestMigration).toMatch(
+      /CREATE UNIQUE INDEX "whatsapp_provider_health_tenant_id_provider_key"\s+ON "whatsapp_provider_health"\("tenant_id", "provider"\)/i
+    );
+    expect(schema).toMatch(/model WhatsappProviderHealth \{[\s\S]*?last_alerted_at\s+DateTime\?/);
+  });
+});

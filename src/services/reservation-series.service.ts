@@ -6,6 +6,7 @@ import { isValidChildName } from '../utils/name-sanitizer';
 import { classifyPatientEntity } from '../utils/reservation-text-parser';
 import { ConflictCheckUnavailableError } from './reservation-core.service';
 import { PURCHASE_REVIEW_NOT_APPLICABLE } from './capi-review-status';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Nilai GROSS paket untuk pelaporan CAPI (V5-C). Sesi 1 melaporkan nilai penuh
@@ -29,8 +30,8 @@ export async function getSeriesPurchaseValues(
         result.set(row.id, row.purchase_value);
       }
     }
-  } catch {
-    // DB offline / model belum tersedia → caller fallback ke nilai per sesi.
+  } catch (_scErr2) {
+    logBestEffortError('reservation_series.reservationSeries_findMany', _scErr2);
   }
   return result;
 }
@@ -46,8 +47,8 @@ export async function getSeriesPurchaseValue(
       select: { purchase_value: true },
     });
     if (row?.purchase_value && row.purchase_value > 0) return row.purchase_value;
-  } catch {
-    // DB offline → caller fallback ke nilai per sesi.
+  } catch (_scErr2) {
+    logBestEffortError('reservation_series.reservationSeries_findFirst', _scErr2);
   }
   return undefined;
 }
@@ -127,7 +128,7 @@ class ReservationSeriesService {
         if (cat === 'BOTH' || cat === 'BUNDLE') return 'BOTH';
         return 'BABY';
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('reservation_series.best_effort', _scErr2); }
 
     const nameLower = (treatmentName || '').toLowerCase();
     if (nameLower.includes('moms') || nameLower.includes('ibu') || nameLower.includes('hamil') || nameLower.includes('nifas') || nameLower.includes('postpartum') || nameLower.includes('laktasi')) {
@@ -529,10 +530,10 @@ class ReservationSeriesService {
           const reservation = await gCalPrisma.reservation.findUnique({ where: { id: r.id } }).catch(() => null);
           const customer = reservation ? await gCalPrisma.customer.findUnique({ where: { id: customerId } }).catch(() => null) : null;
           const name = customer?.name || 'Bunda';
-          if (reservation) (googleCalendarService as any).createEvent?.(reservation, name, tenantId).catch(() => {});
+          if (reservation) (googleCalendarService as any).createEvent?.(reservation, name, tenantId).catch((_scErr2: unknown) => logBestEffortError('reservation_series.google_calendar', _scErr2));
         }
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('reservation_series.google_calendar', _scErr2); }
 
     return result;
   }
@@ -649,7 +650,7 @@ class ReservationSeriesService {
         const { followUpService } = await import('./follow-up.service');
         const { googleCalendarService } = await import('./google-calendar.service');
         await followUpService.onReservationRescheduled(updated.id, updated.booking_date, tenantId);
-        await (googleCalendarService as any).updateEvent?.(updated)?.catch?.(() => {});
+        await (googleCalendarService as any).updateEvent?.(updated)?.catch?.((_scErr2: unknown) => logBestEffortError('reservation_series.google_calendar', _scErr2));
       } catch (e: any) {
         console.warn('[RESERVATION SERIES] error rescheduling follow-up/gcal on updateSession:', e?.message);
       }
@@ -756,9 +757,9 @@ class ReservationSeriesService {
       const { followUpService } = await import('./follow-up.service');
       const { googleCalendarService } = await import('./google-calendar.service');
       for (const r of cancellable) {
-        await followUpService.onReservationCancelled(r.id, tenantId).catch(() => {});
+        await followUpService.onReservationCancelled(r.id, tenantId).catch((_scErr2) => logBestEffortError('reservation_series.followup', _scErr2));
         if (r.google_calendar_event_id) {
-          await googleCalendarService.deleteEvent(r.google_calendar_event_id).catch(() => {});
+          await googleCalendarService.deleteEvent(r.google_calendar_event_id).catch((_scErr2) => logBestEffortError('reservation_series.google_calendar', _scErr2));
         }
       }
     } catch (e: any) {

@@ -13,6 +13,7 @@ import {
   hasShareLocationSolicitation,
   detectSharelocSolicitation,
 } from '../../../domain/shareloc-solicitation';
+import { logBestEffortError } from '../../../utils/safe-catch';
 
 export interface NumericRepromptDeps {
   tenantId: string;
@@ -549,7 +550,7 @@ export class GuardrailPipeline {
           const offers = countDistinctPrimaryOffers(text, ctaCatalogServices);
           if (offers >= 2) return 'Kira-kira si kecil lebih cocok dengan pilihan yang mana Bunda? 😊';
         }
-      } catch { /* fail-open ke CTA jadwal */ }
+      } catch (_scErr3) { logBestEffortError('guardrail_pipeline.best_effort', _scErr3); }
       return buildCtaForSession();
     };
     // Fase 6 K2 (Issue #74) — tag struktural penolakan/eskalasi (primer;
@@ -647,7 +648,7 @@ export class GuardrailPipeline {
               violationsDetected.push(...salvage.droppedViolations);
               violationsDetected.push(`D10_SYMPTOM_AMNESIA_FALLBACK: ${salvage.kept.length} kalimat valid dipertahankan, ${salvage.dropped.length} tanya-keluhan dibuang`);
             }
-          } catch {}
+          } catch (_scErr2) { logBestEffortError('guardrail_pipeline.best_effort', _scErr2); }
           if (!d10Salvaged) {
             finalReply = `Untuk membantu meredakan keluhan si kecil, rekomendasi perawatan kami sudah sangat sesuai ya Bunda 😊 Ada yang ingin Bunda tanyakan seputar perawatannya? 🤗`;
             violationsDetected.push('D10_SYMPTOM_AMNESIA_FALLBACK: tanpa kalimat valid, empati canned deterministik');
@@ -680,7 +681,7 @@ export class GuardrailPipeline {
               violationsDetected.push(`SENTENCE_SALVAGE_APPLIED: ${salvage.kept.length} kalimat valid dipertahankan, ${salvage.dropped.length} dibuang`);
               salvaged = true;
             }
-          } catch {}
+          } catch (_scErr2) { logBestEffortError('guardrail_pipeline.best_effort', _scErr2); }
           if (!salvaged) {
             const greeting = session.genderGreeting || 'Bunda';
             finalReply = `Mohon maaf ${greeting}, untuk pertanyaan ini kami teruskan langsung ke tim Bidan kami ya agar dapat dibantu lebih lanjut 🙏😊`;
@@ -1097,7 +1098,7 @@ export class GuardrailPipeline {
             console.warn(JSON.stringify({ event: 'FUNNEL_TODONG_DETECTED_NO_REPROMPT', tenantId, conversationId, timestamp: new Date().toISOString() }));
           }
         }
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('guardrail_pipeline.best_effort', _scErr2); }
     }
 
     // Fase 4 (Lapis 2 — reviewer AI): giliran BERISIKO TINGGI yang masih memuat
@@ -1254,8 +1255,8 @@ export class GuardrailPipeline {
       try {
         const finalCleaned = OutputSanitizer.cleanOutboundReply(finalReply, input.incomingText, input.isFollowUp, sanitizeOpts);
         if (finalCleaned && finalCleaned.trim()) finalReply = finalCleaned;
-      } catch {
-        // sanitizer gagal tidak boleh membuat balasan kosong
+      } catch (_scErr2) {
+        logBestEffortError('guardrail_pipeline.best_effort', _scErr2);
       }
     }
 

@@ -1,4 +1,5 @@
 import { prisma } from '../db/client';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Canonical Patient Lifecycle Domain Service — Single Source of Truth untuk
@@ -100,8 +101,8 @@ class PatientLifecycleService {
         select: { ltv_cache: true },
       });
       if (cust && Number((cust as any).ltv_cache) > 0) return true;
-    } catch {
-      // abaikan — default false di bawah
+    } catch (_scErr2) {
+      logBestEffortError('patient_lifecycle.customer_findUnique', _scErr2);
     }
     return false;
   }
@@ -169,8 +170,8 @@ class PatientLifecycleService {
             select: { ltv_cache: true },
           });
           if (cust && Number((cust as any).ltv_cache) > 0) isExistingPatient = true;
-        } catch {
-          // abaikan — default false
+        } catch (_scErr2) {
+          logBestEffortError('patient_lifecycle.customer_findUnique', _scErr2);
         }
       }
     }

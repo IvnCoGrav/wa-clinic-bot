@@ -7,6 +7,7 @@
  * agar konfigurasi tenant A tidak tertimpa saat tenant B di-load dari DB.
  */
 import dotenv from 'dotenv';
+import { logBestEffortError } from '../utils/safe-catch';
 dotenv.config();
 import { DEFAULT_TENANT_ID } from './tenant';
 
@@ -699,7 +700,7 @@ export class AiModelConfigService {
     // Task non-kritis (summarization) ikut disamakan agar tone konsisten, tapi tidak memaksa jika sudah kustom
     try {
       this.updateTaskConfig('SUMMARIZATION', { provider: providerLabel, modelName: preset.chatModel }, tenantId, { persist: false });
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('ai_models.best_effort', _scErr2); }
     return { presetId: preset.id as AiPresetId, configs: this.getAllTaskConfigs(tenantId) };
   }
 
@@ -720,7 +721,7 @@ export class AiModelConfigService {
       this.updateTaskConfig('CHAT_REPLY', { provider: 'SumoPod', modelName: 'glm-5.3-flash' }, tenantId, { persist: false });
       this.updateTaskConfig('CHAT_REPLY_DEEP', { provider: 'SumoPod', modelName: 'deepseek-v4-flash-0731:netra' }, tenantId, { persist: false });
       this.updateTaskConfig('SUMMARIZATION', { provider: 'SumoPod', modelName: 'deepseek-v4-flash-0731:netra' }, tenantId, { persist: false });
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('ai_models.best_effort', _scErr2); }
     // Persist reset ke DB sekali (saveConfigsToDbInner sudah upsert ACTIVE_LLM_PROVIDER).
     await this.saveConfigsToDb(tenantId);
     // Persist active provider SUMOPOD (server utama)

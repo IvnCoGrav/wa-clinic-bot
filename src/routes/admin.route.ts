@@ -45,6 +45,7 @@ import { staffRetentionAdminRoutes } from './admin/staff-retention.subroute';
 import { staffScorecardAdminRoutes } from './admin/staff-scorecard.subroute';
 import { quickRepliesAdminRoutes } from './admin/quick-replies.subroute';
 import { aiHealthAdminRoutes } from './admin/ai-health.subroute';
+import { registerClientErrorRoute } from './shared/client-errors.route';
 import type { StaffSessionWithStaff } from '../services/staff-auth.service';
 import {
   SUPER_ADMIN_ONLY_PREFIXES,
@@ -350,6 +351,7 @@ export async function adminRoutes(fastify: FastifyInstance) {
   fastify.register(staffScorecardAdminRoutes);
   fastify.register(quickRepliesAdminRoutes);
   fastify.register(aiHealthAdminRoutes);
+  registerClientErrorRoute(fastify, '/api/admin/client-errors');
 
   // Serve admin HTML files & SPA assets
   const fs = await import('fs/promises');

@@ -25,6 +25,7 @@
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { ACTIVE_RESERVATION_STATUSES, isActiveReservation } from '../domain/reservation-status';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface SyncActiveReservationResult {
   synced: number;
@@ -149,8 +150,8 @@ export async function syncActiveReservationsForCustomer(params: {
             payload: { customerId, targetAddressId: targetId, synced, policy: 'fill_only' },
             tenantId,
           } as any)
-          .catch(() => {});
-      } catch {}
+          .catch((_scErr3) => logBestEffortError('reservation_address_sync.audit_log', _scErr3));
+      } catch (_scErr3) { logBestEffortError('reservation_address_sync.audit_log', _scErr3); }
     }
 
     return { synced };

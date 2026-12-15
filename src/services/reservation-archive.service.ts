@@ -13,6 +13,7 @@ import { followUpService } from './follow-up.service';
 import { customerService } from './customer.service';
 import { auditService } from './audit.service';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface ArchiveReservationParams {
   id: string;
@@ -222,11 +223,11 @@ export class ReservationArchiveService {
     // 4. Efek pasca transaksi
     try {
       await followUpService.onReservationCancelled(id, existing.tenant_id || tenantId);
-    } catch (_) {}
+    } catch (_) { logBestEffortError('reservation_archive.followup', _); }
 
     await customerService
       .recalculateCustomerLtv(existing.customer_id, existing.tenant_id || tenantId)
-      .catch(() => {});
+      .catch((_scErr1) => logBestEffortError('reservation_archive.customer_recalculateCustomerLtv', _scErr1));
 
     await auditService.logAdminAction({
       apiKey: apiKey || 'ADMIN',
@@ -364,7 +365,7 @@ export class ReservationArchiveService {
               where: { id: { in: childIds } },
               data: { reservation_id: resData.id },
             });
-          } catch (_) {}
+          } catch (_) { logBestEffortError('reservation_archive.best_effort', _); }
         }
       }
 
@@ -413,7 +414,7 @@ export class ReservationArchiveService {
     // 5. Hitung ulang LTV
     await customerService
       .recalculateCustomerLtv(resData.customer_id, resData.tenant_id || tenantId)
-      .catch(() => {});
+      .catch((_scErr1) => logBestEffortError('reservation_archive.customer_recalculateCustomerLtv', _scErr1));
 
     // 6. Log audit
     await auditService.logAdminAction({
@@ -524,7 +525,7 @@ export class ReservationArchiveService {
           targetId: 'reservation_archives',
           payload: { purgedCount: totalPurged, tenantId: tenantId || 'ALL' },
         })
-        .catch(() => {});
+        .catch((_scErr1) => logBestEffortError('reservation_archive.audit_log', _scErr1));
     }
 
     return totalPurged;

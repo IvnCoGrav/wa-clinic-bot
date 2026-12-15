@@ -4,6 +4,7 @@ import { parsePaymentSection } from './conversation-transaction-extractor';
 import { treatmentCatalogService } from '../services/treatment-catalog.service';
 import { isGestationalText } from './age-calculator';
 import { isValidChildName } from './name-sanitizer';
+import { logBestEffortError } from './safe-catch';
 
 export interface BabyDetail {
   name: string;
@@ -147,7 +148,7 @@ export async function getTenantFormHeadersAsync(tenantId?: string): Promise<stri
     if (Array.isArray(custom)) {
       dbHeaders = custom.map((h: unknown) => String(h).toLowerCase().trim()).filter(Boolean);
     }
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('reservation_text_parser.best_effort', _scErr2); }
 
   tenantFormHeadersCache.set(tenantId, {
     headers: dbHeaders,
@@ -171,9 +172,7 @@ export function getTenantFormHeaders(tenantId?: string): string[] {
   if (!tenantFormHeadersWarmInFlight.has(tenantId)) {
     tenantFormHeadersWarmInFlight.add(tenantId);
     void getTenantFormHeadersAsync(tenantId)
-      .catch(() => {
-        /* DB offline → default tetap berlaku */
-      })
+      .catch((_scErr1) => logBestEffortError('reservation_text_parser.best_effort', _scErr1))
       .finally(() => tenantFormHeadersWarmInFlight.delete(tenantId));
   }
   return [...DEFAULT_FORM_HEADER_SIGNALS];
@@ -643,7 +642,7 @@ export function parseReservationText(rawText: string): ParseResult {
   try {
     const breakdown = treatmentCatalogService.resolveDurationBreakdown(treatmentDetail);
     if (breakdown.confident) durationMinutes = breakdown.totalMinutes;
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('reservation_text_parser.best_effort', _scErr2); }
 
   return {
     success: true,
@@ -916,7 +915,7 @@ export function parseConversationalReservation(rawText: string): ParsedReservati
         break;
       }
     }
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('reservation_text_parser.best_effort', _scErr2); }
   if (catalogHit) {
     treatmentDetail = catalogHit;
   } else {
@@ -968,7 +967,7 @@ export function parseConversationalReservation(rawText: string): ParsedReservati
   try {
     const breakdown = treatmentCatalogService.resolveDurationBreakdown(treatmentDetail);
     if (breakdown.confident) convDuration = breakdown.totalMinutes;
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('reservation_text_parser.best_effort', _scErr2); }
 
   return {
     name,

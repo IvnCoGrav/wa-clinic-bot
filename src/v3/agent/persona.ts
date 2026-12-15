@@ -113,7 +113,7 @@ export function extractFastIntents(text: string): string[] {
         break;
       }
     }
-  } catch (_) {}
+  } catch (_) { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   // Cukur + kata biaya = pertanyaan TARIF cukur (disambiguasi konteks biaya).
   // Bare "cukur" tanpa kata biaya/berapa BUKAN tarif (mis. "cukurnya gimana" = tanya model).
   if (lower.includes('cukur') && (hasAnyWord(['biaya', 'hrga', 'harga', 'total', 'ribu', 'termasuk', 'bayar', 'tarif', 'ongkir']) || hasRpToken || hasNominalToken || isGeneralPriceBerapa)) {

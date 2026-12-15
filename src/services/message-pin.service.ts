@@ -2,6 +2,7 @@ import { prisma } from '../db/client';
 import { responseCacheService } from './response-cache.service';
 import { getLiveChatHub } from './live-chat-hub.service';
 import { memoryMessages } from './message-memory.store';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Service terspesialisasi untuk operasi Sematan (Pin), Sembunyi (Hide), dan Bookmark pesan.
@@ -194,7 +195,7 @@ export class MessagePinService {
             }
             inMemConv.session_data = sess;
           }
-        } catch (_) {}
+        } catch (_) { logBestEffortError('message_pin.best_effort', _); }
       }
 
       // Sinkronkan cache memori lokal bila ada
@@ -227,7 +228,7 @@ export class MessagePinService {
       // 3. Invalidate response cache livechat
       try {
         await responseCacheService.invalidatePrefix('livechat:');
-      } catch (_) {}
+      } catch (_) { logBestEffortError('message_pin.cache_invalidate', _); }
 
       // 4. Siarkan event SSE 'message.updated'
       try {
@@ -401,7 +402,7 @@ export class MessagePinService {
       // 3. Invalidate cache
       try {
         await responseCacheService.invalidatePrefix('livechat:');
-      } catch (_) {}
+      } catch (_) { logBestEffortError('message_pin.cache_invalidate', _); }
 
       // 4. Siarkan event SSE
       try {
@@ -459,14 +460,14 @@ export class MessagePinService {
           select: { session_data: true },
         });
         pinnedId = (conv?.session_data as any)?.pinned_message_id || null;
-      } catch (_) {}
+      } catch (_) { logBestEffortError('message_pin.conversation_findFirst', _); }
 
       if (!pinnedId) {
         try {
           const { conversationService } = await import('./conversation.service');
           const inMemConv = await conversationService.getConversationById(conversationId, tenantId);
           pinnedId = (inMemConv?.session_data as any)?.pinned_message_id || null;
-        } catch (_) {}
+        } catch (_) { logBestEffortError('message_pin.best_effort', _); }
       }
 
       if (pinnedId) {
@@ -480,7 +481,7 @@ export class MessagePinService {
               ],
             },
           });
-        } catch (_) {}
+        } catch (_) { logBestEffortError('message_pin.message_findFirst', _); }
 
         if (!msg) {
           msg = memoryMessages.find(
@@ -507,14 +508,14 @@ export class MessagePinService {
                   data: { session_data: session },
                 });
               }
-            } catch (_) {}
+            } catch (_) { logBestEffortError('message_pin.conversation_findFirst', _); }
             try {
               const { conversationService } = await import('./conversation.service');
               const inMemConv = await conversationService.getConversationById(conversationId, tenantId);
               if (inMemConv && inMemConv.session_data) {
                 delete (inMemConv.session_data as any).pinned_message_id;
               }
-            } catch (_) {}
+            } catch (_) { logBestEffortError('message_pin.best_effort', _); }
             return null;
           }
 

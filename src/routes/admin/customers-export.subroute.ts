@@ -5,6 +5,7 @@ import { auditService } from '../../services/audit.service';
 import { tenantOf } from './route-helpers';
 import { normalizePhoneID } from '../../utils/phone-normalizer';
 import { getClinicLocationAsync } from '../../config/clinic-location';
+import { logRouteError } from '../shared/route-error-logger';
 
 export async function customersExportRoutes(fastify: FastifyInstance) {
   /**
@@ -20,6 +21,7 @@ export async function customersExportRoutes(fastify: FastifyInstance) {
         .status(200)
         .send({ success: true, stats });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.customers-export');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -112,6 +114,7 @@ export async function customersExportRoutes(fastify: FastifyInstance) {
           .status(200)
           .send(csv);
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers-export');
         return reply.status(500).send({
           success: false,
           error: err.message || 'Gagal mengekspor audience Meta.',
@@ -143,6 +146,7 @@ export async function customersExportRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.customers-export');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -362,6 +366,7 @@ export async function customersExportRoutes(fastify: FastifyInstance) {
             },
           });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers-export');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }

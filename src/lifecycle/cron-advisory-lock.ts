@@ -1,5 +1,6 @@
 import { prisma } from '../db/client';
 import { trackInterval, clearIntervalTracked } from './interval-registry';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Stage 5 / K-001 & P0-C — Distributed Lock & Lease untuk Cron Runner.
@@ -160,7 +161,7 @@ export class CronAdvisoryLock {
         SET expires_at = NOW()
         WHERE job_name = 'cron_runner' AND holder_id = ${this.holderId}
       `;
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('cron_advisory_lock.best_effort', _scErr2); }
 
     try {
       await prisma.$queryRaw`

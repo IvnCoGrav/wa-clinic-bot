@@ -4,6 +4,7 @@ import { liveChatService } from '../../services/live-chat.service';
 import { messageService } from '../../services/message.service';
 import { auditService } from '../../services/audit.service';
 import { getLiveChatHub } from '../../services/live-chat-hub.service';
+import { logRouteError } from '../shared/route-error-logger';
 import {
   staffTripTrackingService,
   evaluateArrivalGeofence,
@@ -23,6 +24,7 @@ import { createSseCleanup } from '../../utils/sse-lifecycle';
 import { resolveSessionTenantId } from '../admin/route-helpers';
 import { logStaffRejection } from '../../utils/staff-rejection-log';
 import { loadAuthorizedReservation } from '../../services/staff-reservation-access.service';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Penomoran event SSE monotonik proses-wide (Fase 0.4). Menjamin id selalu naik
@@ -230,6 +232,7 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
         await messageService.markConversationMessagesAsRead(id, tenantId);
         return reply.status(200).send({ success: true, message: 'Percakapan ditandai telah dibaca.' });
       } catch (err: any) {
+        logRouteError(request, err, 'staff.today.mark-read');
         return reply.status(500).send({ success: false, error: err.message || 'Gagal menandai telah dibaca' });
       }
     }
@@ -696,8 +699,8 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
             effectiveLng = Number(plng);
             originSource = 'prev_patient';
           }
-        } catch {
-          /* DB offline → biarkan unknown (fail-open, bukan error) */
+        } catch (_scErr3) {
+          logBestEffortError('today.reservation_findFirst', _scErr3);
         }
       }
 
@@ -731,7 +734,7 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
                 updatedAt: departRecord.updatedAt,
               },
             })
-            .catch(() => {});
+            .catch((_scErr3) => logBestEffortError('today.livechat_hub', _scErr3));
         } catch (tripErr: any) {
           console.warn('[STAFF OTW] trip ping skipped:', tripErr?.message || tripErr);
         }
@@ -833,7 +836,7 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
               updatedAt: record.updatedAt,
             },
           })
-          .catch(() => {});
+          .catch((_scErr3) => logBestEffortError('today.livechat_hub', _scErr3));
 
         // 2) Auto-stop: terapis sudah di radius kedatangan → matikan pemancar di HP.
         if (arrival.isArrived) {
@@ -850,7 +853,7 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
                 distanceM: arrival.distanceM,
               },
             })
-            .catch(() => {});
+            .catch((_scErr3) => logBestEffortError('today.livechat_hub', _scErr3));
           return reply.status(200).send({
             success: true,
             autoStop: true,
@@ -891,7 +894,7 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
                 formattedArrivalWib: delay.formattedArrivalWib,
               },
             })
-            .catch(() => {});
+            .catch((_scErr3) => logBestEffortError('today.livechat_hub', _scErr3));
         }
 
         return reply.status(200).send({ success: true, data: { areaName: record.areaName, updatedAt: record.updatedAt } });
@@ -924,7 +927,7 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
       const cleared = staffTripTrackingService.clearTrip(tenantId, reservationId);
       getLiveChatHub()
         .publish({ type: 'staff.trip_closed', tenantId, payload: { reservationId, staffId } })
-        .catch(() => {});
+        .catch((_scErr2) => logBestEffortError('today.livechat_hub', _scErr2));
       return reply.status(200).send({ success: true, data: { cleared } });
     }
   );
@@ -1468,7 +1471,7 @@ export async function staffTodayRoutes(fastify: FastifyInstance) {
       if (closed) return;
       try {
         reply.raw.write(': ping\n\n');
-      } catch (err) {}
+      } catch (err) { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }
     }, 15000);
     if ((heartbeat as any).unref) (heartbeat as any).unref();
 

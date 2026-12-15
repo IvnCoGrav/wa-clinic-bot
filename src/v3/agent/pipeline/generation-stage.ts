@@ -11,6 +11,7 @@ import { ContextGrounder, GroundingOutput } from './context-grounder';
 import { salvageToolCallsFromDsml } from './dsml-tool-salvage';
 import type { V3RetrievedChunk, AgentRunnerOutput } from '../agent-runner';
 import type { NormalizedQuotedMessage } from '../../../utils/canonical-message-normalizer';
+import { logBestEffortError } from '../../../utils/safe-catch';
 
 const GLM_TIMEOUT_MS = Math.max(1000, parseInt(process.env.LLM_TIMEOUT_GLM_MS || '60000', 10) || 60000);
 const V3_DEFAULT_TIMEOUT_MS = 25000;
@@ -136,7 +137,7 @@ function parseCall1Data(data: any, options?: { allowedToolNames?: string[] }): {
         let a: any = {};
         try {
           a = typeof tc.function?.arguments === 'string' ? JSON.parse(tc.function.arguments) : tc.function?.arguments || {};
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('generation_stage.best_effort', _scErr3); }
         return { name: tc.function?.name || 'unknown', args: a, _raw: tc };
       })
     : ([] as any[]);
@@ -332,7 +333,7 @@ export function createTelemetry(turn: TurnState): TurnTelemetry {
         error: error ?? null,
         usage: usage ?? null,
       });
-    } catch {}
+    } catch (_scErr3) { logBestEffortError('generation_stage.best_effort', _scErr3); }
   };
   const calcCostFor = async (prompt: number, completion: number, cachedPrompt = 0): Promise<number> => {
     try {
@@ -387,7 +388,7 @@ export function createTelemetry(turn: TurnState): TurnTelemetry {
         toolsCalled: params.toolsCalled,
         callSequence: params.callSequence,
       });
-    } catch {}
+    } catch (_scErr3) { logBestEffortError('generation_stage.best_effort', _scErr3); }
   };
   const traceExecution = async (params: {
     reply: string;
@@ -445,7 +446,7 @@ export async function persistTurnMessages(opts: {
         content: opts.finalReply,
       });
     }
-  } catch (e) {}
+  } catch (e) { logBestEffortError('generation_stage.best_effort', e); }
 }
 
 /**
@@ -486,7 +487,7 @@ export async function reportTurnError(
       error: { message: err?.message || 'V3_AGENT_ERROR' },
       usage: null,
     });
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('generation_stage.best_effort', _scErr2); }
   try {
     const { recordLlmExecution } = await import('../../../utils/llm-execution-logger');
     recordLlmExecution({
@@ -506,7 +507,7 @@ export async function reportTurnError(
       status: 'ERROR',
       errorMessage: safeErrorMessage,
     });
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('generation_stage.best_effort', _scErr2); }
   return {
     replyText: OUTAGE_TRANSITION_REPLY,
     executedTools: [],
@@ -627,7 +628,7 @@ export class GenerationStage {
           toolsSent: baseToolsForCall1.map((t: any) => t?.function?.name || t?.name),
           timestamp: new Date().toISOString(),
         }));
-      } catch {}
+      } catch { /* safe-catch-ok: best-effort non-critical diagnostic/telemetry formatting */ }
     }
     let toolsForCall1: any[] = baseToolsForCall1;
     if (typeof dynamicToolChoice === 'object' && dynamicToolChoice?.function?.name) {
@@ -862,7 +863,7 @@ export class GenerationStage {
           calledTools: calledToolNames,
           timestamp: new Date().toISOString(),
         }));
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('generation_stage.best_effort', _scErr3); }
       let classification: string;
       if (!maskingEval.isSaveReservationAllowed && isSaveCalled) {
         classification = 'LLM_OVER_TRIGGER';
@@ -890,7 +891,7 @@ export class GenerationStage {
         suspectOverRestrictive: maskingEval.suspectOverRestrictive,
         timestamp: new Date().toISOString(),
       }));
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('generation_stage.best_effort', _scErr2); }
 
     return { assistantMessage, toolCalls, reasoning, commitment: commitmentVerdict, allowedToolNames };
   }
@@ -1032,7 +1033,7 @@ export class GenerationStage {
           timestamp: new Date().toISOString(),
         }));
       }
-    } catch {}
+    } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
     turn.generatorReasoning = secondCallReasoning || null;
 
     // Plan 7 (Audit 216683 - Garansi Sapaan Resmi Turn-0):

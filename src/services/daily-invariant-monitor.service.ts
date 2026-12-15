@@ -5,6 +5,7 @@
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { alertService, AlertType, AlertSeverity } from './alert.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface InvariantViolation {
   key: string;
@@ -162,7 +163,7 @@ export async function autoRepairLtvDrift(tenantId: string = DEFAULT_TENANT_ID): 
               }),
             },
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('daily_invariant_monitor.auditLog_create', _scErr3); }
       } catch (err: any) {
         console.warn(`[INVARIANT MONITOR] Auto-repair LTV failed for customer ${item.id}:`, err?.message);
       }

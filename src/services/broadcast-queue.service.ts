@@ -3,7 +3,9 @@ import Redis from 'ioredis';
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { getWibNow, WIB_OFFSET_MS } from '../utils/wib-time';
+import { incrementLogMetric } from '../utils/log-sink';
 import dotenv from 'dotenv';
+import { logBestEffortError } from '../utils/safe-catch';
 
 dotenv.config();
 
@@ -16,6 +18,7 @@ export interface BroadcastJobData {
 export class BroadcastQueueService {
   private queueName = 'broadcast_queue';
   private redisEnabled = false;
+  private lastErrorLogAt = 0;
   private redisClient: Redis | null = null;
   private queue: Queue | null = null;
   private worker: Worker | null = null;
@@ -37,8 +40,15 @@ export class BroadcastQueueService {
         lazyConnect: true,
       });
 
-      this.redisClient.on('error', () => {
+      this.redisClient.on('error', (err: any) => {
+        const wasEnabled = this.redisEnabled;
         this.redisEnabled = false;
+        const now = Date.now();
+        if (wasEnabled || now - this.lastErrorLogAt >= 60_000) {
+          this.lastErrorLogAt = now;
+          incrementLogMetric('redisTransitionErrors');
+          console.error(`[Broadcast Queue] Redis error: ${err?.message || err}`);
+        }
       });
 
       this.redisClient.connect()
@@ -233,7 +243,7 @@ export class BroadcastQueueService {
           await prisma.followUp.update({
             where: { id: followUpId },
             data: { status: 'SKIPPED', cancel_reason: 'bypass_label' },
-          }).catch(() => {});
+          }).catch((_scErr3) => logBestEffortError('broadcast_queue.followUp_update', _scErr3));
           return;
         }
       } catch (gateErr: any) {
@@ -266,15 +276,15 @@ export class BroadcastQueueService {
       try {
         const fresh = await prisma.followUp.findUnique({
           where: { id: followUpId },
-          select: { status: true },
+          select: { status: true, next_retry_at: true },
         });
-        if (!fresh || ['PENDING', 'QUEUED'].includes(String((fresh as any).status))) {
+        if (!fresh || (['PENDING', 'QUEUED'].includes(String((fresh as any).status)) && !(fresh as any).next_retry_at)) {
           await prisma.followUp.update({
             where: { id: followUpId },
             data: { status: 'PENDING' },
           });
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('broadcast_queue.followUp_findUnique', _); }
     }
   }
 
@@ -300,7 +310,7 @@ export class BroadcastQueueService {
   public async close(): Promise<void> {
     if (this.queue) await this.queue.close();
     if (this.worker) await this.worker.close();
-    if (this.redisClient) await this.redisClient.quit().catch(() => {});
+    if (this.redisClient) await this.redisClient.quit().catch(() => { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ });
   }
 
   /**

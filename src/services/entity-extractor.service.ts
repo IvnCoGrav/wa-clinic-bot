@@ -10,6 +10,7 @@ import { getGazetteerAreas, escapeRegex, resolvePrefixMatches } from '../utils/g
 import { telemetryService } from './telemetry.service';
 import { getStringSimilarity } from '../utils/similarity';
 import { isClinicLocationQuestion, QUESTION_LEAD_RE } from '../utils/location-classifier';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export { isClinicLocationQuestion };
 
@@ -672,7 +673,7 @@ OUTPUT WAJIB JSON VALID DENGAN FORMAT:
             startedAt,
             usage: callResult.data?.usage,
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('entity_extractor.best_effort', _scErr3); }
 
         try {
           const { recordLlmExecution } = await import('../utils/llm-execution-logger');
@@ -708,7 +709,7 @@ OUTPUT WAJIB JSON VALID DENGAN FORMAT:
             completionTokens: nluCompletion,
             totalTokens: nluPrompt != null || nluCompletion != null ? (nluPrompt || 0) + (nluCompletion || 0) : undefined,
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('entity_extractor.best_effort', _scErr3); }
 
         return result;
       }
@@ -731,7 +732,7 @@ OUTPUT WAJIB JSON VALID DENGAN FORMAT:
           startedAt,
           error: { message: err?.message },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('entity_extractor.best_effort', _scErr3); }
       console.warn(`[ENTITY EXTRACTOR] LLM failed for ${context?.customerPhone || 'unknown'}, falling back to deterministic baseline`);
       return baseline;
     }

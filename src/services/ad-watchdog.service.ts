@@ -4,6 +4,7 @@ import { getWibNow, startOfTodayWib, formatWibDateYYYYMMDD, formatWibTime } from
 import { adFunnelMetricsService, FunnelMetrics } from './ad-funnel-metrics.service';
 import { AlertService, AlertType, AlertSeverity } from './alert.service';
 import { resolveGatewayForTenant } from '../integrations/whatsapp/factory';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /** Normalisasi nomor WA ke format 62xxxx (tanpa + dan spasi). */
 function normalizeWaRecipient(raw: string): string {
@@ -80,8 +81,8 @@ async function sendWatchdogWhatsappCopies(params: {
             metadata: { via: 'ad-watchdog', channel: 'WHATSAPP' },
           },
         });
-      } catch {
-        // P2002/DB offline: abaikan, jangan ganggu pengiriman utama
+      } catch (_scErr2) {
+        logBestEffortError('ad_watchdog.best_effort', _scErr2);
       }
     }
   }
@@ -425,8 +426,8 @@ export async function checkAndNotify(
       if (recentAlert) {
         return { sent: false, signal: evalResult.primarySignal, reason: 'COOLDOWN_ACTIVE' };
       }
-    } catch {
-      // Fail-open: jika cek log gagal, lanjutkan delivery alert
+    } catch (_scErr2) {
+      logBestEffortError('ad_watchdog.best_effort', _scErr2);
     }
   }
 
@@ -441,7 +442,7 @@ export async function checkAndNotify(
       ? await tPromise.catch(() => null)
       : (tPromise ? await tPromise : null);
     if (t?.name) tenantName = t.name;
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('ad_watchdog.best_effort', _scErr2); }
 
   const finalMessage = formatMessage(
     {

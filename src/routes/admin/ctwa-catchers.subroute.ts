@@ -7,6 +7,7 @@ import {
   invalidateCtwaCatcherCache,
 } from '../../services/ctwa-text-catcher.service';
 import { resolveSessionTenantId } from './route-helpers';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * CTWA Greeting Catcher admin API (tenant-scoped).
@@ -156,7 +157,7 @@ export async function ctwaCatchersAdminRoutes(fastify: FastifyInstance) {
           payload: { campaign_name: v.campaign_name },
           ipAddress: request.ip,
         })
-        .catch(() => {});
+        .catch((_scErr3) => logBestEffortError('ctwa_catchers.audit_log', _scErr3));
       return reply.status(201).send({ success: true, data: created });
     } catch (err: any) {
       return reply.status(503).send({ success: false, error: `DB tidak tersedia: ${String(err?.message || err).slice(0, 160)}` });
@@ -192,7 +193,7 @@ export async function ctwaCatchersAdminRoutes(fastify: FastifyInstance) {
             payload: validated.value,
             ipAddress: request.ip,
           })
-          .catch(() => {});
+          .catch((_scErr3) => logBestEffortError('ctwa_catchers.audit_log', _scErr3));
         return reply.status(200).send({ success: true, data: updated });
       } catch (err: any) {
         return reply.status(503).send({ success: false, error: `DB tidak tersedia: ${String(err?.message || err).slice(0, 160)}` });
@@ -223,7 +224,7 @@ export async function ctwaCatchersAdminRoutes(fastify: FastifyInstance) {
             payload: null,
             ipAddress: request.ip,
           })
-          .catch(() => {});
+          .catch((_scErr3) => logBestEffortError('ctwa_catchers.audit_log', _scErr3));
         return reply.status(200).send({ success: true, data: { id } });
       } catch (err: any) {
         return reply.status(503).send({ success: false, error: `DB tidak tersedia: ${String(err?.message || err).slice(0, 160)}` });

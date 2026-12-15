@@ -5,6 +5,7 @@ import { auditService } from '../../services/audit.service';
 import { tenantOf } from './route-helpers';
 import { LocationSource } from '@prisma/client';
 import { relinkActiveReservationsForCard } from './customers-address.subroute';
+import { logRouteError } from '../shared/route-error-logger';
 
 export async function customersLocationRoutes(fastify: FastifyInstance) {
   /**
@@ -19,6 +20,7 @@ export async function customersLocationRoutes(fastify: FastifyInstance) {
         const ongkir = await customerService.getLastDeliveryFee(id, tenantId);
         return reply.status(200).send({ success: true, ongkir });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers-location');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -57,6 +59,7 @@ export async function customersLocationRoutes(fastify: FastifyInstance) {
           message: `Lokasi & ongkir berhasil dimutakhirkan berdasarkan ${result.data!.sourceLabel} (Jarak: ${result.data!.distanceKm.toFixed(2)} km, Ongkir: Rp ${ongkirStr}).`,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers-location');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }

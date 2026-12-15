@@ -1,5 +1,6 @@
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from './tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export type BaselineMode = 'weekday' | 'calendar';
 
@@ -123,8 +124,8 @@ export async function getAnalyticsBaselineSettings(
     if (override && typeof override === 'object') {
       resolved = normalizeAnalyticsBaselineSettings(override);
     }
-  } catch {
-    // DB offline atau query error -> gunakan default aman
+  } catch (_scErr2) {
+    logBestEffortError('analytics_baseline.best_effort', _scErr2);
   }
 
   settingsCache.set(tenantId, {

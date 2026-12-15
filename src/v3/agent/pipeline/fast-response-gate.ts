@@ -14,6 +14,7 @@ import { TEMPLATES } from '../../../config/persona';
 import { extractFastIntents } from '../persona';
 import type { AgentRunnerOutput } from '../agent-runner';
 import { deriveConversationState } from './phase-resolver';
+import { logBestEffortError } from '../../../utils/safe-catch';
 
 /** Balasan closing deterministik pasca-reservasi (0 token, tanpa janji jadwal). */
 export const POST_RESERVATION_CLOSING =
@@ -212,7 +213,7 @@ export class FastResponseGate {
             direction: Direction.OUTBOUND,
             content: staticPhotoReply,
           });
-        } catch (e) {}
+        } catch (e) { logBestEffortError('fast_response_gate.best_effort', e); }
       }
       return {
         handled: true,
@@ -251,7 +252,7 @@ export class FastResponseGate {
             && ctwa.anchorCheckPassed && !ctwa.anchorBypassed) {
             staticSource = 'ctwa';
           }
-        } catch { /* fail-open ke LLM */ }
+        } catch (_scErr2) { logBestEffortError('fast_response_gate.best_effort', _scErr2); }
         if (!staticSource) {
           const leadCheck = isPureLeadGreeting(cleanIncomingText);
           if (leadCheck.isLeadGreeting) {
@@ -286,7 +287,7 @@ export class FastResponseGate {
               direction: Direction.OUTBOUND,
               content: staticReply,
             });
-          } catch (e) {}
+          } catch (e) { logBestEffortError('fast_response_gate.best_effort', e); }
         }
         return {
           handled: true,
@@ -326,7 +327,7 @@ export class FastResponseGate {
           session = await GoalTracker.updateGoalSession(conversationId, {
             booking: { ...(session.booking || {}), isConfirmed: session.booking?.isConfirmed ?? false, handoffClosingSent: true },
           }, tenantId);
-        } catch (e) {}
+        } catch (e) { logBestEffortError('fast_response_gate.goal_tracker', e); }
         if (!skipDbLogging) {
           try {
             const { messageService } = await import('../../../services/message.service');
@@ -337,7 +338,7 @@ export class FastResponseGate {
               direction: Direction.OUTBOUND,
               content: replyMessage,
             });
-          } catch (e) {}
+          } catch (e) { logBestEffortError('fast_response_gate.best_effort', e); }
         }
         console.log(JSON.stringify({ event: isScheduleCheck ? 'SCHEDULE_CHECK_HANDOFF_CLOSING' : 'POST_RESERVATION_HANDOFF_CLOSING', tenantId, conversationId, timestamp: new Date().toISOString() }));
         return {

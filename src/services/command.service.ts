@@ -6,6 +6,7 @@ import { messageService } from './message.service';
 import { prisma } from '../db/client';
 import { getConversationRepository } from '../repositories/conversation.repository';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * CommandService — menangani perintah slash yang diketik customer langsung di chat
@@ -180,7 +181,7 @@ export class CommandService {
       const { googleCalendarService } = await import('./google-calendar.service');
       for (const r of reservations) {
         if (r.google_calendar_event_id) {
-          googleCalendarService.deleteEvent(r.google_calendar_event_id, tenantId).catch(() => {});
+          googleCalendarService.deleteEvent(r.google_calendar_event_id, tenantId).catch((_scErr2) => logBestEffortError('command.google_calendar', _scErr2));
         }
       }
     } catch (err: any) {

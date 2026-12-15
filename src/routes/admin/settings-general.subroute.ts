@@ -4,6 +4,8 @@ import { auditService } from '../../services/audit.service';
 import { requireTenantId, resolveTenantId, updateTenantSettingsSafely } from './settings-helpers';
 import { parseMetaPixelId, parseWhatsappNumber } from '../../utils/landing-fields';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 let cachedWahaHealth = { status: 'WORKING', lastChecked: 0 };
 
@@ -17,6 +19,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
       const settings = await customerService.getMqlSettings(resolveTenantId(request));
       return reply.status(200).send({ success: true, data: settings });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-general');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -55,6 +58,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data: updated, message: 'Setting MQL berhasil diperbarui.' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -70,7 +74,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
       try {
         const tenant = await prisma.tenant.findUnique({ where: { id: resolveTenantId(request) } });
         tenantRetention = tenant?.media_retention_days ?? null;
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('settings_general.tenant_findUnique', _scErr4); }
       return reply.status(200).send({
         success: true,
         data: {
@@ -79,6 +83,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-general');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -132,6 +137,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           message: 'Retensi media Live Chat berhasil diperbarui.',
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -159,6 +165,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-general');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -219,6 +226,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           data: { pricelistImageUrl: result.url },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -252,6 +260,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-general');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -346,6 +355,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -386,6 +396,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-general');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -445,6 +456,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -469,6 +481,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-general');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -614,6 +627,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           data: updatedPaymentInfo,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -686,9 +700,9 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
             tenantId,
             payload: { globalBotActive },
           } as any)
-          .catch(() => {});
-      } catch {
-        // Best-effort: perubahan status sudah tersimpan.
+          .catch((_scErr3) => logBestEffortError('settings_general.livechat_hub', _scErr3));
+      } catch (_scErr3) {
+        logBestEffortError('settings_general.livechat_hub', _scErr3);
       }
 
       return reply.status(200).send({
@@ -802,6 +816,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -821,7 +836,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           new Promise<string>((resolve) => setTimeout(() => resolve(cachedWahaHealth.status), 1200))
         ]);
         cachedWahaHealth = { status: wahaStatus, lastChecked: now };
-      } catch (_) {}
+      } catch (_) { logBestEffortError('settings_general.best_effort', _); }
     }
     const uptime = process.uptime();
 
@@ -838,6 +853,8 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
     // K-005/G8: status cron dari heartbeat DB (menjangkau proses worker terpisah).
     const { getCronHealthSnapshotAsync } = await import('../../lifecycle/cron-health');
     const cronHealth = await getCronHealthSnapshotAsync();
+    const { getLogSinkStats } = await import('../../utils/log-sink');
+    const logStats = getLogSinkStats();
 
     return reply.status(200).send({
       success: true,
@@ -848,6 +865,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
       telegramEmergencyAlerts: 'CONFIGURED',
       systemUptimeSeconds: uptime,
       cronHealth: cronHealth.status,
+      logHealth: logStats,
       data: {
         wahaStatus,
         redisQueue,
@@ -860,6 +878,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         telegramEmergencyAlerts: 'CONFIGURED',
         systemUptimeSeconds: uptime,
         cronHealth,
+        logHealth: logStats,
       },
     });
   });
@@ -932,6 +951,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           data: { autoSendPurchaseCapi: false, deprecated: true },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -954,6 +974,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
       }
       return reply.status(200).send({ success: true, data: policies });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-general');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -1000,7 +1021,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
           try {
             const { invalidateGreetingTemplateCache } = await import('../../services/greeting-template.service');
             invalidateGreetingTemplateCache(tenantId);
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('settings_general.best_effort', _scErr4); }
         }
         await auditService.logAdminAction({
           apiKey: (request as any).adminKeyUsed,
@@ -1013,6 +1034,7 @@ export async function settingsGeneralRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, data: policy });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-general');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }

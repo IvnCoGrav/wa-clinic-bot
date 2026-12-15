@@ -10,6 +10,7 @@ import {
 } from '../config/followup-scheduling';
 import { getFollowUpMaxPerDay } from '../config/followup-quota';
 import { updateTenantSettingsSafely, getFollowUpHolidayConfig } from './tenant-settings.store';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export class FollowUpHolidayService {
   /**
@@ -241,7 +242,7 @@ export class FollowUpHolidayService {
         await prisma.adminNotificationLog.deleteMany({
           where: { idempotency_key: claimKey },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('followup_holiday.adminNotificationLog_deleteMany', _scErr3); }
       return null;
     }
   }

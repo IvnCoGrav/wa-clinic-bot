@@ -4,6 +4,8 @@ import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { knowledgeBaseService } from '../../services/knowledge.service';
 import { auditService } from '../../services/audit.service';
 import { resolveSessionTenantId } from './route-helpers';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
   /**
@@ -166,7 +168,7 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
         // Beri makna pada antrean sebelumnya agar loop ditutup.
         await prisma.conversation
           .update({ where: { id }, data: { review_flagged: false } as any })
-          .catch(() => {});
+          .catch((_scErr3) => logBestEffortError('knowledge.db_undefined', _scErr3));
 
         const { resolveGatewayForTenant } = await import('../../integrations/whatsapp/factory');
         const gateway = await resolveGatewayForTenant(tenantIdResolve);
@@ -184,6 +186,7 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, message: 'Pertanyaan berhasil dijawab dan disimpan ke FAQ.' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.knowledge');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -253,8 +256,8 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
 
         try {
           const { faqCacheService } = await import('../../services/faq-cache.service');
-          await faqCacheService.invalidateAll(updated?.tenant_id || tenantId).catch(() => {});
-        } catch (_) {}
+          await faqCacheService.invalidateAll(updated?.tenant_id || tenantId).catch((_scErr4) => logBestEffortError('knowledge.cache_invalidate', _scErr4));
+        } catch (_) { logBestEffortError('knowledge.cache_invalidate', _); }
 
         return reply.status(200).send({
           success: true,
@@ -275,8 +278,8 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
         if (updatedInMemory) {
           try {
             const { faqCacheService } = await import('../../services/faq-cache.service');
-            await faqCacheService.invalidateAll(tenantId).catch(() => {});
-          } catch (_) {}
+            await faqCacheService.invalidateAll(tenantId).catch((_scErr4) => logBestEffortError('knowledge.cache_invalidate', _scErr4));
+          } catch (_) { logBestEffortError('knowledge.cache_invalidate', _); }
 
           return reply.status(200).send({
             success: true,
@@ -286,6 +289,7 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
           });
         }
 
+        logRouteError(request, err, 'admin.knowledge.update');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -312,8 +316,8 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
         await prisma.knowledgeChunk.delete({ where: { id: existing.id } });
         try {
           const { faqCacheService } = await import('../../services/faq-cache.service');
-          await faqCacheService.invalidateAll(tenantId).catch(() => {});
-        } catch (_) {}
+          await faqCacheService.invalidateAll(tenantId).catch((_scErr4) => logBestEffortError('knowledge.cache_invalidate', _scErr4));
+        } catch (_) { logBestEffortError('knowledge.cache_invalidate', _); }
 
         await auditService.logAdminAction({
           apiKey: (request as any).adminKeyUsed,
@@ -325,6 +329,7 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, message: 'Knowledge chunk deleted successfully' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.knowledge.update');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -358,8 +363,8 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
       const importedCount = importResult.imported;
       try {
         const { faqCacheService } = await import('../../services/faq-cache.service');
-        await faqCacheService.invalidateAll(tenantId).catch(() => {});
-      } catch (_) {}
+        await faqCacheService.invalidateAll(tenantId).catch((_scErr3) => logBestEffortError('knowledge.cache_invalidate', _scErr3));
+      } catch (_) { logBestEffortError('knowledge.cache_invalidate', _); }
 
       await auditService.logAdminAction({
         apiKey: (request as any).adminKeyUsed,
@@ -398,8 +403,8 @@ export async function knowledgeAdminRoutes(fastify: FastifyInstance) {
       const chunkCount = await knowledgeBaseService.importDocument(documentName, textContent, tenantId);
       try {
         const { faqCacheService } = await import('../../services/faq-cache.service');
-        await faqCacheService.invalidateAll(tenantId).catch(() => {});
-      } catch (_) {}
+        await faqCacheService.invalidateAll(tenantId).catch((_scErr3) => logBestEffortError('knowledge.cache_invalidate', _scErr3));
+      } catch (_) { logBestEffortError('knowledge.cache_invalidate', _); }
 
       await auditService.logAdminAction({
         apiKey: (request as any).adminKeyUsed,

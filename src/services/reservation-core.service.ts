@@ -6,6 +6,7 @@ import type { BabyDetail } from '../utils/reservation-text-parser';
 import { PURCHASE_REVIEW_NOT_APPLICABLE } from './capi-review-status';
 import { resolveMaternalState } from './maternal-state.service';
 import { effectiveDuration, intervalsOverlap } from './slot-overlap.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Canonical Reservation Domain Service — Single Source of Truth untuk SEMUA
@@ -257,7 +258,9 @@ function reportConflictCheckDegraded(scope: 'customer' | 'staff', tenantId: stri
         metadata: { scope, reason },
       })
     )
-    .catch(() => {});
+    .catch((alertErr) => {
+      logBestEffortError('reservation.conflict_alert', alertErr, { scope, tenantId });
+    });
   if (process.env.NODE_ENV === 'production') {
     throw new ConflictCheckUnavailableError(scope, reason);
   }
@@ -498,7 +501,7 @@ export async function resolveCustomerAddressId(params: {
           createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
           lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : new Date().toISOString(),
         }));
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('reservation_core.best_effort', _scErr3); }
     }
     if (!list.length) return null;
 
@@ -506,13 +509,13 @@ export async function resolveCustomerAddressId(params: {
     let customer: any = null;
     try {
       customer = await customerService.getCustomerById(customerId, tenantId);
-    } catch {}
+    } catch (_scErr3) { logBestEffortError('reservation_core.best_effort', _scErr3); }
     if (!customer && params.db && typeof params.db.customer?.findUnique === 'function') {
       try {
         customer = await params.db.customer.findUnique({
           where: { id: customerId, tenant_id: tenantId },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('reservation_core.best_effort', _scErr3); }
     }
 
     if (
@@ -718,7 +721,7 @@ async function syncReservationItems(params: {
           where: { tenant_id: tenantId },
           select: { id: true, service_id: true, name: true, promo_price: true, original_price: true, duration_minutes: true },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('reservation_core.best_effort', _scErr3); }
 
       for (const name of rawNames) {
         const matched = (catalogServices || []).find(
@@ -762,7 +765,9 @@ async function syncReservationItems(params: {
     if (itemsToInsert.length > 0) {
       try {
         await db.reservationItem.deleteMany({ where: { reservation_id: reservationId } });
-      } catch {}
+      } catch (delErr) {
+        logBestEffortError('reservation.sync_items_delete', delErr, { reservationId, tenantId });
+      }
 
       if (typeof db.reservationItem.createMany === 'function') {
         await db.reservationItem.createMany({ data: itemsToInsert });
@@ -773,7 +778,8 @@ async function syncReservationItems(params: {
       }
     }
   } catch (err: any) {
-    // Best-effort dual-write ke reservation_items
+    // Best-effort dual-write ke reservation_items (harus tercatat ke log forensik).
+    logBestEffortError('reservation.sync_items', err, { reservationId, tenantId });
   }
 }
 
@@ -852,7 +858,7 @@ export class ReservationCoreService {
         const { getOperationalHours, isOutsideOperationalHours } = await import('../config/operational-hours');
         const hours = await getOperationalHours(tenantId);
         if (isOutsideOperationalHours(bookingDate, hours)) outsideHoursTag = '[OUTSIDE_HOURS] Perlu konfirmasi bidan (di luar jam operasional)\n';
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('reservation_core.best_effort', _scErr2); }
     }
     const effectiveRawText =
       `${outsideHoursTag}${rawText ||
@@ -933,8 +939,8 @@ export class ReservationCoreService {
           console.log(`[RESERVATION CORE] Idempotent hit request_id=${requestId} → reservation ${existingByRequest.id}.`);
           return { mode: 'idempotent', result: { reservation: existingByRequest, isNew: false, isUpdate: false } };
         }
-      } catch {
-        // DB offline → lanjut ke jalur normal (fallback).
+      } catch (_scErr3) {
+        logBestEffortError('reservation_core.best_effort', _scErr3);
       }
     }
 
@@ -1072,7 +1078,7 @@ export class ReservationCoreService {
              try {
                await db.reservation.update({ where: { id: dup.id }, data: { status: 'cancelled' } });
                consolidatedCount++;
-             } catch {}
+             } catch (_scErr3) { logBestEffortError('reservation_core.best_effort', _scErr3); }
            }
            if (consolidatedCount > 0) {
              console.log(`[RESERVATION CORE] Auto-consolidated ${consolidatedCount} duplicate(s) for customer ${customerId} (kept ${primary.id}).`);
@@ -1189,7 +1195,9 @@ export class ReservationCoreService {
         durationMinutes: duration,
         purchaseValue,
         items,
-      }).catch(() => {});
+      }).catch((err) => {
+        logBestEffortError('reservation.sync_items', err, { reservationId: reservation.id, tenantId });
+      });
     }
 
     if (outcome.mode === 'merged' || outcome.mode === 'created') {
@@ -1214,7 +1222,9 @@ export class ReservationCoreService {
         customerName: customerName || undefined,
         treatmentDetail: treatmentDetail || undefined,
         bookingDate: bookingDate || undefined,
-      }).catch(() => {});
+      }).catch((err) => {
+        logBestEffortError('reservation.notify_same_day', err, { reservationId: reservation.id, tenantId });
+      });
     }
 
     // Follow-up otomatis untuk reservasi confirmed (efek samping terstandarisasi).

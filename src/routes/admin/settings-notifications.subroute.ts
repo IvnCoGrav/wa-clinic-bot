@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { prisma } from '../../db/client';
 import { auditService } from '../../services/audit.service';
 import { requireTenantId, resolveTenantId } from './settings-helpers';
+import { logRouteError } from '../shared/route-error-logger';
 
 export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
   /**
@@ -56,6 +57,7 @@ export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-notifications');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -86,6 +88,7 @@ export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
         message: 'Token pairing Telegram baru berhasil dibuat.',
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-notifications');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -178,6 +181,7 @@ export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
           message: 'Pengaturan Laporan Operasional Harian & Telegram berhasil disimpan.',
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-notifications');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -212,6 +216,7 @@ export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-notifications');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -304,6 +309,7 @@ export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-notifications');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -373,6 +379,7 @@ export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
         data: results,
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-notifications');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -449,6 +456,7 @@ export async function settingsNotificationsRoutes(fastify: FastifyInstance) {
           message: result.message,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-notifications');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }

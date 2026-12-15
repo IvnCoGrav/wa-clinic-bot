@@ -1,7 +1,9 @@
 import { prisma } from '../db/client';
 import { wahaClient } from '../integrations/waha/client';
+import { resolveGatewayForTenant } from '../integrations/whatsapp/factory';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { buildWahaWebhookHeaders } from '../config/waha-webhook-auth';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface ProviderQrData {
   provider: 'WAHA';
@@ -10,7 +12,29 @@ export interface ProviderQrData {
   qr: { mimetype: string; data: string } | null;
   qrExpiresInMs: number | null;
   message: string;
+  /**
+   * Hasil verifikasi setelah perintah putus dikirim. `false` = WAHA masih
+   * melaporkan session aktif (STOP/scan QR/FAILED), jadi route WAJIB menolak
+   * mengklaim sukses. Hanya diisi oleh disconnectSessionForTenant.
+   */
+  disconnected?: boolean;
+  /** `false` = status akhir tidak bisa dibaca (WAHA tidak terjangkau). */
+  verified?: boolean;
 }
+
+/**
+ * Status WAHA yang berarti session MASIH ADA / belum benar-benar terputus.
+ * Selama status ada di daftar ini, "Putuskan Koneksi" tidak boleh dilaporkan sukses.
+ */
+const WAHA_STATUS_STILL_ACTIVE = [
+  'WORKING',
+  'SCAN_QR_CODE',
+  'STARTING',
+  'AUTHENTICATING',
+  'STOPPING',
+  'FAILED',
+  'UNKNOWN',
+];
 
 /**
  * Status WAHA selain SCAN_QR_CODE/WORKING yang berarti QR tidak tersedia.
@@ -92,6 +116,32 @@ export class WhatsappProviderService {
    */
   public async getSessionIdForTenant(tenantId: string): Promise<string> {
     return this.resolveSessionId(tenantId);
+  }
+
+  /**
+   * Status sesi WAHA per tenant untuk gate pengiriman.
+   * `null` hanya terjadi bila resolusi sesi/adapter melempar exception tak
+   * terduga → pemanggil JANGAN memblokir (fail-open).
+   * WAHA tak terjangkau TIDAK menghasilkan `null`: `wahaClient.getSessionStatus`
+   * menelan error HTTP dan mengembalikan `'DISCONNECTED'`, yang oleh gate
+   * pengiriman diperlakukan sebagai status non-`WORKING` → DIBLOKIR
+   * (perilaku yang diinginkan, bukan fail-open).
+   */
+  public async getSessionStatusForTenant(tenantId: string = DEFAULT_TENANT_ID): Promise<string | null> {
+    try {
+      const sessionId = await this.resolveSessionId(tenantId);
+      return await wahaClient.getSessionStatus(sessionId);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Provider aktif tenant (`WAHA`/`WABA`) via gateway factory kanonis.
+   * Seam layanan agar route admin tidak mengimpor integrasi langsung.
+   */
+  public async getActiveProviderTypeForTenant(tenantId: string = DEFAULT_TENANT_ID): Promise<'WAHA' | 'WABA'> {
+    return (await resolveGatewayForTenant(tenantId)).providerType as 'WAHA' | 'WABA';
   }
 
   private statusMessage(status: string): string {
@@ -178,7 +228,7 @@ export class WhatsappProviderService {
         await wahaClient.createSession(sessionId, config);
       }
     } catch (err) {
-      // ignore
+      logBestEffortError('whatsapp_provider.best_effort', err);
     }
 
     const startResult = await wahaClient.startSession(sessionId);
@@ -316,17 +366,48 @@ export class WhatsappProviderService {
 
   /**
    * Menghentikan/Disconnect session WAHA per-tenant (POST .../session/disconnect).
+   *
+   * Kontrak jujur: hasil stop/delete tidak boleh diabaikan. Status akhir dibaca
+   * ulang dan hanya dilaporkan `disconnected: true` bila WAHA tidak lagi
+   * menyebut session ada. Bila status akhir tidak terbaca (WAHA mati), hasilnya
+   * `verified: false` — jangan mengklaim verifikasi yang tidak pernah dilakukan.
    */
   public async disconnectSessionForTenant(tenantId: string = DEFAULT_TENANT_ID): Promise<ProviderQrData> {
     const sessionId = await this.resolveSessionId(tenantId);
-    await wahaClient.stopSession(sessionId);
-    await wahaClient.deleteSession(sessionId);
+
+    // stop/delete di client sudah menelan error dan mengembalikan boolean, tetapi
+    // mock/adaptor lain bisa melempar — jangan biarkan satu kegagalan menggagalkan
+    // langkah berikutnya (delete tetap dicoba walau stop gagal).
+    const stopped = await Promise.resolve()
+      .then(() => wahaClient.stopSession(sessionId))
+      .catch(() => false);
+    const deleted = await Promise.resolve()
+      .then(() => wahaClient.deleteSession(sessionId))
+      .catch(() => false);
 
     let status: string;
+    let verified = true;
     try {
       status = await wahaClient.getSessionStatus(sessionId);
     } catch (err: any) {
-      status = 'STOPPED';
+      status = 'DISCONNECTED';
+      verified = false;
+    }
+
+    const stillActive = WAHA_STATUS_STILL_ACTIVE.includes(status);
+    const disconnected = !stillActive;
+
+    if (!disconnected) {
+      return {
+        provider: 'WAHA',
+        sessionId,
+        status,
+        qr: null,
+        qrExpiresInMs: null,
+        disconnected: false,
+        verified,
+        message: `Gagal memutuskan session: WAHA masih melaporkan status ${status}. Coba lagi atau gunakan Reset Session (stop=${stopped ? 'ok' : 'gagal'}, delete=${deleted ? 'ok' : 'gagal'}).`,
+      };
     }
 
     return {
@@ -335,8 +416,53 @@ export class WhatsappProviderService {
       status,
       qr: null,
       qrExpiresInMs: null,
-      message: 'Session WAHA telah terputus (Disconnected). Klik Mulai Session / Scan QR untuk menghubungkan kembali.',
+      disconnected: true,
+      verified,
+      message: verified
+        ? 'Session WAHA telah terputus (Disconnected). Klik Mulai Session / Scan QR untuk menghubungkan kembali.'
+        : 'Perintah putus sudah dikirim, tetapi status akhir tidak dapat diverifikasi karena server WAHA tidak terjangkau. Muat ulang status setelah WAHA pulih.',
     };
+  }
+
+  /**
+   * Sinkronkan status pin percakapan ke WhatsApp via WAHA App State (#387).
+   *
+   * Kontrak jujur: hanya berjalan bila flag tenant `sync_pin_to_whatsapp` aktif.
+   * Kegagalan sinkron TIDAK pernah melempar — pemanggil (route pin) melaporkannya
+   * sebagai `wahaSync: 'failed'` sementara pin internal tetap tersimpan di DB.
+   */
+  public async syncPinToWhatsAppForConversation(
+    tenantId: string,
+    conversationId: string,
+    pin: boolean
+  ): Promise<{ status: 'ok' | 'failed' | 'disabled'; error?: string }> {
+    try {
+      const tenant = await prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { sync_pin_to_whatsapp: true },
+      });
+      if (!tenant?.sync_pin_to_whatsapp) {
+        return { status: 'disabled' };
+      }
+
+      const conversation = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        include: { customer: { select: { phone: true } } },
+      });
+      const phone = conversation?.customer?.phone;
+      if (!phone) {
+        return { status: 'failed', error: 'Nomor WhatsApp customer tidak ditemukan untuk sinkronisasi pin.' };
+      }
+
+      const chatId = phone.includes('@') ? phone : `${phone}@s.whatsapp.net`;
+      const ok = await wahaClient.pinChat(chatId, pin);
+      if (!ok) {
+        return { status: 'failed', error: 'WAHA menolak sinkronisasi pin (sesi tidak aktif atau endpoint tidak tersedia).' };
+      }
+      return { status: 'ok' };
+    } catch (err: any) {
+      return { status: 'failed', error: `Sinkronisasi pin ke WhatsApp gagal: ${err?.message || 'error tidak dikenal'}` };
+    }
   }
 }
 

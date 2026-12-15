@@ -15,6 +15,7 @@ import {
   tryWahaMessageEndpoint,
   type WahaMessageCandidateOptions,
 } from './message-candidates';
+import { logBestEffortError } from '../../utils/safe-catch';
 dotenv.config();
 
 export interface WahaChat {
@@ -121,6 +122,11 @@ export interface IWahaClient {
   downloadMedia(messageId: string, chatId: string): Promise<Buffer | null>;
   deleteMessage(chatId: string, messageId: string, everyone?: boolean): Promise<boolean>;
   editMessage(chatId: string, messageId: string, newText: string): Promise<boolean>;
+  /**
+   * Pin/unpin percakapan di WhatsApp via endpoint kustom WAHA (App State `pin_v1`).
+   * Opsional di kontrak agar implementasi lain (mock CLI, driver non-WAHA) tidak patah.
+   */
+  pinChat?(chatId: string, pin: boolean): Promise<boolean>;
   sendReaction(chatId: string, messageId: string, emoji: string): Promise<boolean>;
 }
 
@@ -298,7 +304,7 @@ export class WahaClient implements IWahaClient {
     const curr = new Promise<void>((resolve) => { release = resolve; });
     this.labelLocks.set(chatId, curr);
     // Jangan biarkan reject dari pemanggil sebelumnya memutus rantai antrian
-    await prev.catch(() => {});
+    await prev.catch(() => { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ });
     try {
       return await fn();
     } finally {
@@ -387,7 +393,7 @@ export class WahaClient implements IWahaClient {
           return cleaned;
         }
       }
-    } catch (_) {}
+    } catch (_) { logBestEffortError('client.best_effort', _); }
 
     // 2. Coba WAHA /contacts/{lid}
     try {
@@ -406,7 +412,7 @@ export class WahaClient implements IWahaClient {
           return cleaned;
         }
       }
-    } catch (_) {}
+    } catch (_) { logBestEffortError('client.best_effort', _); }
 
     // 3. Coba WAHA /lids/{lid}
     try {
@@ -424,7 +430,7 @@ export class WahaClient implements IWahaClient {
           return cleaned;
         }
       }
-    } catch (_) {}
+    } catch (_) { logBestEffortError('client.best_effort', _); }
 
     return lid.replace(/@.*$/, '');
   }
@@ -494,6 +500,41 @@ export class WahaClient implements IWahaClient {
       return true;
     } catch (error: any) {
       console.warn('[WAHA API ERROR] markUnread failed:', error?.response?.data || error.message);
+      return false;
+    }
+  }
+
+  /**
+   * Pin/unpin percakapan di WhatsApp (App State `pin_v1` via endpoint kustom WAHA).
+   *
+   * PERINGATAN: ini mutasi App State — kelas risiko yang sama dengan label/unread
+   * (pernah memicu `device_removed`). Pemanggil WAJIB sudah memeriksa flag tenant
+   * `sync_pin_to_whatsapp` (lihat whatsapp-provider.service). Lihat KNOWN_ISSUES #387.
+   */
+  public async pinChat(chatId: string, pin: boolean): Promise<boolean> {
+    const targetChatId = await this.resolvePrimaryJid(chatId);
+
+    if (this.shouldMock) {
+      if (pin) this.mockPinnedChats.add(targetChatId);
+      else this.mockPinnedChats.delete(targetChatId);
+      console.log(`[MOCK WAHA] pinChat(${pin}) -> chatId: ${targetChatId}`);
+      return true;
+    }
+
+    try {
+      await this.runSerialized(() =>
+        this.withRetry('pinChat', () =>
+          axios.post(
+            `${this.baseUrl}/api/${this.session}/chats/${encodeURIComponent(targetChatId)}/${pin ? 'pin' : 'unpin'}`,
+            {},
+            { headers: this.headers, timeout: this.timeoutMs }
+          )
+        )
+      );
+      console.log(`[WAHA PIN] pinChat(${pin}) berhasil untuk chat ${targetChatId}`);
+      return true;
+    } catch (error: any) {
+      console.warn('[WAHA API ERROR] pinChat failed:', error?.response?.data || error.message);
       return false;
     }
   }
@@ -617,6 +658,15 @@ export class WahaClient implements IWahaClient {
   public mockLabels: Map<string, string[]> = new Map();
   public mockChats: WahaChat[] = [];
   public mockMessages: Map<string, WahaMessage[]> = new Map();
+  /**
+   * Mesin status session untuk mode mock (WAHA_MOCK=true / NODE_ENV=test).
+   * Mock WAJIB stateful: tanpanya "Putuskan Koneksi" di dashboard lokal selalu
+   * tampak gagal karena status tetap dilaporkan WORKING setelah stop/delete.
+   * Session yang tidak pernah disentuh tetap WORKING (perilaku dev lama).
+   */
+  public mockSessionStatus: Map<string, string> = new Map();
+  /** Chat yang di-pin dalam mode mock (untuk test sinkronisasi pin #387). */
+  public mockPinnedChats: Set<string> = new Set();
 
   /**
    * Mengirim media/gambar ke WAHA API (/api/sendImage)
@@ -1099,7 +1149,7 @@ export class WahaClient implements IWahaClient {
         }
       );
       if (response.data) return response.data;
-    } catch (_) {}
+    } catch (_) { logBestEffortError('client.best_effort', _); }
 
     try {
       const response = await axios.get(
@@ -1110,7 +1160,7 @@ export class WahaClient implements IWahaClient {
         }
       );
       if (response.data) return response.data;
-    } catch (_) {}
+    } catch (_) { logBestEffortError('client.best_effort', _); }
 
     return null;
   }
@@ -1217,8 +1267,8 @@ export class WahaClient implements IWahaClient {
               }
               return Buffer.from(response.data as any);
             }
-          } catch {
-            // Lanjut ke kombinasi URL/kandidat berikutnya
+          } catch (_scErr2) {
+            logBestEffortError('client.best_effort', _scErr2);
           }
         }
       }
@@ -1292,7 +1342,7 @@ export class WahaClient implements IWahaClient {
     const sessionName = session || this.session;
 
     if (this.shouldMock) {
-      return 'WORKING';
+      return this.mockSessionStatus.get(sessionName) ?? 'WORKING';
     }
     try {
       const response = await axios.get(
@@ -1313,6 +1363,7 @@ export class WahaClient implements IWahaClient {
     const sessionName = session || this.session;
 
     if (this.shouldMock) {
+      this.mockSessionStatus.set(sessionName, 'WORKING');
       return 'WORKING';
     }
 
@@ -1337,7 +1388,7 @@ export class WahaClient implements IWahaClient {
           ]
         }
       };
-      await axios.put(`${this.baseUrl}/api/sessions/${sessionName}`, configBody, { headers: this.headers, timeout: this.timeoutMs }).catch(() => {});
+      await axios.put(`${this.baseUrl}/api/sessions/${sessionName}`, configBody, { headers: this.headers, timeout: this.timeoutMs }).catch((_scErr2) => logBestEffortError('client.best_effort', _scErr2));
 
       await axios.post(
         `${this.baseUrl}/api/sessions/${sessionName}/start`,
@@ -1358,6 +1409,7 @@ export class WahaClient implements IWahaClient {
     const sessionName = session || this.session;
 
     if (this.shouldMock) {
+      this.mockSessionStatus.set(sessionName, 'STOPPED');
       return true;
     }
 
@@ -1390,7 +1442,11 @@ export class WahaClient implements IWahaClient {
     const sessionName = session || this.session;
 
     if (this.shouldMock) {
-      return { name: sessionName, status: 'WORKING', config: {} };
+      const status = this.mockSessionStatus.get(sessionName) ?? 'WORKING';
+      // Session yang sudah dihapus/disconnect tidak boleh diklaim ada: alur
+      // "Mulai Session" bergantung pada sinyal ini untuk membuat session baru.
+      if (status === 'DISCONNECTED') return null;
+      return { name: sessionName, status, config: {} };
     }
 
     try {
@@ -1424,6 +1480,7 @@ export class WahaClient implements IWahaClient {
     const sessionName = session || this.session;
 
     if (this.shouldMock) {
+      this.mockSessionStatus.set(sessionName, 'DISCONNECTED');
       return true;
     }
 
@@ -1453,6 +1510,8 @@ export class WahaClient implements IWahaClient {
     const sessionName = session || this.session;
 
     if (this.shouldMock) {
+      // Session baru belum tersambung sampai startSession dipanggil.
+      this.mockSessionStatus.set(sessionName, 'STOPPED');
       return 'CREATED';
     }
 

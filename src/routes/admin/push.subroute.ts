@@ -2,17 +2,20 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { webPushService } from '../../services/web-push.service';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { resolveSessionTenantId } from './route-helpers';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export async function pushSubroutes(fastify: FastifyInstance) {
   /**
    * GET /api/admin/push/public-key
    * Mendapatkan VAPID Public Key untuk pendaftaran PushManager di browser PWA.
    */
-  fastify.get('/api/admin/push/public-key', async (_request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get('/api/admin/push/public-key', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const publicKey = webPushService.getPublicKey();
       return reply.status(200).send({ success: true, publicKey });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.push');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -67,6 +70,7 @@ export async function pushSubroutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data: saved });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.push');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -95,6 +99,7 @@ export async function pushSubroutes(fastify: FastifyInstance) {
         const removed = await webPushService.removeSubscription(endpoint);
         return reply.status(200).send({ success: true, removed });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.push');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -130,6 +135,7 @@ export async function pushSubroutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, ...result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.push');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -182,7 +188,7 @@ export async function pushSubroutes(fastify: FastifyInstance) {
             select: { id: true, name: true, active: true },
           });
           if (staff?.name) staffName = staff.name;
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('push.staff_findUnique', _scErr4); }
 
         const result = await webPushService.sendPushToStaff(staffId, tenantId, {
           title: '🔔 Uji Coba Notifikasi Staf',
@@ -210,6 +216,7 @@ export async function pushSubroutes(fastify: FastifyInstance) {
           message: `Notifikasi uji coba berhasil dikirim ke ${result.sent} perangkat ${staffName}.`,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.push');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -225,6 +232,7 @@ export async function pushSubroutes(fastify: FastifyInstance) {
       const counts = await webPushService.getStaffDeviceCounts(tenantId);
       return reply.status(200).send({ success: true, counts });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.push');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });

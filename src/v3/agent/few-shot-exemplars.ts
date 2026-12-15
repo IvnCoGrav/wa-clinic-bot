@@ -2,6 +2,7 @@ import { CustomerSlate, ExtractedEntities } from '../../types/nlu';
 import { escapeRegex } from '../../utils/regex-escape';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { GOLD_FEW_SHOT_EXEMPLARS } from './gold-few-shot-exemplars';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export interface FewShotExemplar {
   id: string;
@@ -181,7 +182,7 @@ async function loadTenantFewShotConfig(tenantId: string): Promise<void> {
     if (Array.isArray(settings.genericWords)) {
       tenantGenericWordsCache.set(tenantId, new Set(settings.genericWords.map((w: string) => String(w).toLowerCase())));
     }
-  } catch {}
+  } catch (_scErr2) { logBestEffortError('few_shot_exemplars.best_effort', _scErr2); }
 }
 
 function getPriorityGroupsForTenant(tenantId: string): Record<string, string[]> {

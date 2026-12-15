@@ -4,6 +4,7 @@ import { LocationSource } from '@prisma/client';
 import { getCustomerRepository } from '../repositories/customer.repository';
 import { pickGpsTier, type GpsCandidate } from '../domain/gps-tier';
 import { STAFF_VERIFIED_LOCATION_LABEL } from '../domain/location-source';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface RefreshCustomerLocationResult {
   success: boolean;
@@ -63,7 +64,7 @@ export async function refreshCustomerLocationAndOngkir(
         const { conversationService } = await import('./conversation.service');
         const conv = await conversationService.getOrCreateConversation(customerId, tenantId);
         if (conv) messages = await messageService.getRecentMessages(conv.id, 1000, tenantId);
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('customer_location_refresh.best_effort', _scErr4); }
     }
 
     const isBidanSender = (msg: any): boolean => {
@@ -99,7 +100,7 @@ export async function refreshCustomerLocationAndOngkir(
           const c = extractCoordinatesFromUrlString(u);
           if (c) return { lat: c.lat, lng: c.lng, detail: `url ${u.slice(0, 40)}` };
         }
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       return null;
     };
 
@@ -126,7 +127,7 @@ export async function refreshCustomerLocationAndOngkir(
               break;
             }
           }
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('customer_location_refresh.best_effort', _scErr3); }
       }
       if (!coords) continue;
 
@@ -144,7 +145,7 @@ export async function refreshCustomerLocationAndOngkir(
             continue;
           }
         }
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('customer_location_refresh.best_effort', _scErr3); }
 
       // Plan v2.1 (4.1): Hapus `|| msg.direction === 'OUTBOUND'`; tier1 hanya untuk pesan staf/bidan (bukan BOT)
       const isBidan = isBidanSender(msg);
@@ -200,7 +201,7 @@ export async function refreshCustomerLocationAndOngkir(
             const { getGazetteerCoordinates } = await import('../utils/gazetteer');
             const hit = getGazetteerCoordinates(query);
             if (hit) chosen = { lat: hit.lat, lng: hit.lng, source: 'geocoding', sourceLabel: '⚪ Estimasi Wilayah', detail: `gazetteer centroid ${query}` };
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('customer_location_refresh.best_effort', _scErr4); }
           if (!chosen) return { success: false, error: `Geocoding tidak presisi untuk "${query}"` };
         }
       } catch (e: any) {
@@ -231,7 +232,7 @@ export async function refreshCustomerLocationAndOngkir(
           addressTextHint: (customer.preferences as any)?.address || (customer.preferences as any)?.full_address || '',
         };
         resolvedAdmin = await geocodingService.reverseGeocode(chosen.lat, chosen.lng, hint, tenantId);
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('customer_location_refresh.best_effort', _scErr3); }
     }
 
     const nowIso = new Date().toISOString();
@@ -339,12 +340,12 @@ export async function refreshCustomerLocationAndOngkir(
     // Auto-sync Google Contacts & live chat hub
     try {
       const { googleContactsService } = await import('./google-contacts.service');
-      googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch(() => {});
-    } catch {}
+      googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch((_scErr3) => logBestEffortError('customer_location_refresh.google_contacts', _scErr3));
+    } catch (_scErr3) { logBestEffortError('customer_location_refresh.google_contacts', _scErr3); }
     try {
       const { getLiveChatHub } = await import('./live-chat-hub.service');
-      getLiveChatHub().publish({ type: 'conversation.updated', tenantId, payload: { event: 'customer:location_refreshed', customerId, ...newHistoryEntry } }).catch(() => {});
-    } catch {}
+      getLiveChatHub().publish({ type: 'conversation.updated', tenantId, payload: { event: 'customer:location_refreshed', customerId, ...newHistoryEntry } }).catch((_scErr3) => logBestEffortError('customer_location_refresh.livechat_hub', _scErr3));
+    } catch (_scErr3) { logBestEffortError('customer_location_refresh.livechat_hub', _scErr3); }
 
     return {
       success: true,

@@ -38,26 +38,26 @@ export function createSseCleanup(options: SseCleanupOptions): () => void {
       try {
         clearInterval(options.heartbeat);
       } catch {
-        // best effort saat shutdown
+        // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
       }
     }
 
     try {
       options.unsubscribe?.();
     } catch {
-      // Pelepas subscription tidak boleh menggagalkan cleanup.
+      // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
     }
 
     try {
       if (!options.raw.writableEnded && !options.raw.destroyed) options.raw.end();
     } catch {
-      // Koneksi memang sudah hilang (ECONNRESET/premature close).
+      // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
     }
 
     try {
       options.onClose?.();
     } catch {
-      // Callback observability tidak boleh menggagalkan cleanup.
+      // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
     }
   };
 }

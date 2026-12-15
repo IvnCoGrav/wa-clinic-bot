@@ -5,6 +5,7 @@ import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { estimateTravelDurationMinutes } from '../utils/travel-duration';
 import { STAFF_VERIFIED_LOCATION_LABEL, FIELD_VERIFIED_LOCATION_LABEL } from '../domain/location-source';
 import { deriveFieldVerification } from '../domain/location-trust';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface UpdateCustomerLocationParams {
   reservationId: string;
@@ -314,7 +315,7 @@ export class StaffLocationService {
               // last_used_at TIDAK diubah oleh verifikasi koordinat (resolver/itinerary bergantung padanya).
             },
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('staff_location.customerAddress_update', _scErr3); }
       }
 
       // Audit log
@@ -345,8 +346,8 @@ export class StaffLocationService {
       // Auto-sync Google Contacts (fire-and-forget)
       try {
         const { googleContactsService } = await import('./google-contacts.service');
-        googleContactsService.syncCustomer(tenantId, customer.id, { trigger: 'chat' }).catch(() => {});
-      } catch {}
+        googleContactsService.syncCustomer(tenantId, customer.id, { trigger: 'chat' }).catch((_scErr3) => logBestEffortError('staff_location.google_contacts', _scErr3));
+      } catch (_scErr3) { logBestEffortError('staff_location.google_contacts', _scErr3); }
 
       // Real-time SSE Broadcast ke Admin Dashboard & Rekan Staf
       try {
@@ -373,8 +374,8 @@ export class StaffLocationService {
             housePhotoUrl,
             updatedAt: new Date().toISOString(),
           },
-        }).catch(() => {});
-      } catch {}
+        }).catch((_scErr3) => logBestEffortError('staff_location.livechat_hub', _scErr3));
+      } catch (_scErr3) { logBestEffortError('staff_location.livechat_hub', _scErr3); }
 
       // Seam kanonis: selaraskan seluruh jadwal aktif ke alamat terbaru
       // (anti ghost-address lintas rezim penulis lokasi). Best-effort.

@@ -26,6 +26,7 @@ import { getGateway } from '../integrations/whatsapp';
 import { normalizePhoneID } from '../utils/phone-normalizer';
 import { auditService } from './audit.service';
 import { type DelayLevel } from './staff-trip-tracking.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Deteksi penolakan WABA karena jendela layanan 24 jam sudah lewat.
@@ -241,8 +242,8 @@ export class StaffDepartureWatchdogService {
         tenantId,
         payload: { reservationId, code },
       });
-    } catch {
-      /* audit gagal tidak boleh menggagalkan respons */
+    } catch (_scErr2) {
+      logBestEffortError('staff_departure_watchdog.audit_log', _scErr2);
     }
   }
 

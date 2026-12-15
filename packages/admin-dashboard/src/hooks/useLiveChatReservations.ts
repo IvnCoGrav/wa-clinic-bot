@@ -13,6 +13,7 @@ import {
   getWibHoursAndMinutes,
 } from '../utils/dateWib';
 import { fireAndForget } from '../services/errorPolicy';
+import { reportClientError } from '../services/clientErrorReporter';
 import { resolveEffectiveLocationSource } from '../utils/geoUtils';
 import {
   pickOwnedActiveReservations,
@@ -33,8 +34,8 @@ async function getWilayahRef(): Promise<WilayahReference | null> {
           cachedWilayahRef = { kecamatan: data.kecamatan || [], kota: data.kota || [] };
           return cachedWilayahRef;
         }
-      } catch {
-        // Referensi wilayah hanya untuk pra-isi otomatis; boleh kosong.
+      } catch (err) {
+        reportClientError(err, 'useLiveChatReservations.getWilayahRef');
       }
       return null;
     })().finally(() => { wilayahRefInflight = null; });
@@ -167,7 +168,7 @@ export function useLiveChatReservations({
         window.history.pushState({ view: 'live-chat-modal', modal: modalName }, '');
       }
     } catch (_) {
-      // Riwayat browser bisa dibatasi (mode privasi); modal tetap terbuka.
+      // safe-catch-ok: riwayat browser bisa dibatasi di mode privasi; modal tetap terbuka
     }
   };
 
@@ -183,7 +184,7 @@ export function useLiveChatReservations({
           window.history.back();
         }
       } catch {
-        // Riwayat browser tidak tersedia; penutupan modal tetap berjalan.
+        // safe-catch-ok: riwayat browser tidak tersedia; penutupan modal tetap berjalan
       }
     }
     prevTrackedModalOpenRef.current = anyTrackedModalOpen;
@@ -217,7 +218,7 @@ export function useLiveChatReservations({
         labels: fetchedLabels,
       });
     } catch (err: any) {
-      // Preliminary data already active
+      reportClientError(err, 'useLiveChatReservations.openCustomerDetail');
     } finally {
       if (requestId === customerDetailRequestRef.current) {
         setCustomerDetailLoading(false);
@@ -312,8 +313,8 @@ export function useLiveChatReservations({
             const staffRes = await apiRequest('/api/admin/staff');
             if (staffRes?.success && Array.isArray(staffRes.data)) setReservationStaffList(staffRes.data);
             else if (Array.isArray(staffRes)) setReservationStaffList(staffRes);
-          } catch {
-            // Dropdown staf opsional; detail reservasi tetap tampil.
+          } catch (err) {
+            reportClientError(err, 'useLiveChatReservations.loadStaff');
           }
         }
       }
@@ -356,8 +357,8 @@ export function useLiveChatReservations({
         if (data && (!targetCustomerId || data?.customer_id === targetCustomerId)) {
           setSelectedReservation(data);
         }
-      } catch {
-        // Detail lama tetap tampil; tindakan berikutnya akan memuat ulang.
+      } catch (err) {
+        reportClientError(err, 'useLiveChatReservations.refreshReservation');
       }
     }
   };
@@ -425,8 +426,8 @@ export function useLiveChatReservations({
         const staffRes = await apiRequest('/api/admin/staff');
         if (staffRes?.success && Array.isArray(staffRes.data)) setReservationStaffList(staffRes.data);
         else if (Array.isArray(staffRes)) setReservationStaffList(staffRes);
-      } catch {
-        // Dropdown staf opsional; form tetap bisa dibuka.
+      } catch (err) {
+        reportClientError(err, 'useLiveChatReservations.loadStaffBooking');
       }
     }
     // Pastikan customer detail terbaru termuat
@@ -436,8 +437,8 @@ export function useLiveChatReservations({
         if (res?.data && res.data.id === selectedChat.customerId && selectedIdRef.current === selectedChat.conversationId) {
           setCustomerDetailData(res.data);
         }
-      } catch {
-        // Data chat yang sudah ada tetap dipakai untuk pra-isi.
+      } catch (err) {
+        reportClientError(err, 'useLiveChatReservations.loadCustomerDetail');
       }
     }
     // Fase 2R: Pre-fill cerdas tanggal & jam dari chat (data-driven, tanpa hardcode jam)
@@ -453,13 +454,13 @@ export function useLiveChatReservations({
             currentServices = sRes;
             setClinicServices(sRes);
           }
-        } catch {
-          // Layanan opsional untuk pra-isi; form tetap bisa diisi manual.
+        } catch (err) {
+          reportClientError(err, 'useLiveChatReservations.loadServices');
         }
       }
       let wilayahRef: WilayahReference | null = null;
-      try { wilayahRef = await getWilayahRef(); } catch {
-        // Wilayah opsional untuk normalisasi nama area.
+      try { wilayahRef = await getWilayahRef(); } catch (err) {
+        reportClientError(err, 'useLiveChatReservations.loadWilayah');
       }
       const custData = customerDetailData || (selectedChat ? {
         id: (selectedChat as any).customerId,
@@ -508,8 +509,8 @@ export function useLiveChatReservations({
         const staffRes = await apiRequest('/api/admin/staff');
         if (staffRes?.success && Array.isArray(staffRes.data)) setReservationStaffList(staffRes.data);
         else if (Array.isArray(staffRes)) setReservationStaffList(staffRes);
-      } catch {
-        // Dropdown staf opsional; form hold tetap bisa dibuka.
+      } catch (err) {
+        reportClientError(err, 'useLiveChatReservations.loadStaffHold');
       }
     }
     // Pastikan customer detail terbaru termuat
@@ -519,8 +520,8 @@ export function useLiveChatReservations({
         if (res?.data && res.data.id === selectedChat.customerId && selectedIdRef.current === selectedChat.conversationId) {
           setCustomerDetailData(res.data);
         }
-      } catch {
-        // Data chat yang sudah ada tetap dipakai untuk pra-isi.
+      } catch (err) {
+        reportClientError(err, 'useLiveChatReservations.loadCustomerDetail');
       }
     }
     setQuickHoldInitialDate(null);

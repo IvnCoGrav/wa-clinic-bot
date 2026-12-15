@@ -3,6 +3,7 @@ import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { isScorecardStaffUiEnabled } from '../../config/feature-flags';
 import { StaffScorecardService } from '../../services/staff-scorecard.service';
 import { staffRetentionService } from '../../services/staff-retention.service';
+import { logRouteError } from '../shared/route-error-logger';
 
 const scorecardService = new StaffScorecardService();
 
@@ -83,6 +84,7 @@ export async function staffScorecardRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'staff.scorecard');
       return reply.status(500).send({
         success: false,
         error: err?.message || 'Gagal memuat raport.',

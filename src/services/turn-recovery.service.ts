@@ -1,5 +1,6 @@
 import { turnRepository } from '../repositories/turn.repository';
 import { queueService } from './queue.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Stage 5 Fase 5 (RC-04) — Recovery & retention turn durable.
@@ -25,7 +26,7 @@ export class TurnRecoveryService {
             severity: AlertSeverity.CRITICAL,
             message: `[TURN RECOVERY ALARM] Terdeteksi ${pending.length} pesan inbound macet (>2 menit) belum terselesaikan. Sistem melakukan replay otomatis.`,
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('turn_recovery.alert_notify', _scErr3); }
       }
 
       for (const t of pending) {

@@ -23,7 +23,9 @@ import {
   PrematureCompletionError,
 } from '../../services/reservation-status.service';
 import { getPurchaseValueGuard } from '../../config/feature-flags';
+import { logRouteError } from '../shared/route-error-logger';
 import { evaluatePurchaseValueMutation } from '../../domain/purchase-value-guard';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
   /**
@@ -124,6 +126,7 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
             }),
           });
         }
+        logRouteError(request, err, 'admin.dispatch.get');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -620,12 +623,12 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
               staffNotificationService.sendReservationCancelledNotification(id, existing.assigned_staff_id!, cancelReason).catch((e: any) =>
                 console.warn('[Admin API] Failed to send Telegram cancelled notification (edit):', e.message)
               );
-            }).catch(() => {});
+            }).catch((_scErr3) => logBestEffortError('reservation_dispatch_crud.best_effort', _scErr3));
           }
           if (updated.google_calendar_event_id) {
             try {
               await googleCalendarService.deleteEvent(updated.google_calendar_event_id, tenantId);
-              await prisma.reservation.update({ where: { id }, data: { google_calendar_event_id: null } }).catch(() => {});
+              await prisma.reservation.update({ where: { id }, data: { google_calendar_event_id: null } }).catch((_scErr4) => logBestEffortError('reservation_dispatch_crud.reservation_update', _scErr4));
             } catch (gcErr: any) {
               console.warn('[Admin API] Google Calendar delete on cancel failed:', gcErr.message);
             }
@@ -668,7 +671,7 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
                 severity: AlertSeverity.WARNING,
                 message: `[STAFF-ASSIGN-LOG] Gagal membuat log penugasan staf (edit): ${err.message}`,
                 metadata: { reservationId: id, tenantId, toStaffId: assignedStaffId },
-              }).catch(() => {});
+              }).catch((_scErr5) => logBestEffortError('reservation_dispatch_crud.alert_notify', _scErr5));
             });
           } catch (err: any) {
             console.warn('[STAFF-ASSIGN-LOG] Exception initiating log on edit:', err.message);
@@ -677,7 +680,7 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
               severity: AlertSeverity.WARNING,
               message: `[STAFF-ASSIGN-LOG] Exception pembuatan log penugasan staf (edit): ${err.message}`,
               metadata: { reservationId: id, tenantId, toStaffId: assignedStaffId },
-            }).catch(() => {});
+            }).catch((_scErr4) => logBestEffortError('reservation_dispatch_crud.alert_notify', _scErr4));
           }
         }
 
@@ -693,7 +696,7 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
           if (customerName) {
             try {
               await customerService.updateCustomerName(existing.customer_id, customerName, tenantId, { source: 'admin', force: true });
-            } catch (_) {}
+            } catch (_) { logBestEffortError('reservation_dispatch_crud.customer_updateCustomerName', _); }
           }
           const custUpdate: any = {};
           if (customerPhone) custUpdate.phone = customerPhone.replace(/\D/g, '');
@@ -896,13 +899,13 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
         }
         if (!isSoftCancel) {
           memoryReservations.delete(id);
-          await customerService.recalculateCustomerLtv(mem.customer_id, tenantId).catch(() => {});
+          await customerService.recalculateCustomerLtv(mem.customer_id, tenantId).catch((_scErr2) => logBestEffortError('reservation_dispatch_crud.customer_recalculateCustomerLtv', _scErr2));
           return reply.status(200).send({ success: true, message: 'Reservasi berhasil diarsipkan (memory).' });
         }
         mem.status = 'cancelled';
         mem.updated_at = new Date();
         memoryReservations.set(id, mem);
-        await customerService.recalculateCustomerLtv(mem.customer_id, tenantId).catch(() => {});
+        await customerService.recalculateCustomerLtv(mem.customer_id, tenantId).catch((_scErr2) => logBestEffortError('reservation_dispatch_crud.customer_recalculateCustomerLtv', _scErr2));
         return reply.status(200).send({ success: true, data: mem, note: 'Fallback in-memory mode' });
       }
 
@@ -950,7 +953,7 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
         try {
           const { followUpService } = await import('../../services/follow-up.service');
           await followUpService.onReservationCancelled(id, existing.tenant_id || tenantId);
-        } catch (_) {}
+        } catch (_) { logBestEffortError('reservation_dispatch_crud.followup', _); }
 
         if (existing.assigned_staff_id) {
           const cancelReason = reason || undefined;
@@ -958,10 +961,10 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
             staffNotificationService.sendReservationCancelledNotification(id, existing.assigned_staff_id!, cancelReason).catch((e: any) =>
               console.warn('[Admin API] Failed to send Telegram cancelled (soft delete):', e.message)
             );
-          }).catch(() => {});
+          }).catch((_scErr3) => logBestEffortError('reservation_dispatch_crud.best_effort', _scErr3));
         }
 
-        await customerService.recalculateCustomerLtv(existing.customer_id, existing.tenant_id || tenantId).catch(() => {});
+        await customerService.recalculateCustomerLtv(existing.customer_id, existing.tenant_id || tenantId).catch((_scErr3) => logBestEffortError('reservation_dispatch_crud.customer_recalculateCustomerLtv', _scErr3));
 
         if (existing.purchase_review_status === 'approved' || Boolean((existing as any).purchase_event_sent_at)) {
           await auditService.logAdminAction({
@@ -976,7 +979,7 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
               reason: reason || 'RESERVATION_CANCELLED_POST_CAPI_APPROVE',
             },
             ipAddress: request.ip,
-          }).catch(() => {});
+          }).catch((_scErr3) => logBestEffortError('reservation_dispatch_crud.audit_log', _scErr3));
         }
 
         const activeNoPurchaseFollowUps = await prisma.followUp.findFirst({

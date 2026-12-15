@@ -4,6 +4,7 @@ import { auditService } from '../../services/audit.service';
 import { chatExportService } from '../../services/chat-export.service';
 import { getLogDateString } from '../../utils/log-date';
 import { resolveSessionTenantId } from './route-helpers';
+import { logRouteError } from '../shared/route-error-logger';
 
 const chatExportCooldown = new Map<string, number>();
 const CHAT_EXPORT_COOLDOWN_MS = 2000;
@@ -63,6 +64,7 @@ export async function exportAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data: result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.export');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -72,11 +74,12 @@ export async function exportAdminRoutes(fastify: FastifyInstance) {
    * GET /api/admin/export/daily-chats/list
    * Daftar file ekspor harian yang sudah di-generate (oleh cron / manual).
    */
-  fastify.get('/api/admin/export/daily-chats/list', async (_request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get('/api/admin/export/daily-chats/list', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const files = await chatExportService.listExports();
       return reply.status(200).send({ success: true, data: files });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.export');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });

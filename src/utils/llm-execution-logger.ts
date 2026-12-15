@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { hashPiiPhone } from './logger-sanitizer';
 import { getLogDateString } from './log-date';
+import { createUnrefFlushScheduler } from './log-sink';
 
 export type LlmFlowType =
   | 'NLU_EXTRACTOR'
@@ -104,29 +105,21 @@ const LOGS_DIR = path.resolve(process.cwd(), 'logs');
 // Background asynchronous file append queue for LLM JSONL logs (non-blocking)
 let llmWriteQueue: string[] = [];
 let isLlmFlushing = false;
-let llmFlushTimer: NodeJS.Timeout | null = null;
+const llmFlushScheduler = createUnrefFlushScheduler(
+  () => llmWriteQueue.length > 0,
+  () => flushLlmWriteQueue()
+);
 
 function ensureLogsDir(): void {
   try {
     if (!fs.existsSync(LOGS_DIR)) {
       fs.mkdirSync(LOGS_DIR, { recursive: true });
     }
-  } catch {}
+  } catch { /* safe-catch-ok: logger internal guard avoids logging recursion */ }
 }
 
 function getLlmLogFilePath(d = new Date()): string {
   return path.join(LOGS_DIR, `llm-${getLogDateString(d)}.jsonl`);
-}
-
-function scheduleLlmFlush(): void {
-  if (llmFlushTimer || llmWriteQueue.length === 0) return;
-  llmFlushTimer = setTimeout(() => {
-    llmFlushTimer = null;
-    void flushLlmWriteQueue();
-  }, 250);
-  if ((llmFlushTimer as any).unref) {
-    (llmFlushTimer as any).unref();
-  }
 }
 
 async function flushLlmWriteQueue(): Promise<void> {
@@ -148,7 +141,7 @@ async function flushLlmWriteQueue(): Promise<void> {
   } finally {
     isLlmFlushing = false;
     if (llmWriteQueue.length > 0) {
-      scheduleLlmFlush();
+      llmFlushScheduler.schedule();
     }
   }
 }
@@ -159,10 +152,7 @@ async function flushLlmWriteQueue(): Promise<void> {
  * → berkas `llm-*.jsonl` 0-byte walau ada aktivitas. Panggil dari graceful shutdown.
  */
 export async function flushLlmExecutionLogs(): Promise<void> {
-  if (llmFlushTimer) {
-    clearTimeout(llmFlushTimer);
-    llmFlushTimer = null;
-  }
+  llmFlushScheduler.clear();
   await flushLlmWriteQueue();
 }
 
@@ -233,15 +223,12 @@ export function recordLlmExecution(
       };
       llmWriteQueue.push(JSON.stringify(persisted));
       if (llmWriteQueue.length >= 10) {
-        if (llmFlushTimer) {
-          clearTimeout(llmFlushTimer);
-          llmFlushTimer = null;
-        }
+        llmFlushScheduler.clear();
         void flushLlmWriteQueue();
       } else {
-        scheduleLlmFlush();
+        llmFlushScheduler.schedule();
       }
-    } catch {}
+    } catch { /* safe-catch-ok: logger internal guard avoids logging recursion */ }
   }
 
   return entry;
@@ -271,7 +258,7 @@ export async function rehydrateLlmBuffer(): Promise<void> {
           if (parsed.id && parsed.timestamp) {
             records.push(parsed);
           }
-        } catch {}
+        } catch { /* safe-catch-ok: logger internal guard avoids logging recursion */ }
       }
       return records;
     };
@@ -493,7 +480,7 @@ export function clearLlmExecutionLogs(): void {
     if (fs.existsSync(todayPath)) {
       fs.writeFileSync(todayPath, '', 'utf8');
     }
-  } catch {}
+  } catch { /* safe-catch-ok: logger internal guard avoids logging recursion */ }
 }
 
 /**
@@ -516,7 +503,7 @@ export async function pruneOldLlmLogs(retentionDays = 30): Promise<number> {
           await fs.promises.unlink(filePath);
           deleted++;
         }
-      } catch {}
+      } catch { /* safe-catch-ok: logger internal guard avoids logging recursion */ }
     }
     return deleted;
   } catch {

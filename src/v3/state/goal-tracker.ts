@@ -22,6 +22,7 @@ import type {
   CustomerGoalSession,
   RecipientScope,
 } from '../domain/types';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 // PLAN 8 FASE 6: definisi tipe kanonis di src/v3/domain/types.ts.
 // Re-export menjaga seluruh import path lama tetap berfungsi.
@@ -113,7 +114,7 @@ async function withConversationLock<T>(conversationId: string, fn: () => Promise
   conversationLocks.set(conversationId, currentLock.then(() => nextLock, () => nextLock));
 
   try {
-    await currentLock.catch(() => {});
+    await currentLock.catch(() => { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ });
     return await fn();
   } finally {
     release!();
@@ -369,7 +370,7 @@ export class GoalTracker {
             });
             prevCust = cust;
             prevPrefs = (cust?.preferences as any) || {};
-          } catch { /* DB offline → mulai dari kosong */ }
+          } catch (_scErr4) { logBestEffortError('goal_tracker.customer_findFirst', _scErr4); }
           // A-004: cap `location_updated_at` HANYA bila lokasi benar-benar berubah
           // (bandingkan dengan baris customer sebelumnya), agar tidak memalsukan waktu.
           const loc = merged.location;
@@ -479,7 +480,7 @@ export class GoalTracker {
             : '';
           pregroundedRecommendation = `• Rekomendasi Sesuai Keluhan (${allSymptoms.join(', ')}): *${rec.name}*${pricePart} — ${rec.description}\n  [Rujukan katalog klinis: layanan di atas berasal dari pencocokan keluhan ${subjectLabel} pada katalog tenant. Jadikan rujukan utama; bila keluhan berubah, panggil ulang katalog.]\n  [Catatan klinis: keluhan fisik terdeteksi — katalog di atas adalah paket penanganan keluhan, bukan paket relaksasi untuk kondisi sehat.]`;
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('goal_tracker.best_effort', _); }
     } else if (allSymptoms.length === 0 && !session.selectedTreatment) {
       // Paket relaksasi default dari katalog (age-aware 391501 Fase 2).
       // Plan Fase 2.3 (sesi 89-turn): MATERNAL CONTEXT-AWARE — sesi ibu
@@ -500,7 +501,7 @@ export class GoalTracker {
           const targetLabel = isMomDefault ? 'Bunda' : 'bayi sehat';
           pregroundedRecommendation = `• ${headerLabel}: *${def.name}* — ${def.description}\n  [Rujukan katalog: tidak ada keluhan tercatat — paket dasar di atas sesuai kondisi sehat ${targetLabel}. Bila customer menyebut keluhan baru, perbarui data keluhan sebelum merekomendasikan.]`;
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('goal_tracker.best_effort', _); }
     }
 
     const lines: string[] = [
@@ -590,7 +591,7 @@ export class GoalTracker {
             const name = String(c || '').toLowerCase().trim();
             if (name && tokens.includes(name)) return true;
           }
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('goal_tracker.best_effort', _scErr3); }
         return false;
       })();
       const broadConsultationFirst = Boolean(userAnsweredLocation && isBroadCoverageCity && !session.selectedTreatment && !(session.cartItems && session.cartItems.length > 0));
@@ -607,7 +608,7 @@ export class GoalTracker {
                 return name.charAt(0).toUpperCase() + name.slice(1);
               }
             }
-          } catch {}
+          } catch (_scErr3) { logBestEffortError('goal_tracker.best_effort', _scErr3); }
           return 'kota tersebut';
         })();
         lines.push(`• Lokasi: Kota ${cityLabel} (Area Terjangkau — tanyakan kebutuhan perawatan si kecil/Bunda, patokan daerah menyusul mengalir)`);
@@ -624,7 +625,7 @@ export class GoalTracker {
       try {
         const tenantId = (session as any).tenantId || opts?.tenantId || DEFAULT_TENANT_ID;
         catalogServices = treatmentCatalogService.getAllServices(true, tenantId);
-      } catch (_) {}
+      } catch (_) { logBestEffortError('goal_tracker.best_effort', _); }
 
       const ageSuffixFor = (scope?: string, label?: string): string => {
         if (label && /\(\d+\s*(bln|th)\)/.test(label)) return '';
@@ -705,7 +706,7 @@ export class GoalTracker {
             lines.push(`• Total Estimasi Durasi Perawatan: ~${durTotal} menit${jam} (Rincian: ${durParts.join(' + ')}).`);
             lines.push(`[MANDAT ESTIMASI WAKTU: Total durasi ~${durTotal} menit ini HANYA boleh disampaikan jika customer menanyakan durasi/lama pengerjaan. DILARANG KERAS menyebutkan angka durasi menit jika tidak ditanyakan! Saat customer menanyakan total jam/lama waktu pengerjaan, WAJIB jumlahkan seluruh durasi layanan di keranjang di atas secara utuh, termasuk durasi perawatan Bunda. DILARANG melupakan layanan Bunda!]`);
           }
-        } catch (_) {}
+        } catch (_) { logBestEffortError('goal_tracker.best_effort', _); }
       }
     }
 

@@ -10,6 +10,7 @@ import { prisma } from '../db/client';
 import { sanitizePhoneForRender, sanitizePixelForRender } from '../utils/landing-fields';
 import { jsStringLiteral } from '../utils/script-escape';
 import { trustLandingUrlForCapi } from '../utils/landing-url';
+import { logBestEffortError } from '../utils/safe-catch';
 
 const RESERVED_SLUGS = new Set([
   'go',
@@ -431,8 +432,8 @@ async function resolveExternalTrackerPixel(rawTenant?: string): Promise<string> 
       select: { meta_pixel_id: true },
     });
     pixel = tenant?.meta_pixel_id ?? null;
-  } catch {
-    // DB offline → pixel null; fallback env hanya untuk default-tenant di bawah.
+  } catch (_scErr2) {
+    logBestEffortError('landing.tenant_findFirst', _scErr2);
   }
 
   if (isValidPixel(pixel)) return pixel;
@@ -473,8 +474,8 @@ async function resolveLandingTenantId(request: FastifyRequest): Promise<string |
       });
       if (t?.id) return t.id;
     }
-  } catch {
-    /* DB offline → mode slug-global */
+  } catch (_scErr2) {
+    logBestEffortError('landing.tenant_findFirst', _scErr2);
   }
   return null;
 }
@@ -608,7 +609,7 @@ export async function landingRoutes(fastify: FastifyInstance) {
                 ? rawDomain
                 : `https://${rawDomain}`;
             }
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('landing.tenant_findUnique', _scErr4); }
         }
 
         let fullLandingUrl = query.landing_url || (
@@ -644,7 +645,7 @@ export async function landingRoutes(fastify: FastifyInstance) {
           const { resolveCanonicalLandingUrl } = await import('../services/capi.service');
           const canonical = resolveCanonicalLandingUrl(fullLandingUrl, tenantDomain);
           if (canonical) fullLandingUrl = canonical;
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('landing.best_effort', _scErr4); }
 
         const clickData = {
           fbclid: query.fbclid || null,
@@ -750,9 +751,9 @@ export async function landingRoutes(fastify: FastifyInstance) {
                       source: 'cta-fallback',
                       traffic_source: viewData.fbclid ? 'paid' : 'organic',
                     },
-                  }).catch(() => {});
+                  }).catch((_scErr5) => logBestEffortError('landing.capi', _scErr5));
                 }
-              } catch {}
+              } catch (_scErr5) { logBestEffortError('landing.capi', _scErr5); }
             }
           } catch (fbErr: any) {
             if (fbErr?.code === 'P2002') {
@@ -769,7 +770,7 @@ export async function landingRoutes(fastify: FastifyInstance) {
                   fbclid: query.fbclid || null,
                   createdAt: new Date(),
                 });
-              } catch {}
+              } catch (_scErr5) { logBestEffortError('landing.best_effort', _scErr5); }
             }
           }
         }

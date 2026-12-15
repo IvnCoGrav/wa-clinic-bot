@@ -61,7 +61,7 @@ function getKecamatanCoreTokens(): Set<string> {
         if (tok.length >= 6) set.add(tok);
       }
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   kecamatanCoreTokensCache = set;
   return set;
 }
@@ -111,7 +111,7 @@ export function getDetectedLocationEntities(text: string | undefined): string[] 
         }
       }
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   // 2. Gazetteer kecamatan: kata utuh / frasa berbatas.
   try {
     for (const n of getGazetteerKecamatanNames() || []) {
@@ -124,7 +124,7 @@ export function getDetectedLocationEntities(text: string | undefined): string[] 
         }
       }
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   // 3. Typo-tolerant 1-huruf terpusat (shared utils/typo-match) — HANYA token
   // kata utuh mandiri, panjang selisih ≤1, agar "sedti"→"sedati" tertangani
   // tanpa membocorkan kata berimbuhan panjang (tertarik vs tarik).
@@ -143,7 +143,7 @@ export function getDetectedLocationEntities(text: string | undefined): string[] 
         }
       }
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   // 4. Kota luar cakupan (kata utuh: "bali" tidak cocok dengan "kembali").
   try {
     for (const c of getOutsideCities() || []) {
@@ -156,7 +156,7 @@ export function getDetectedLocationEntities(text: string | undefined): string[] 
         }
       }
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   // 5. Kota cakupan utama (kata utuh).
   try {
     for (const c of getCoverageCities() || []) {
@@ -169,7 +169,7 @@ export function getDetectedLocationEntities(text: string | undefined): string[] 
         }
       }
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   return Array.from(found);
 }
 
@@ -185,7 +185,7 @@ export function hasNewLocationEntity(text: string | undefined): boolean {
   // 0b. Landmark populer / koridor arteri (sumber terpisah dari gazetteer).
   try {
     if (findPopularLandmark(input) || resolveArteryCorridor(input)) return true;
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   // 1. Entitas wilayah kanonis (gazetteer + coverage/outside) — word-boundary.
   if (getDetectedLocationEntities(input).length > 0) return true;
   // 2. Token inti kecamatan (kata utuh saja) — anti-amnesia domisili parsial.
@@ -193,7 +193,7 @@ export function hasNewLocationEntity(text: string | undefined): boolean {
     for (const tok of getKecamatanCoreTokens()) {
       if (textWords.has(tok)) return true;
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   // 3. Link Google Maps.
   if (lower.includes('google.com/maps') || lower.includes('goo.gl') || lower.includes('share.google') || lower.includes('maps.app')) {
     return true;
@@ -229,7 +229,7 @@ function isPreciseNewPinpoint(text: string): boolean {
       ) {
         return true;
       }
-    } catch {}
+    } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   }
   return false;
 }

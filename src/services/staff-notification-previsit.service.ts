@@ -5,6 +5,7 @@ import { webPushService } from './web-push.service';
 import { getStaffNotificationConfig } from '../config/staff-notification-config';
 import { buildEffectiveTaskAddress } from './staff-reservation.service';
 import { staffNotificationFormatterService } from './staff-notification-formatter.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * F3.2/F3.6d — Pre-Visit Brief (kartu ringkasan pasien H-30 menit).
@@ -109,8 +110,8 @@ export class StaffPreVisitBriefService {
           const prevTreatment = prev.treatment_detail || prev.treatment_category || 'Treatment';
           lastVisitLine = `Sesi lalu: ${prevTreatment}${prev.assigned_staff?.name ? ` (Bidan ${prev.assigned_staff.name})` : ''}`;
         }
-      } catch {
-        // best-effort
+      } catch (_scErr3) {
+        logBestEffortError('staff_notification_previsit.reservation_findFirst', _scErr3);
       }
 
       const adminNotes = cust?.admin_notes || null;
@@ -180,7 +181,7 @@ export class StaffPreVisitBriefService {
       if (deliverySuccess) {
         await prisma.reservation
           .update({ where: { id: reservationId }, data: { pre_visit_brief_sent_at: new Date() } })
-          .catch(() => {});
+          .catch((_scErr2) => logBestEffortError('staff_notification_previsit.db_undefined', _scErr2));
       } else {
         // #157f: observabilitas deterministik. Staf tanpa kanal aktif (belum pairing
         // Telegram & belum subscribe Web Push) TIDAK ditandai terkirim → sweep retry

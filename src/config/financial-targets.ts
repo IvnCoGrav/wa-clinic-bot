@@ -11,6 +11,7 @@
 
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from './tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface FinancialTargets {
   monthlyRevenueTarget: number | null;
@@ -66,8 +67,8 @@ export async function getFinancialTargets(
         };
       }
     }
-  } catch {
-    // Fail-safe: kembalikan default saat DB offline
+  } catch (_scErr2) {
+    logBestEffortError('financial_targets.best_effort', _scErr2);
   }
 
   financialTargetsCache.set(tenantId, {

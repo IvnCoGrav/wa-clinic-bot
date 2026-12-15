@@ -32,6 +32,7 @@ import {
   type DelayStatusResult,
   type TripProgress,
 } from '../utils/trip-progress';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Re-export kanonis: rumus murni tinggal di `src/utils/trip-progress.ts` agar
@@ -338,14 +339,14 @@ class StaffTripTrackingService {
     const ttl = StaffTripTrackingService.TTL_MS;
     void this.kv
       .set(this.redisKey(record.tenantId, record.reservationId), JSON.stringify(record), ttl)
-      .catch(() => {});
-    void this.kv.sadd(this.indexKey(record.tenantId), record.reservationId, ttl).catch(() => {});
-    void this.kv.sadd(StaffTripTrackingService.TENANTS_KEY, record.tenantId, ttl).catch(() => {});
+      .catch((_scErr1) => logBestEffortError('staff_trip_tracking.kv', _scErr1));
+    void this.kv.sadd(this.indexKey(record.tenantId), record.reservationId, ttl).catch((_scErr1) => logBestEffortError('staff_trip_tracking.kv_sadd', _scErr1));
+    void this.kv.sadd(StaffTripTrackingService.TENANTS_KEY, record.tenantId, ttl).catch((_scErr1) => logBestEffortError('staff_trip_tracking.kv_sadd', _scErr1));
   }
 
   private forgetRecord(tenantId: string, reservationId: string): void {
-    void this.kv.del(this.redisKey(tenantId, reservationId)).catch(() => {});
-    void this.kv.srem(this.indexKey(tenantId), reservationId).catch(() => {});
+    void this.kv.del(this.redisKey(tenantId, reservationId)).catch((_scErr1) => logBestEffortError('staff_trip_tracking.kv_del', _scErr1));
+    void this.kv.srem(this.indexKey(tenantId), reservationId).catch((_scErr1) => logBestEffortError('staff_trip_tracking.kv_srem', _scErr1));
   }
 
   /** Key Redis masa depan — diekspos agar Fase 2 memakai format identik. */
@@ -470,15 +471,15 @@ class StaffTripTrackingService {
         try {
           const raw = await this.kv.get(this.redisKey(tenant, reservationId));
           if (!raw) {
-            await this.kv.srem(this.indexKey(tenant), reservationId).catch(() => {});
+            await this.kv.srem(this.indexKey(tenant), reservationId).catch((_scErr2) => logBestEffortError('staff_trip_tracking.kv_srem', _scErr2));
             continue;
           }
           const record = JSON.parse(raw) as TripRecord;
           if (!record || record.tenantId !== tenant) continue;
           if (Date.now() - Number(record.updatedAt) > StaffTripTrackingService.TTL_MS) continue;
           merged.set(composite, record);
-        } catch {
-          /* item rusak → lewati */
+        } catch (_scErr2) {
+          logBestEffortError('staff_trip_tracking.kv_get', _scErr2);
         }
       }
     }
@@ -517,8 +518,8 @@ class StaffTripTrackingService {
         }
         await this.kv.srem(StaffTripTrackingService.TENANTS_KEY, tenant);
       }
-    } catch {
-      /* KV offline → store memori sudah bersih */
+    } catch (_scErr2) {
+      logBestEffortError('staff_trip_tracking.kv_smembers', _scErr2);
     }
   }
 }

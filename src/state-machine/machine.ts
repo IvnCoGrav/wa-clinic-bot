@@ -12,6 +12,7 @@ import { LLM_HISTORY_LIMIT } from '../config/llm-context';
 import { contextStorage } from '../utils/context';
 import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { isGenericCustomerName } from '../utils/name-sanitizer';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export class ConversationStateMachine {
   private typingSvc: TypingService;
@@ -55,7 +56,7 @@ export class ConversationStateMachine {
       try {
         const { humanBackgroundEnrichmentService } = await import('../services/human-background-enrichment.service');
         humanBackgroundEnrichmentService.enrichAsync({ customer, conversation, incomingMessage, history: [] } as any, tenantId);
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('machine.best_effort', _scErr2); }
       return {
         nextState: conversation.current_state,
         shouldSendReply: false,
@@ -158,7 +159,7 @@ export class ConversationStateMachine {
           where: { customer_id: customer.id, status: { in: ['confirmed', 'en_route', 'completed'] }, tenant_id: tenantId },
         });
         hasPriorConfirmed = confirmedCount > 0;
-      } catch (err: any) {}
+      } catch (err: any) { logBestEffortError('machine.reservation_count', err); }
 
       const allowFaqExemption = !isLegacy && !hasPriorConfirmed;
 
@@ -389,7 +390,7 @@ export class ConversationStateMachine {
         try {
           const { GoalTracker } = await import('../v3/state/goal-tracker');
           await GoalTracker.updateGoalSession(activeConversation.id, { formRetryCount: 0 }, tenantId);
-        } catch {}
+        } catch (_scErr2) { logBestEffortError('machine.goal_tracker', _scErr2); }
 
         const { TEMPLATES } = await import('../config/persona');
         const shareNote = customer.share_location_sent ? '' : `\n\n${TEMPLATES.askShareLocation()}`;
@@ -408,7 +409,7 @@ export class ConversationStateMachine {
               tenantId,
               message: `Formulir reservasi customer ${customer.phone} GAGAL tersimpan ke DB (${parsed.treatmentDetail}). Perlu input manual.`,
             });
-          } catch {}
+          } catch (_scErr2) { logBestEffortError('machine.alert_notify', _scErr2); }
           replyText = `Baik Bunda, data reservasi sudah kami catat ya. Tim Bidan kami akan segera menghubungi Bunda untuk konfirmasi jadwalnya 😊${shareNote}`;
         }
 
@@ -445,12 +446,12 @@ export class ConversationStateMachine {
             const { GoalTracker } = await import('../v3/state/goal-tracker');
             const sess = await GoalTracker.getGoalSession(activeConversation.id, tenantId);
             retryCount = sess.formRetryCount || 0;
-          } catch {}
+          } catch (_scErr2) { logBestEffortError('machine.goal_tracker', _scErr2); }
           if (retryCount >= 2) {
             try {
               const { GoalTracker } = await import('../v3/state/goal-tracker');
               await GoalTracker.updateGoalSession(activeConversation.id, { formRetryCount: 0 }, tenantId);
-            } catch {}
+            } catch (_scErr2) { logBestEffortError('machine.goal_tracker', _scErr2); }
             // V-B: eskalasi dulu, baru mutasi in-memory (anti racun previous_state).
             await conversationService.escalateToHumanHandling(
               activeConversation,
@@ -469,7 +470,7 @@ export class ConversationStateMachine {
           try {
             const { GoalTracker } = await import('../v3/state/goal-tracker');
             await GoalTracker.updateGoalSession(activeConversation.id, { formRetryCount: retryCount + 1 }, tenantId);
-          } catch {}
+          } catch (_scErr2) { logBestEffortError('machine.goal_tracker', _scErr2); }
           const { getBrandIdentityAsync } = await import('../config/brand');
           const brand = await getBrandIdentityAsync(tenantId);
           const salutation = brand.addressTermForCustomer || 'Bunda';
@@ -502,7 +503,7 @@ export class ConversationStateMachine {
       if (declared) {
         await GoalTracker.updateGoalSession(activeConversation.id, { genderGreeting: declared }, tenantId);
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('machine.goal_tracker', _scErr2); }
 
     // 4. Eksekusi Utama: V3 Agentic (Default) / V2 Slot-Filling Engine
     // recentDbMsgs/historyFormatted dimuat di gate medis (RF-06) & dipakai ulang di sini.
@@ -526,7 +527,7 @@ export class ConversationStateMachine {
         const detIntents = (det as any)?.intents || [];
         preExtractedIntents = detIntents.length > 0 ? detIntents : ['chitchat'];
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('machine.best_effort', _scErr2); }
     // Intent yang memaksa eskalasi sunyi — keputusan di modul tunggal
     // conversation-gates (PLAN 8 FASE 3; dipakai bersama agent-runner).
     const { evaluateDomainGate } = await import('./conversation-gates');
@@ -648,7 +649,7 @@ export class ConversationStateMachine {
             status: 'HANDOFF',
           });
         }
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('machine.best_effort', _scErr2); }
     }
 
     result = {
@@ -706,8 +707,8 @@ export class ConversationStateMachine {
           try {
             const freshConv = await conversationService.getOrCreateConversation(customer.id, tenantId);
             if (freshConv?.is_human_handling) return true;
-          } catch {
-            // fail-open: jangan blokir karena error baca state
+          } catch (_scErr3) {
+            logBestEffortError('machine.best_effort', _scErr3);
           }
           // Phase 4 (audit 6285743192813): batalkan draf USANG bila pesan yang
           // lebih baru sudah masuk antrean untuk phone ini (in-flight coalescing).
@@ -717,8 +718,8 @@ export class ConversationStateMachine {
               const { queueService } = await import('../services/queue.service');
               if (queueService.isTurnSuperseded(customer.phone, turnId)) return true;
             }
-          } catch {
-            // fail-open
+          } catch (_scErr3) {
+            logBestEffortError('machine.best_effort', _scErr3);
           }
           return false;
         },
@@ -754,8 +755,8 @@ export class ConversationStateMachine {
             severity: AlertSeverity.WARNING,
             message: `[OUTBOUND LOG ERROR] Gagal mencatat pesan outbound: ${logErr?.message || logErr}`,
             tenantId,
-          }).catch(() => {});
-        } catch {}
+          }).catch((_scErr3) => logBestEffortError('machine.alert_notify', _scErr3));
+        } catch (_scErr3) { logBestEffortError('machine.alert_notify', _scErr3); }
       }
     }
 
@@ -790,7 +791,7 @@ export class ConversationStateMachine {
                 /pricelist/i.test(m?.content || '') &&
                 new Date(m?.created_at || m?.createdAt || 0).getTime() > tenMinAgo
               );
-            } catch {}
+            } catch (_scErr3) { logBestEffortError('machine.best_effort', _scErr3); }
           }
           if (cooldownBlocked) {
             console.log(`[PRICELIST SKIP] Force-resend dari ${customer.phone} dalam < 10 menit; dilewati (rate-limit).`);
@@ -825,7 +826,7 @@ export class ConversationStateMachine {
             if (sendOk) {
               try {
                 await prisma.customer.update({ where: { id: customer.id }, data: { pricelist_sent: true } });
-              } catch {}
+              } catch (_scErr3) { logBestEffortError('machine.customer_update', _scErr3); }
               customer.pricelist_sent = true;
               try {
                 const pathMod = await import('path');
@@ -870,7 +871,7 @@ export class ConversationStateMachine {
                   provider: gateway.providerType,
                   message: `Gagal mengirim gambar pricelist ke ${customer.phone} via ${gateway.providerType}. Periksa gateway/media.`,
                 });
-              } catch {}
+              } catch (_scErr3) { logBestEffortError('machine.alert_notify', _scErr3); }
             }
           }
         }
@@ -908,7 +909,7 @@ export class ConversationStateMachine {
       try {
         const { getConversationRepository } = await import('../repositories/conversation.repository');
         await getConversationRepository().flagForReview(activeConversation.id, 'unresolved_faq', tenantId);
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('machine.best_effort', _scErr2); }
     }
 
     return result;

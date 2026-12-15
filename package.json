@@ -61,6 +61,7 @@
     "check:architecture": "node scripts/reuse/check-architecture.mjs",
     "check:architecture:warn": "node scripts/reuse/check-architecture.mjs --warn",
     "check:baseline-ratchet": "node scripts/reuse/check-baseline-ratchet.mjs",
+    "check:silent-catch": "node scripts/audit/silent-catch-inventory.mjs --check",
     "check:ui-reuse": "node packages/admin-dashboard/scripts/check-ui-reuse.mjs",
     "check:ui-reuse:warn": "node packages/admin-dashboard/scripts/check-ui-reuse.mjs --warn",
     "report:reuse": "node scripts/reuse/report-reuse.mjs"

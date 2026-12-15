@@ -3,6 +3,7 @@ import { evaluateServiceEligibility } from '../../services/clinical-eligibility.
 import { PatientProfileExtractor } from '../state/patient-extractor';
 import { TEMPLATES } from '../../config/persona';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Sanitasi display fondasional (Fase 1.2): tag `[BUNDLE:...]`/`[ADDON]` adalah
@@ -292,7 +293,7 @@ export async function executeGetCatalog(
         const isNameToken = allNames.some((nm) => nm.includes(sLower));
         return !isNameToken;
       });
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('get_catalog.best_effort', _scErr2); }
   }
   const hasKnownSymptoms = effectiveSymptoms.length > 0;
   // AI-First price grounding: nominal rupiah HANYA mengalir ke prompt LLM

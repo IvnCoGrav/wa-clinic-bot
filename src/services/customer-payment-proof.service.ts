@@ -12,6 +12,7 @@ import { ACTIVE_RESERVATION_STATUSES } from '../domain/reservation-status';
 import { resolvePaymentProofPolicy } from './payment-proof-config.service';
 import { selectPaymentProofCandidate } from '../domain/select-payment-proof-candidate';
 import { resolveReservationBilling } from './reservation-billing.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 const auditService = new AuditService();
 
@@ -417,8 +418,8 @@ export async function attachCustomerPaymentProof(params: {
             isMismatch,
           },
         })
-        .catch(() => {});
-    } catch {}
+        .catch((_scErr3) => logBestEffortError('customer_payment_proof.livechat_hub', _scErr3));
+    } catch (_scErr3) { logBestEffortError('customer_payment_proof.livechat_hub', _scErr3); }
 
     return { attached: true, reason: 'PROOF_ATTACHED', reservationId: reservation.id, isMismatch, receiptAmount: signal.amount ?? null };
   } catch (err: any) {

@@ -7,6 +7,7 @@ import {
 } from '../integrations/llm/llm-gateway';
 
 import { KENARI_CATALOG, AiModelConfigService } from '../config/ai-models.config';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * ReceiptSchema — Kontrak output deteksi struk pembayaran (satu pintu kanonis).
@@ -135,8 +136,8 @@ export async function detectReceipt(params: {
       if (typeof settings.receiptVisionApiKey === 'string' && settings.receiptVisionApiKey.trim()) {
         apiKeyOverride = settings.receiptVisionApiKey.trim();
       }
-    } catch {
-      // Fallback aman saat DB offline
+    } catch (_scErr3) {
+      logBestEffortError('payment_receipt_vision.tenant_findUnique', _scErr3);
     }
 
     if (!baseUrlOverride && modelOverride && KENARI_CATALOG.has(modelOverride)) {

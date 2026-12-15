@@ -47,7 +47,7 @@ export async function reconcileMetaPageViews(
       try {
         const host = new URL(t.landing_domain.includes('://') ? t.landing_domain : `https://${t.landing_domain}`).hostname;
         campaignToTenant.set(host, t.id);
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
     }
   }
 

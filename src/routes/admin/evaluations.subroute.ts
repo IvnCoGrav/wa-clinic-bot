@@ -3,6 +3,8 @@ import { prisma } from '../../db/client';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import type { IWahaClient } from '../../integrations/waha/client';
 import { resolveSessionTenantId } from './route-helpers';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 const sandboxPhoneLocks = new Map<string, Promise<any>>();
 
@@ -37,7 +39,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
       const combinedRawText = rawTextList.join('\n');
 
       const prevLock = sandboxPhoneLocks.get(targetPhone) || Promise.resolve();
-      const currentTask = prevLock.catch(() => {}).then(async () => {
+      const currentTask = prevLock.catch(() => { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }).then(async () => {
         const { llmOutageStorage } = await import('../../integrations/llm/context');
 
         return llmOutageStorage.run({ simulateOutage: Boolean(simulateOutage) }, async () => {
@@ -156,7 +158,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
               where: { id: customer.id },
               data: { is_sandbox_test: true },
             });
-          } catch (e) {}
+          } catch (e) { logBestEffortError('evaluations.customer_update', e); }
 
           let conversation = await conversationService.getOrCreateConversation(customer.id, resolveSessionTenantId(request));
 
@@ -175,7 +177,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
                   ongkir: null,
                 },
               });
-            } catch (e) {}
+            } catch (e) { logBestEffortError('evaluations.message_deleteMany', e); }
             conversation = await conversationService.updateConversationState(
               conversation.id,
               {
@@ -462,6 +464,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
       const info = await collectSystemInfo(resolveTenantId(request));
       return reply.status(200).send({ success: true, data: info });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.evaluations');
       return reply.status(500).send({ success: false, message: err?.message });
     }
   });
@@ -487,6 +490,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.evaluations');
         return reply.status(500).send({ success: false, message: err?.message });
       }
     }
@@ -505,6 +509,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
         const data = await collectRecentMessages(limit, resolveTenantId(request));
         return reply.status(200).send({ success: true, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.evaluations');
         return reply.status(500).send({ success: false, message: err?.message });
       }
     }
@@ -523,6 +528,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
         const data = await collectConversationTrace(limit, resolveTenantId(request));
         return reply.status(200).send({ success: true, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.evaluations');
         return reply.status(500).send({ success: false, message: err?.message });
       }
     }
@@ -546,6 +552,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
         const logs = getLlmExecutionLogs(limit, flow, tenant);
         return reply.status(200).send({ success: true, data: logs });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.evaluations');
         return reply.status(500).send({ success: false, message: err?.message });
       }
     }
@@ -576,6 +583,7 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
           : groupedLogs;
         return reply.status(200).send({ success: true, data: filtered });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.evaluations');
         return reply.status(500).send({ success: false, message: err?.message });
       }
     }
@@ -587,12 +595,13 @@ export async function evaluationsAdminRoutes(fastify: FastifyInstance) {
    */
   fastify.delete(
     '/api/admin/debug/llm-logs',
-    async (_request: FastifyRequest, reply: FastifyReply) => {
+    async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const { clearLlmExecutionLogs } = await import('../../utils/llm-execution-logger');
         clearLlmExecutionLogs();
         return reply.status(200).send({ success: true, message: 'Buffer memori dan berkas LLM execution logs hari ini berhasil dibersihkan.' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.evaluations');
         return reply.status(500).send({ success: false, message: err?.message });
       }
     }

@@ -1,5 +1,6 @@
 import { prisma } from '../db/client';
 import { getWibDateKey } from '../config/followup-templates';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface AllocateFollowUpSlotsParams {
   count: number;
@@ -68,7 +69,7 @@ export async function loadFollowUpDailyLoad(
       }
     }
   } catch (err: any) {
-    // Fail-safe jika DB offline / unit test mock
+    logBestEffortError('followup_schedule_allocator.best_effort', err);
   }
 
   return loadByDate;
@@ -111,8 +112,8 @@ export async function loadFollowUpDailyLoadDetailed(
       set.add(getWibMinutes(row.scheduled_at));
       occupiedMinutes.set(key, set);
     }
-  } catch {
-    // Fail-safe: DB offline / mock test → anggap beban kosong.
+  } catch (_scErr2) {
+    logBestEffortError('followup_schedule_allocator.best_effort', _scErr2);
   }
 
   return { counts, occupiedMinutes };

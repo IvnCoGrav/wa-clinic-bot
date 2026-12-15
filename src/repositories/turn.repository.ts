@@ -20,6 +20,8 @@ export interface PersistInboundParams {
   conversationId?: string;
   /** Payload minimal untuk replay (Stage 5 Fase 5). */
   payload?: any;
+  /** True untuk mode fail-closed (lempar error ke caller agar webhook bisa mengembalikan 500). */
+  throwOnError?: boolean;
 }
 
 export interface ITurnRepository {
@@ -34,7 +36,7 @@ export interface ITurnRepository {
 export class TurnRepository implements ITurnRepository {
   /** Persist turn inbound (idempoten via unique tenant+provider+message id). */
   public async persistInbound(params: PersistInboundParams): Promise<void> {
-    const { tenantId, provider, inboundMessageId, customerId, conversationId, payload } = params;
+    const { tenantId, provider, inboundMessageId, customerId, conversationId, payload, throwOnError } = params;
     if (!inboundMessageId) return;
     try {
       // D-16: Bila sebelumnya pernah FAILED, reset status ke RECEIVED agar bisa di-retry.
@@ -63,6 +65,9 @@ export class TurnRepository implements ITurnRepository {
       });
     } catch (err: any) {
       console.warn('[TURN] persistInbound gagal (best-effort):', err?.message);
+      if (throwOnError) {
+        throw err;
+      }
     }
   }
 

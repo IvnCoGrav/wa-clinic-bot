@@ -1,4 +1,5 @@
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * treatment-value.service.ts — Resolusi nilai/harga treatment dari katalog tenant.
@@ -85,7 +86,7 @@ export async function resolveTreatmentValue(treatmentDetail: string | null | und
     try {
       const { treatmentCatalogService } = await import('./treatment-catalog.service');
       catalogServices = treatmentCatalogService.getAllServices(false, tenantId);
-    } catch {}
+    } catch (_scErr3) { logBestEffortError('treatment_value.best_effort', _scErr3); }
 
     // Bersihkan durasi [xxm], kurung bayi/usia/kehamilan, dan template placeholder
     const cleanStr = treatmentDetail

@@ -1,4 +1,5 @@
 import { getMaxCharsPerReply } from '../../config/persona';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export class OutputSanitizer {
   /** Plafon default tenant-aware (sesi 381894): umum 1200, konteks katalog/keranjang 1500. */
@@ -264,7 +265,7 @@ export class OutputSanitizer {
         const dbVal = getMaxCharsPerReply(opts.tenantId);
         if (typeof dbVal === 'number' && dbVal > 0) return dbVal;
       } catch (_) {
-        // DB/cache belum termuat → jatuh ke default konteks-sadar di bawah.
+        logBestEffortError('sanitizer.best_effort', _);
       }
     }
     return opts.isCatalogContext ? OutputSanitizer.CATALOG_MAX_CHARS : OutputSanitizer.DEFAULT_MAX_CHARS;

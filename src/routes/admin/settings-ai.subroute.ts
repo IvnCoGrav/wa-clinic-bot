@@ -4,6 +4,7 @@ import { auditService } from '../../services/audit.service';
 import { AI_ELIGIBILITY_ESCALATION_REASON } from '../../services/ai-eligibility.service';
 import { requireTenantId, resolveTenantId } from './settings-helpers';
 import { parseWhatsappNumber } from '../../utils/landing-fields';
+import { logRouteError } from '../shared/route-error-logger';
 
 /**
  * Status kunci API + katalog resmi per gateway (sumber tunggal untuk GET & PATCH
@@ -101,6 +102,7 @@ export async function settingsAiRoutes(fastify: FastifyInstance) {
           maxCharsPerReply: savedMaxChars,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-ai.persona');
         return reply.status(500).send({ error: `Gagal memperbarui persona: ${err.message}` });
       }
     }
@@ -127,6 +129,7 @@ export async function settingsAiRoutes(fastify: FastifyInstance) {
         config,
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-ai');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -209,6 +212,7 @@ export async function settingsAiRoutes(fastify: FastifyInstance) {
           config: data,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-ai');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -855,6 +859,7 @@ export async function settingsAiRoutes(fastify: FastifyInstance) {
         activeProvider: AiModelConfigService.getActiveProvider(tenantId),
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-ai');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -965,6 +970,7 @@ export async function settingsAiRoutes(fastify: FastifyInstance) {
 
       return reply.status(200).send({ success: true, data: cfg, summary });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.settings-ai');
       return reply.status(500).send({ error: err.message });
     }
   });
@@ -1033,6 +1039,7 @@ export async function settingsAiRoutes(fastify: FastifyInstance) {
           data: cfg,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.settings-ai');
         return reply.status(500).send({ error: err.message });
       }
     }

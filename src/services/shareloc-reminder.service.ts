@@ -24,6 +24,7 @@ import {
   resolveLocationAdequacy,
   extractStaffVerifiedCoords,
 } from '../domain/location-adequacy';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface SharelocSweepResult {
   examined: number;
@@ -51,8 +52,8 @@ export class SharelocReminderService {
       if (qr?.content && qr.content.trim()) {
         content = qr.content.trim();
       }
-    } catch {
-      // DB offline / fallback
+    } catch (_scErr2) {
+      logBestEffortError('shareloc_reminder.quickReply_findFirst', _scErr2);
     }
 
     if (!content) {
@@ -63,8 +64,8 @@ export class SharelocReminderService {
         if (cp?.suggested_reply && cp.suggested_reply.trim()) {
           content = cp.suggested_reply.trim();
         }
-      } catch {
-        // DB offline / fallback
+      } catch (_scErr2) {
+        logBestEffortError('shareloc_reminder.clinicPolicy_findFirst', _scErr2);
       }
     }
 
@@ -342,7 +343,7 @@ export class SharelocReminderService {
             where: { idempotency_key: idempotencyKey },
             data: { status: 'SENT' },
           })
-          .catch(() => {});
+          .catch((_scErr2) => logBestEffortError('shareloc_reminder.db_undefined', _scErr2));
 
         // 9. Audit trail
         await auditService.logAdminAction({
@@ -374,7 +375,7 @@ export class SharelocReminderService {
                 tenantId,
                 payload: buildConversationUpdatedPayload(updatedConv),
               })
-              .catch(() => {});
+              .catch((_scErr2) => logBestEffortError('shareloc_reminder.livechat_hub', _scErr2));
           }
         }
 

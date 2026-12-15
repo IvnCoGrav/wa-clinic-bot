@@ -272,7 +272,12 @@ export class FollowUpService {
       }
     }
 
-    return followUpEngineService.processDueFollowUps(tenantId, this.executeFollowUp.bind(this));
+    return followUpEngineService.processDueFollowUps(tenantId, this.executeFollowUpDetailed.bind(this));
+  }
+
+  public async executeFollowUpDetailed(fu: any, tenantId: string = DEFAULT_TENANT_ID): Promise<import('./follow-up-engine.service').FollowUpSendOutcome> {
+    this.auditTenantUsage('executeFollowUpDetailed', tenantId);
+    return followUpEngineService.executeFollowUpDetailed(fu, tenantId);
   }
 
   public async executeFollowUp(fu: any, tenantId: string = DEFAULT_TENANT_ID): Promise<boolean> {
@@ -299,6 +304,26 @@ export class FollowUpService {
   // ==========================================
   // 4. Admin Listing, Filtering & Management
   // ==========================================
+
+  /**
+   * Jumlah item antrean yang sudah jatuh tempo (untuk indikator backlog & ETA
+   * di panel delivery-control). Best-effort: DB offline → 0, jangan melempar.
+   */
+  public async countDueBacklog(tenantId: string = DEFAULT_TENANT_ID, now: Date = new Date()): Promise<number> {
+    try {
+      return await prisma.followUp.count({
+        where: {
+          tenant_id: tenantId,
+          type: { notIn: ['REMINDER_H1', 'REVIEW_H1_BABY', 'REVIEW_H1_MOMS'] },
+          status: { in: ['PENDING', 'QUEUED'] },
+          scheduled_at: { lte: now },
+          customer: buildNonBypassCustomerWhere() as any,
+        },
+      });
+    } catch {
+      return 0;
+    }
+  }
 
   public async listFollowUps(
     tenantId: string = DEFAULT_TENANT_ID,
@@ -562,13 +587,41 @@ export class FollowUpService {
     return this.updateFollowUp(id, { scheduledAt: newDate }, tenantId);
   }
 
+  /**
+   * Saat pause manual dimatikan: sebarkan antrean overdue ke slot kerja agar
+   * tidak dibunuh EXPIRED_PENDING / aturan 48 jam pada tick pertama setelah resume.
+   * Best-effort: gagal → 0, jangan menghalangi resume.
+   */
+  public async rescheduleOverdueAfterPause(
+    tenantId: string = DEFAULT_TENANT_ID,
+    opts: { staleCancelReason?: string } = {},
+  ): Promise<{ rescheduledCount: number; daysCount: number; staleCancelledCount: number }> {
+    try {
+      const { getFollowUpMaxPerDay } = await import('../config/followup-quota');
+      const { getFollowUpHolidayConfig } = await import('./tenant-settings.store');
+      const maxPerDay = await getFollowUpMaxPerDay(tenantId);
+      const holidayCfg = await getFollowUpHolidayConfig(tenantId);
+      const res = await this.rescheduleOverdueFollowUps(tenantId, {
+        maxPerDay,
+        staleCapDays: holidayCfg.staleCapDays,
+        staleCancelReason: opts.staleCancelReason ?? CANCEL_REASON.PAUSE_STALE,
+        source: 'manual',
+      });
+      return { rescheduledCount: res.rescheduledCount, daysCount: res.daysCount, staleCancelledCount: res.staleCancelledCount ?? 0 };
+    } catch (_) {
+      return { rescheduledCount: 0, daysCount: 0, staleCancelledCount: 0 };
+    }
+  }
+
   public async rescheduleOverdueFollowUps(
     tenantId: string = DEFAULT_TENANT_ID,
     options: {
       maxPerDay?: number;
       startDate?: Date;
       staleCapDays?: number;
-      source?: 'manual' | 'holiday_exit';
+      source?: 'manual' | 'holiday_exit' | 'provider_recovery';
+      staleCancelReason?: string;
+      excludeIds?: string[];
     } = {}
   ): Promise<{
     rescheduledCount: number;
@@ -620,6 +673,7 @@ export class FollowUpService {
         status: { in: ['PENDING', 'QUEUED'] },
         scheduled_at: { lt: baseCutoff },
         customer: buildNonBypassCustomerWhere() as any,
+        ...(options.excludeIds?.length ? { id: { notIn: options.excludeIds } } : {}),
       },
       orderBy: [{ scheduled_at: 'asc' }, { created_at: 'asc' }],
     });
@@ -639,7 +693,7 @@ export class FollowUpService {
             where: { id: fu.id },
             data: {
               status: 'CANCELLED',
-              cancel_reason: CANCEL_REASON.HOLIDAY_STALE,
+              cancel_reason: options.staleCancelReason ?? CANCEL_REASON.HOLIDAY_STALE,
               processing_claimed_at: null,
             },
           });
@@ -703,6 +757,9 @@ export class FollowUpService {
         data: {
           scheduled_at: targetDate,
           processing_claimed_at: null,
+          next_retry_at: null,
+          last_error_code: null,
+          last_error_class: null,
         },
       });
 

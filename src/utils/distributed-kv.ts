@@ -17,6 +17,8 @@
  */
 
 import Redis from 'ioredis';
+import { incrementLogMetric } from './log-sink';
+import { logBestEffortError } from './safe-catch';
 
 export type KvMode = 'redis' | 'memory';
 
@@ -205,11 +207,12 @@ export class DistributedKv {
   private redis: RedisLike | null = null;
   private redisHealthy = false;
   private nextRedisAttemptAt = 0;
+  private lastErrorLogAt = 0;
   private readonly retryAfterMs: number;
 
   constructor(private readonly options: DistributedKvOptions = {}) {
     this.retryAfterMs = options.retryAfterMs ?? 30_000;
-    if (this.options.forceMemory || shouldUseMemoryByDefault()) {
+    if (this.options.forceMemory || (!this.options.redisFactory && shouldUseMemoryByDefault())) {
       this.redisHealthy = false;
       return;
     }
@@ -245,8 +248,15 @@ export class DistributedKv {
             maxRetriesPerRequest: 1,
             retryStrategy: (times: number) => (times > 3 ? null : Math.min(times * 200, 1000)),
           }) as unknown as RedisLike);
-      this.redis.on('error', () => {
+      this.redis.on('error', (err: any) => {
+        const wasHealthy = this.redisHealthy;
         this.redisHealthy = false;
+        const now = Date.now();
+        if (wasHealthy || now - this.lastErrorLogAt >= 60_000) {
+          this.lastErrorLogAt = now;
+          incrementLogMetric('redisTransitionErrors');
+          console.error(`[DistributedKv] Redis error: ${err?.message || err}`);
+        }
       });
     } catch {
       this.redisHealthy = false;
@@ -278,8 +288,8 @@ export class DistributedKv {
     if (this.canTryRedis()) {
       try {
         return await this.withRedis((r) => r.get(key));
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_get', _scErr2);
       }
     }
     return this.memory.get(key);
@@ -290,8 +300,8 @@ export class DistributedKv {
       try {
         await this.withRedis((r) => r.set(key, value, 'PX', Math.max(1, ttlMs)));
         return;
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_set', _scErr2);
       }
     }
     await this.memory.set(key, value, ttlMs);
@@ -302,8 +312,8 @@ export class DistributedKv {
       try {
         const res = await this.withRedis((r) => r.set(key, value, 'PX', Math.max(1, ttlMs), 'NX'));
         return res === 'OK';
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_set', _scErr2);
       }
     }
     return this.memory.setNx(key, value, ttlMs);
@@ -314,8 +324,8 @@ export class DistributedKv {
       try {
         await this.withRedis((r) => r.del(...keys));
         return;
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_del', _scErr2);
       }
     }
     await this.memory.del(...keys);
@@ -330,8 +340,8 @@ export class DistributedKv {
           return res;
         });
         return added;
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_sadd', _scErr2);
       }
     }
     return this.memory.sadd(key, member, ttlMs);
@@ -341,8 +351,8 @@ export class DistributedKv {
     if (this.canTryRedis()) {
       try {
         return await this.withRedis((r) => r.smembers(key));
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_smembers', _scErr2);
       }
     }
     return this.memory.smembers(key);
@@ -352,8 +362,8 @@ export class DistributedKv {
     if (this.canTryRedis()) {
       try {
         return await this.withRedis((r) => r.srem(key, member));
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_srem', _scErr2);
       }
     }
     return this.memory.srem(key, member);
@@ -367,8 +377,8 @@ export class DistributedKv {
           await r.rename(from, to);
           return true;
         });
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_exists', _scErr2);
       }
     }
     return this.memory.rename(from, to);
@@ -379,8 +389,8 @@ export class DistributedKv {
     if (this.canTryRedis()) {
       try {
         return await this.withRedis((r) => r.mget(...keys));
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_mget', _scErr2);
       }
     }
     return this.memory.mget(keys);
@@ -394,8 +404,8 @@ export class DistributedKv {
           if (next === 1) await r.pexpire(key, Math.max(1, ttlMs));
           return next;
         });
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_incr', _scErr2);
       }
     }
     return this.memory.incr(key, ttlMs);
@@ -405,8 +415,8 @@ export class DistributedKv {
     if (this.canTryRedis()) {
       try {
         return (await this.withRedis((r) => r.exists(key))) > 0;
-      } catch {
-        /* fallback memori */
+      } catch (_scErr2) {
+        logBestEffortError('distributed_kv.kv_exists', _scErr2);
       }
     }
     return this.memory.exists(key);
@@ -455,7 +465,7 @@ export class DistributedKv {
       try {
         if (this.redis.status !== 'end') this.redis.disconnect();
       } catch {
-        /* ignore */
+        // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
       }
     }
     this.redisHealthy = false;

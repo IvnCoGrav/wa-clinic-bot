@@ -14,6 +14,7 @@ import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from './tenant';
 import { isMissingColumnError } from '../utils/prisma-errors';
 import { normalizePhoneID } from '../utils/phone-normalizer';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface DelayWatchdogSettings {
   toleranceMinutes: number;      // default 30  (level "warning")
@@ -96,8 +97,8 @@ export async function getDelayWatchdogSettings(
         if (policy && typeof policy.tolerance_minutes === 'number' && Number.isFinite(policy.tolerance_minutes)) {
           tenantTolerance = policy.tolerance_minutes;
         }
-      } catch {
-        // Fallback aman saat tabel policy tidak ada atau DB offline
+      } catch (_scErr3) {
+        logBestEffortError('delay_watchdog_config.best_effort', _scErr3);
       }
     }
 

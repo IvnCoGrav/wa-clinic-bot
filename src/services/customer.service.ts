@@ -31,6 +31,7 @@ import {
 import { ACTIVE_RESERVATION_STATUSES, isActiveReservation } from '../domain/reservation-status';
 import { buildLocationSourceLabel, resolveLocationSource, resolveEffectiveLocationSource } from '../domain/location-source';
 import { staffOwnershipService, StaffOwnershipView } from './staff-ownership.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 // In-Memory store fallback — HANYA untuk test offline (VITEST). Produksi: fail-fast + alert.
 // Mandat: silent fallback ke RAM yang hilang saat restart adalah data-loss di prod.
@@ -150,8 +151,8 @@ export class CustomerService {
           select: { id: true, phone: true, is_internal_staff: true },
         });
         if (Array.isArray(byNorm)) candidates.push(...byNorm);
-      } catch {
-        // DB offline (test) → tak ada kandidat; jangan melempar.
+      } catch (_scErr3) {
+        logBestEffortError('customer.customer_findMany', _scErr3);
       }
       for (const c of candidates) {
         if (normalizePhoneToE164(c?.phone || '') !== target) continue;
@@ -193,7 +194,7 @@ export class CustomerService {
           const { followUpService } = await import('./follow-up.service');
           await followUpService.skipFollowUpsForBypassCustomer(rec.id, tenantId);
         }
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('customer.followup', _scErr2); }
     }
   }
 
@@ -223,8 +224,8 @@ export class CustomerService {
     if (customer && (customer as any).deleted_at) {
       try {
         customer = await repo.update(customer.id, { deleted_at: null, status: 'active' } as any, tenantId);
-      } catch {
-        // DB offline → tetap pakai objek yang ada.
+      } catch (_scErr2) {
+        logBestEffortError('customer.best_effort', _scErr2);
       }
     }
 
@@ -270,7 +271,7 @@ export class CustomerService {
       // Otomatis sinkronkan flag jika nomor/nama terdeteksi dummy
       try {
         customer = await repo.update(customer.id, { is_sandbox_test: true }, tenantId);
-      } catch (_) {}
+      } catch (_) { logBestEffortError('customer.best_effort', _); }
     }
 
     memoryCustomers.set(phone, customer);
@@ -496,7 +497,7 @@ export class CustomerService {
           },
           tenantId
         );
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('customer.best_effort', _scErr3); }
       try {
         const { auditService } = await import('./audit.service');
         await auditService.logAdminAction({
@@ -506,16 +507,16 @@ export class CustomerService {
           targetId: customerId,
           payload: { kelurahan: finalKelurahan, kecamatan: finalKecamatan, kota: finalKota, lat: effectiveLat, lng: effectiveLng },
           tenantId,
-        } as any).catch(() => {});
-      } catch {}
+        } as any).catch((_scErr3) => logBestEffortError('customer.audit_log', _scErr3));
+      } catch (_scErr3) { logBestEffortError('customer.audit_log', _scErr3); }
 
       // Auto-sync Google Contacts jika kelurahan / kecamatan diperbarui
       if (safeKelurahan || safeKecamatan) {
         import('./google-contacts.service')
           .then(({ googleContactsService }) => {
-            googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch(() => {});
+            googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch((_scErr3) => logBestEffortError('customer.google_contacts', _scErr3));
           })
-          .catch(() => {});
+          .catch((_scErr2) => logBestEffortError('customer.google_contacts', _scErr2));
       }
 
       // Sinkronkan lokasi tulis ke buku alamat (deterministik). Pada mode
@@ -1205,9 +1206,9 @@ export class CustomerService {
       // Google Contacts auto-sync (best-effort, non-blocking)
       import('./google-contacts.service')
         .then(({ googleContactsService }) => {
-          googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch(() => {});
+          googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch((_scErr3) => logBestEffortError('customer.google_contacts', _scErr3));
         })
-        .catch(() => {});
+        .catch((_scErr2) => logBestEffortError('customer.google_contacts', _scErr2));
 
       return updated;
     } catch (error) {
@@ -1401,7 +1402,7 @@ export class CustomerService {
         // Remove deleted children
         for (const ec of existingChildren) {
           if (!processedChildIds.has(ec.id)) {
-            await prisma.child.delete({ where: { id: ec.id } }).catch(() => {});
+            await prisma.child.delete({ where: { id: ec.id } }).catch((_scErr2) => logBestEffortError('customer.child_delete', _scErr2));
           }
         }
       }
@@ -1409,12 +1410,12 @@ export class CustomerService {
       // Google Contacts auto-sync (best-effort, non-blocking)
       import('./google-contacts.service')
         .then(({ googleContactsService }) => {
-          googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch(() => {});
+          googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch((_scErr3) => logBestEffortError('customer.google_contacts', _scErr3));
         })
-        .catch(() => {});
+        .catch((_scErr2) => logBestEffortError('customer.google_contacts', _scErr2));
 
       if (data.name !== undefined) {
-        await this.updateCustomerName(customerId, data.name, tenantId, { source: 'admin', force: true }).catch(() => {});
+        await this.updateCustomerName(customerId, data.name, tenantId, { source: 'admin', force: true }).catch((_scErr2) => logBestEffortError('customer.customer_updateCustomerName', _scErr2));
       }
       const finalCustomer = await this.getCustomerById(customerId, tenantId);
 
@@ -1542,7 +1543,7 @@ export class CustomerService {
       try {
         const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
         await repo.update(customerId, updateData, tenantId);
-      } catch (_) {}
+      } catch (_) { logBestEffortError('customer.best_effort', _); }
 
       // Memory fallback update
       for (const [phone, cust] of memoryCustomers.entries()) {
@@ -1570,7 +1571,7 @@ export class CustomerService {
             }));
           }
           if (data.name !== undefined) {
-            await this.updateCustomerName(customerId, data.name, tenantId, { source: 'admin', force: true }).catch(() => {});
+            await this.updateCustomerName(customerId, data.name, tenantId, { source: 'admin', force: true }).catch((_scErr2) => logBestEffortError('customer.customer_updateCustomerName', _scErr2));
           }
           const touchedLocationMem =
             data.kelurahan !== undefined || data.kecamatan !== undefined ||
@@ -2088,11 +2089,11 @@ export class CustomerService {
               is_primary: Boolean(addr.isPrimary),
               last_used_at: new Date(addr.lastUsedAt),
             },
-          }).catch(() => {});
+          }).catch((_scErr2) => logBestEffortError('customer.customerAddress_upsert', _scErr2));
         }
       }
-    } catch {
-      // Best-effort dual-write ke customer_addresses
+    } catch (_scErr2) {
+      logBestEffortError('customer.customerAddress_upsert', _scErr2);
     }
   }
 
@@ -2232,7 +2233,7 @@ export class CustomerService {
           include: { adClick: true },
         });
         if (withAdClick) updatedCustomer = withAdClick;
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('customer.customer_findUnique', _scErr3); }
 
       // Update memory store fallback if exists
       for (const [phone, cust] of memoryCustomers.entries()) {
@@ -2302,9 +2303,9 @@ export class CustomerService {
               mqlBubbleCount: newCount,
               mqlTriggeredAt: updatedCustomer.mql_triggered_at,
             },
-          }).catch(() => {});
+          }).catch((_scErr3) => logBestEffortError('customer.livechat_hub', _scErr3));
         } catch (hubErr) {
-          // ignore
+          logBestEffortError('customer.livechat_hub', hubErr);
         }
       }
 
@@ -2312,9 +2313,9 @@ export class CustomerService {
       if (shouldQualifyMql) {
         import('./google-contacts.service')
           .then(({ googleContactsService }) => {
-            googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch(() => {});
+            googleContactsService.syncCustomer(tenantId, customerId, { trigger: 'chat' }).catch((_scErr3) => logBestEffortError('customer.google_contacts', _scErr3));
           })
-          .catch(() => {});
+          .catch((_scErr2) => logBestEffortError('customer.google_contacts', _scErr2));
       }
 
       return { customer: updatedCustomer, newlyTriggeredMql };
@@ -2886,8 +2887,8 @@ export class CustomerService {
             await this.updateProfilePicture(customerId, phone, picUrl, tenantId);
           }
         }
-      } catch {
-        // Best-effort: jangan crash background job
+      } catch (_scErr3) {
+        logBestEffortError('customer.customer_findUnique', _scErr3);
       }
     });
   }
@@ -2911,8 +2912,8 @@ export class CustomerService {
         },
         tenantId
       );
-    } catch {
-      // Memory fallback
+    } catch (_scErr2) {
+      logBestEffortError('customer.best_effort', _scErr2);
     }
     const mem = memoryCustomers.get(phone);
     if (mem) {
@@ -2942,7 +2943,7 @@ export class CustomerService {
       });
       const snapshot = (last as any)?.delivery_fee;
       if (typeof snapshot === 'number' && snapshot >= 0) return snapshot;
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('customer.reservation_findFirst', _scErr2); }
     try {
       const cust = await prisma.customer.findFirst({
         where: { id: customerId, ...(tenantId ? { tenant_id: tenantId } : {}) },
@@ -2992,7 +2993,7 @@ export class CustomerService {
         const legacy = (cust as any)?.ongkir;
         if (typeof legacy === 'number' && legacy >= 0) return legacy;
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('customer.customer_findFirst', _scErr2); }
     return null;
   }
 }

@@ -28,6 +28,13 @@ describe('Live Chat tenant-scoped writes (FASE 3)', () => {
     );
   });
 
+  it('ADVERSARIAL: target state implisit (undefined) ditolak — bukan ditebak dari state', async () => {
+    await expect(
+      conversationService.togglePinConversation('conv-1', 'tenant-a', undefined as any)
+    ).rejects.toThrow(TypeError);
+    expect(prisma.conversation.updateMany).not.toHaveBeenCalled();
+  });
+
   it('ADVERSARIAL: tenant lain tidak bisa mem-pin (updateMany count 0, tidak ada tulis)', async () => {
     vi.mocked(prisma.conversation.findUnique).mockResolvedValue({ ...tenantRow, tenant_id: 'tenant-b' } as any);
     vi.mocked(prisma.conversation.updateMany).mockResolvedValue({ count: 0 } as any);

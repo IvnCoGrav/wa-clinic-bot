@@ -1,5 +1,6 @@
 import { prisma } from '../db/client';
 import { normalizePhoneToE164 } from './capi.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export type NotificationChannel = 'WHATSAPP' | 'TELEGRAM' | 'SYSTEM';
 
@@ -272,8 +273,8 @@ export class NotificationDeliveryService {
               where: { id: existing.id },
               data: { status: data.status, error_message: payload.error_message },
             });
-          } catch {
-            // DB offline → sinkronkan memori bila ada.
+          } catch (_scErr3) {
+            logBestEffortError('notification_delivery.adminNotificationLog_update', _scErr3);
           }
           const mem = memoryNotificationLogs.find((l) => l.idempotency_key === data.idempotencyKey);
           if (mem) {

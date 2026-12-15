@@ -15,6 +15,7 @@ import { GenerationStage, TurnState, createTelemetry, persistTurnMessages, repor
 import { telemetryService } from '../../services/telemetry.service';
 import { buildSanitizedHistory, wrapCustomerMessage } from '../../utils/prompt-injection-sanitizer';
 import type { NormalizedQuotedMessage } from '../../utils/canonical-message-normalizer';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Detektor semantik token-based (sesi 951450): apakah pesan adalah komitmen
@@ -175,7 +176,7 @@ export class V3AgentRunner {
           isPrimary: a.isPrimary,
         }));
       }
-    } catch { /* best-effort — jangan gagalkan turn */ }
+    } catch (_scErr2) { logBestEffortError('agent_runner.best_effort', _scErr2); }
 
     // Ringkasan + direktif fase + prompt router Call 1.
     const contextSummary = ContextGrounder.buildContextSummary(session, cleanIncomingText, conversationHistory, input.quotedContext);
@@ -196,7 +197,7 @@ export class V3AgentRunner {
       const maskEval = evaluateToolMasking(ALL_V3_TOOLS, session, cleanIncomingText, conversationHistory);
       isSaveReservationMasked = !maskEval.isSaveReservationAllowed;
       isCalculateDeliveryMasked = maskEval.maskedToolNames.includes('calculate_delivery');
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('agent_runner.best_effort', _scErr2); }
     const routerPrompt = await PersonaPromptBuilder.buildRouterPromptAsync(session, isFollowUp, {
       contextSummary,
       phaseDirective: lastPhaseDirective,
@@ -401,7 +402,7 @@ export class V3AgentRunner {
           turn.currentSystemPrompt = updatedPrompt;
         }
         (turn as any).maskingEval = postLatchEval;
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('agent_runner.best_effort', _scErr3); }
 
       // Stage 2: Call 1 Tool Routing.
       const routing = await GenerationStage.routeTools(turn, tel, { cleanIncomingText, session, messages, grounding, conversationHistory });
@@ -598,7 +599,7 @@ export class V3AgentRunner {
           latencyMs,
           modelName: selectedModel,
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('agent_runner.best_effort', _scErr3); }
 
       // Monolitik V3_AGENT sudah dipecah menjadi ROUTING/GENERATION/REPROMPT per-call;
       // hanya catat legacy bila belum ada per-call (mis. jalur deterministik tanpa LLM).
@@ -616,7 +617,7 @@ export class V3AgentRunner {
           const { customerService } = await import('../../services/customer.service');
           const cust = await customerService.getCustomerById(customerId, tenantId).catch(() => null);
           dbPricelistSent = !!(cust as any)?.pricelist_sent;
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('agent_runner.best_effort', _scErr4); }
         const intentsForGate = (input.preExtractedIntents && input.preExtractedIntents.length > 0)
           ? input.preExtractedIntents
           : extractFastIntents(cleanIncomingText);
@@ -627,7 +628,7 @@ export class V3AgentRunner {
           // Fase 4: jangan kirim gambar bila teks sudah memuat total resmi.
           replyHasTotals: /total\s+keseluruhan|subtotal/i.test(finalReply || ''),
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('agent_runner.best_effort', _scErr3); }
 
       return {
         replyText: finalReply,

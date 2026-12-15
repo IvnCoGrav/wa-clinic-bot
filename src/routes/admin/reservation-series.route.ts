@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { tenantOf } from './route-helpers';
 import { auditService } from '../../services/audit.service';
+import { logRouteError } from '../shared/route-error-logger';
 
 /**
  * Reservation Series Routes — Paket multi-sesi reservasi.
@@ -159,6 +160,7 @@ export async function reservationSeriesRoutes(fastify: FastifyInstance) {
             sessionNumber: err.sessionNumber,
           });
         }
+        logRouteError(request, err, 'admin.reservation-series');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -178,6 +180,7 @@ export async function reservationSeriesRoutes(fastify: FastifyInstance) {
         if (!series) return reply.status(404).send({ success: false, error: 'Series tidak ditemukan.' });
         return reply.status(200).send({ success: true, data: series });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.reservation-series');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -196,6 +199,7 @@ export async function reservationSeriesRoutes(fastify: FastifyInstance) {
         const series = await reservationSeriesService.getCustomerSeries(request.params.customerId, tenantId);
         return reply.status(200).send({ success: true, data: series });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.reservation-series');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -223,6 +227,7 @@ export async function reservationSeriesRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, data: result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.reservation-series');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -250,6 +255,7 @@ export async function reservationSeriesRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, data: result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.reservation-series');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -277,6 +283,7 @@ export async function reservationSeriesRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, data: result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.reservation-series');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -321,6 +328,7 @@ export async function reservationSeriesRoutes(fastify: FastifyInstance) {
             conflict: err.conflict,
           });
         }
+        logRouteError(request, err, 'admin.reservation-series');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }

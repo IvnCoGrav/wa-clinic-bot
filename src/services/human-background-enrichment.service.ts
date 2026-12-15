@@ -4,6 +4,7 @@ import { StateHandlerContext } from '../state-machine/types';
 import { parseAdminChatDistanceAndOngkir, parseAdminChatLocation } from '../utils/admin-chat-distance-parser';
 import { resolveZipcode } from '../utils/gazetteer-zipcode-resolver';
 import { buildAddressKey, resolveActiveAddress, parseSavedAddresses } from '../domain/customer-address';
+import { logBestEffortError } from '../utils/safe-catch';
 
 const FILLER_RE = /^(oke\s+makasih|makasih|terima\s+kasih|matur\s+nuwun|thanks|thank\s+you|sip|ok|oke|siap|baik|iya|ya|boleh|nanti\s+ya|sebentar\s+cek\s+dulu|tanya\s+suami|wait|tunggu\s+sebentar)[.!]?$/i;
 
@@ -41,7 +42,7 @@ async function tryEnrichZipcodeViaGazetteer(
     await customerService.updateCustomerZipcodeIfEmpty(customer.id, gazZip, tenantId);
     console.log(`[HUMAN ENRICH ZIP] Gazetteer fill ${gazZip} for ${customer.phone} (kec=${kec || '-'}, text="${(combinedText || '').slice(0,40)}")`);
   } catch (_) {
-    // best-effort, ignore — enrichment non-kritis
+    logBestEffortError('human_background_enrichment.customer_updateCustomerZipcodeIfEmpty', _);
   }
   // Mutate in-memory customer object agar caller lihat update langsung
   if (!customer.zipcode) customer.zipcode = gazZip;
@@ -107,7 +108,7 @@ export class HumanBackgroundEnrichmentService {
           const tiers = await getDeliveryTiersFromDb(tenantId);
           const calc = deliveryService.calculateOngkirByDistance(parsed.distanceKm, tiers);
           effectiveOngkir = Math.max(0, calc.normalPrice - calc.promoDiscount);
-        } catch (_) {}
+        } catch (_) { logBestEffortError('human_background_enrichment.best_effort', _); }
       }
 
       // Jika customer belum memiliki kelurahan, selesaikan lokasi dengan prioritas:
@@ -155,7 +156,7 @@ export class HumanBackgroundEnrichmentService {
               }
             }
           }
-        } catch (_) {}
+        } catch (_) { logBestEffortError('human_background_enrichment.best_effort', _); }
       }
 
       // Gazetteer fallback untuk zipcode jika belum terisi
@@ -195,7 +196,7 @@ export class HumanBackgroundEnrichmentService {
             undefined,
             tenantId
           );
-        } catch (_) {}
+        } catch (_) { logBestEffortError('human_background_enrichment.best_effort', _); }
         distanceKm = delivery?.distanceKm;
         ongkir = delivery?.ongkir;
         isOutOfCoverage = delivery?.isOutOfCoverage ?? customer.is_out_of_coverage ?? false;
@@ -360,9 +361,9 @@ export class HumanBackgroundEnrichmentService {
                   const { customerService } = await import('./customer.service');
                   await customerService
                     .updateCustomer(customer.id, { address: r.address.trim() }, tid)
-                    .catch(() => {});
+                    .catch((_scErr3) => logBestEffortError('human_background_enrichment.customer_updateCustomer', _scErr3));
                 }
-              } catch {}
+              } catch (_scErr3) { logBestEffortError('human_background_enrichment.customer_updateCustomer', _scErr3); }
             }
             // Gazetteer ZIP enrichment untuk form (non-destruktif)
             if (!customer.zipcode && !customer.pending_zipcode) {

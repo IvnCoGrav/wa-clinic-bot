@@ -5,7 +5,7 @@
  */
 
 import { prisma } from '../db/client';
-import { parseFollowUpHolidayConfig, FollowUpHolidayConfig } from '../config/followup-scheduling';
+import { parseFollowUpHolidayConfig, FollowUpHolidayConfig, parseFollowUpPauseConfig, FollowUpPauseConfig } from '../config/followup-scheduling';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 
 export async function getFollowUpHolidayConfig(
@@ -21,6 +21,18 @@ export async function getFollowUpHolidayConfig(
     return parseFollowUpHolidayConfig(raw);
   } catch {
     return parseFollowUpHolidayConfig(null);
+  }
+}
+
+export async function getFollowUpPauseConfig(
+  tenantId: string = DEFAULT_TENANT_ID,
+  prismaClient: any = prisma,
+): Promise<FollowUpPauseConfig> {
+  try {
+    const tenant = await prismaClient.tenant.findUnique({ where: { id: tenantId }, select: { settings: true } });
+    return parseFollowUpPauseConfig((tenant?.settings as Record<string, any>)?.followUpPause);
+  } catch {
+    return parseFollowUpPauseConfig(null);
   }
 }
 

@@ -6,6 +6,7 @@ import { callChatCompletionsWithFallback, getFallbackModel } from '../integratio
 import { parsePositiveInt } from '../utils/env-numeric';
 import { decryptSecretCompat } from '../utils/encryption';
 import { resolveRevenueAmounts } from './revenue-analytics.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface DailyReportData {
   reportDateStr: string;
@@ -492,8 +493,8 @@ _Data di bawah adalah data DUMMY (bukan data riil) dan TIDAK dicatat ke riwayat 
             startedAt,
             error: err,
           });
-        } catch {
-          // Fire-and-forget
+        } catch (_scErr4) {
+          logBestEffortError('daily_report.best_effort', _scErr4);
         }
         throw err;
       }
@@ -512,7 +513,7 @@ _Data di bawah adalah data DUMMY (bukan data riil) dan TIDAK dicatat ke riwayat 
           usage: data?.usage,
         });
       } catch (logErr) {
-        // Fire-and-forget
+        logBestEffortError('daily_report.best_effort', logErr);
       }
 
       const summary = data.choices[0]?.message?.content?.trim();

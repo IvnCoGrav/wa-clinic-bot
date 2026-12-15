@@ -120,7 +120,7 @@ export function auditLlmCall(params: {
       eval_run: params.eval_run || null,
     });
   } catch {
-    // Fire-and-forget: audit tidak boleh mengganggu alur utama
+    // safe-catch-ok: logger internal guard avoids logging recursion
   }
 }
 

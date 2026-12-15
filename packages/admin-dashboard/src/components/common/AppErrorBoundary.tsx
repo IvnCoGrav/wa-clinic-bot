@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportClientError } from '../../services/clientErrorReporter';
 
 interface Props {
   children: React.ReactNode;
@@ -21,6 +22,12 @@ export class AppErrorBoundary extends React.Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     this.setState({ errorInfo });
+    reportClientError({
+      message: error?.message || 'React ErrorBoundary caught error',
+      stack: [error?.stack, errorInfo?.componentStack].filter(Boolean).join('\n'),
+      kind: 'react_error_boundary',
+      scope: this.props.scopeLabel,
+    });
     const msg = error?.message || '';
     if (CHUNK_RE.test(msg)) {
       try {

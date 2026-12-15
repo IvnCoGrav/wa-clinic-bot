@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { getBrandIdentity } from './brand';
 import { DEFAULT_TENANT_ID } from './tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export function resolveCustomPersonaPath(): string {
   const localDistOrSrc = path.join(__dirname, 'persona_custom.txt');
@@ -264,7 +265,7 @@ export async function savePersonaToDb(
     try {
       const { TenantPromptConfigService } = await import('../services/tenant-prompt-config.service');
       TenantPromptConfigService.invalidateCache(tenantId);
-    } catch {}
+    } catch (_scErr3) { logBestEffortError('persona.best_effort', _scErr3); }
     return true;
   }
 }

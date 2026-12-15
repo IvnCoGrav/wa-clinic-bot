@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { logRouteError } from '../shared/route-error-logger';
 import {
   findCustomerByPhoneSuffix,
   getAttributionCounts,
@@ -351,7 +352,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
           }
           totalClicks = clicksInMem.length;
           matchedChats = clicksInMem.filter((r: any) => r.matchedAt).length;
-        } catch {}
+        } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
       }
 
       const unmatchedDrain = totalClicks - matchedChats;
@@ -541,6 +542,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data: updatedPerf });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.meta-attribution.settings');
         return reply.status(500).send({
           success: false,
           error: `Gagal memperbarui pengaturan performa Meta: ${err?.message}`,
@@ -594,6 +596,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: result.success, data: result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.meta-attribution');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -742,6 +745,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
           data: responsePayload,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.meta-attribution');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -787,6 +791,7 @@ export async function metaAttributionAdminRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(_request, err, 'admin.meta-attribution.health');
       return reply.status(500).send({
         status: 'error',
         error: err.message,

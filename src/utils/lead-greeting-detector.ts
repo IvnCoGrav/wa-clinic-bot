@@ -84,7 +84,7 @@ function hasPreciseLocationEntity(text: string): boolean {
     for (const w of words) {
       if (areas.has(w) || kecNames.has(w)) return true;
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
   return false;
 }
 

@@ -6,6 +6,7 @@ import { commandService } from './command.service';
 import { trackTimeout, clearTimeoutTracked } from '../lifecycle/interval-registry';
 import { distributedKv, DistributedKv, KV_LOCK_TTL_MS } from '../utils/distributed-kv';
 import { wabaOptOutService } from './waba-optout.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Burst Coalescing Service — gabungkan pesan text beruntun dari customer menjadi
@@ -137,8 +138,8 @@ export class BurstCoalesceService {
       this.probedShared = true;
       try {
         await this.kv.exists(`burst:${this.namespace}:probe`);
-      } catch {
-        /* tetap lokal */
+      } catch (_scErr2) {
+        logBestEffortError('burst_coalesce.kv_exists', _scErr2);
       }
     }
     return this.kv.isShared();
@@ -462,7 +463,7 @@ export class BurstCoalesceService {
         conversationId,
         payload: { tenantId, customerId, phone, incomingMessage: mergedMessage },
       });
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('burst_coalesce.best_effort', _scErr2); }
     const payload: QueuePayload = {
       tenantId,
       customerId,

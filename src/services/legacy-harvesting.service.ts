@@ -6,6 +6,7 @@ import { parseReservationText } from '../utils/reservation-text-parser';
 import { isDummyOrTestContact } from '../utils/dummy-filter';
 
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface HarvestingProgressStats {
   status: 'IDLE' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
@@ -147,7 +148,7 @@ export class LegacyHarvestingService {
       });
       if (existingFaq) return true;
     } catch (err) {
-      // Fallback for mock mode
+      logBestEffortError('legacy_harvesting.generalFaqStaging_findFirst', err);
     }
 
     return false;
@@ -314,7 +315,7 @@ export class LegacyHarvestingService {
                       });
                       activeHarvestingJob.legacyLeadsExtractedCount++;
                     }
-                  } catch (err: any) {}
+                  } catch (err: any) { logBestEffortError('legacy_harvesting.legacyStaging_findUnique', err); }
                 }
                 continue; // EXCLUDE scheduling/booking from FAQ dump
               }
@@ -437,8 +438,8 @@ ${existingFaqTitles}
                 startedAt,
                 usage: callResult.data?.usage,
               });
-            } catch {
-              // Fire-and-forget
+            } catch (_scErr5) {
+              logBestEffortError('legacy_harvesting.best_effort', _scErr5);
             }
 
             const content = callResult.data?.choices?.[0]?.message?.content || '{}';
@@ -521,7 +522,7 @@ ${existingFaqTitles}
               },
             });
             activeHarvestingJob.medicalStagedCount++;
-          } catch (e: any) {}
+          } catch (e: any) { logBestEffortError('legacy_harvesting.medicalFaqStaging_create', e); }
         }
 
         for (const genItem of extractedResult.generalFaqs) {
@@ -548,7 +549,7 @@ ${existingFaqTitles}
               },
             });
             activeHarvestingJob.generalStagedCount++;
-          } catch (e: any) {}
+          } catch (e: any) { logBestEffortError('legacy_harvesting.generalFaqStaging_create', e); }
         }
 
         activeHarvestingJob.status = 'COMPLETED';

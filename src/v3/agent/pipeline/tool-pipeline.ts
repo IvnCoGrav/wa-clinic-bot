@@ -9,6 +9,7 @@ import { isSpecificTreatmentNameGrounded } from '../../tools/treatment-name-gate
 import type { GroundingOutput } from './context-grounder';
 import type { ToolExecutionContext } from '../../tools/tool-registry';
 import type { V3RetrievedChunk } from '../agent-runner';
+import { logBestEffortError } from '../../../utils/safe-catch';
 
 export interface ToolCallPayload {
   id?: string;
@@ -336,7 +337,7 @@ export class ToolExecutionPipeline {
         fnArgs = typeof tc.function?.arguments === 'string'
           ? JSON.parse(tc.function.arguments)
           : tc.function?.arguments || {};
-      } catch (_) {}
+      } catch (_) { logBestEffortError('tool_pipeline.best_effort', _); }
 
       // ── Fase 1: Deterministic Tool-Arg Gate (anti-halusinasi router) ──
       // Aturan bisnis mutlak DILARANG diserahkan ke parameter boolean LLM
@@ -434,7 +435,7 @@ export class ToolExecutionPipeline {
                 }
               }
               if (verbatim) fnArgs.locationText = verbatim;
-            } catch {}
+            } catch (_scErr2) { logBestEffortError('tool_pipeline.best_effort', _scErr2); }
           }
         }
         // RC-4 (sesi 535222): router Call 1 dapat menggabungkan wilayah BASI
@@ -528,7 +529,7 @@ export class ToolExecutionPipeline {
             const { PatientProfileExtractor } = await import('../../state/patient-extractor');
             const ages = PatientProfileExtractor.extractAgesMonths(cleanIncomingText.toLowerCase());
             if (ages.length > 0 && Number.isFinite(ages[0])) fnArgs.childAgeMonths = ages[0];
-          } catch {}
+          } catch (_scErr2) { logBestEffortError('tool_pipeline.best_effort', _scErr2); }
         }
       }
 
@@ -771,7 +772,7 @@ export class ToolExecutionPipeline {
         && Array.isArray(fnArgs.symptoms) && fnArgs.symptoms.length > 0) {
       try {
         fnArgs.symptoms = filterSymptomsPresentInText(fnArgs.symptoms, cleanIncomingText);
-      } catch { /* gate best-effort — jangan menggagalkan persist */ }
+      } catch (_scErr2) { logBestEffortError('tool_pipeline.best_effort', _scErr2); }
     }
 
     // Insiden Demak 2026-10-03: rekonsiliasi kandidat lokasi Google menunggu
@@ -818,8 +819,8 @@ export class ToolExecutionPipeline {
             toolResult.__internalZipcode,
             tenantId
           );
-        } catch {
-          // Enrichment non-kritis: jangan gagalkan alur chat.
+        } catch (_scErr2) {
+          logBestEffortError('tool_pipeline.customer_updateCustomerZipcodeIfEmpty', _scErr2);
         }
       }
       // Buku alamat (Fase 3): pilihan rumah tersimpan DIKUNCI ke sesi agar
@@ -860,8 +861,8 @@ export class ToolExecutionPipeline {
             const resolvedId = (conv as any)?.customer_id as string | undefined;
             if (!resolvedId) return;
             const { googleContactsService } = await import('../../../services/google-contacts.service');
-            await googleContactsService.syncCustomer(tenantId, resolvedId, { trigger: 'chat' }).catch(() => {});
-          } catch {}
+            await googleContactsService.syncCustomer(tenantId, resolvedId, { trigger: 'chat' }).catch((_scErr3) => logBestEffortError('tool_pipeline.google_contacts', _scErr3));
+          } catch (_scErr3) { logBestEffortError('tool_pipeline.conversation_findUnique', _scErr3); }
         })();
       }
       // Lifecycle ongkir (RC-3, sesi 535222; diperluas sesi 779408): QUOTED sah
@@ -881,7 +882,7 @@ export class ToolExecutionPipeline {
       if (fnArgs.inquirePrice === true && !session.priceDiscussed) {
         try {
           session = await GoalTracker.updateGoalSession(conversationId, { priceDiscussed: true }, tenantId);
-        } catch (e) {}
+        } catch (e) { logBestEffortError('tool_pipeline.goal_tracker', e); }
       }
       // Unified Knowledge Observability: daftarkan spesifikasi katalog resmi
       // ke trace retrievedChunks agar Inspector menampilkan seluruh ground truth
@@ -902,7 +903,7 @@ export class ToolExecutionPipeline {
             }
           }
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('tool_pipeline.best_effort', _); }
       // Fondasional sesi 973126: get_catalog_and_price adalah tool READ-ONLY.
       // Tanya katalog/harga/konsultasi gejala DILARANG mengunci
       // session.selectedTreatment. Status paket HANYA diset via

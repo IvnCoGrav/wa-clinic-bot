@@ -2,6 +2,7 @@ import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from './tenant';
 import { parsePositiveInt } from '../utils/env-numeric';
 import { DEFAULT_FOLLOWUP_MAX_PER_DAY } from './followup-scheduling';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export async function getFollowUpMaxPerDay(tenantId: string = DEFAULT_TENANT_ID): Promise<number> {
   const envDefault = parsePositiveInt(process.env.FOLLOWUP_MAX_PER_DAY, DEFAULT_FOLLOWUP_MAX_PER_DAY);
@@ -21,7 +22,7 @@ export async function getFollowUpMaxPerDay(tenantId: string = DEFAULT_TENANT_ID)
       return quotaSetting;
     }
   } catch (err: any) {
-    // Fail-safe jika DB offline / Prisma mock test
+    logBestEffortError('followup_quota.tenant_findUnique', err);
   }
 
   return envDefault;

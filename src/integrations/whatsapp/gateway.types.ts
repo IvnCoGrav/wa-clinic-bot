@@ -1,3 +1,5 @@
+import type { SendFailureKind } from './send-failure';
+
 export type WhatsAppProvider = 'WAHA' | 'WABA';
 
 /**
@@ -21,7 +23,7 @@ export interface SendResult {
   rawResponse?: unknown;
   /** True bila quote dibatalkan karena provider menolak ID, tetapi pesan utama terkirim. */
   replyToDropped?: boolean;
-  error?: { code: string; message: string; isRateLimit?: boolean };
+  error?: { code: string; message: string; isRateLimit?: boolean; httpStatus?: number; kind?: SendFailureKind };
 }
 
 export interface TemplateParam {

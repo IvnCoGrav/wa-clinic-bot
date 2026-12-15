@@ -14,6 +14,7 @@ import { getFollowUpMaxPerDay } from '../config/followup-quota';
 import { loadFollowUpDailyLoad, allocateFollowUpSlots } from './followup-schedule-allocator';
 import { clampScheduledAtToPostHoliday, isRepeatSchemeEligible, NEXT_TREATMENT_SCHEME_EPOCH } from '../config/followup-scheduling';
 import { getFollowUpHolidayConfig } from './tenant-settings.store';
+import { logBestEffortError } from '../utils/safe-catch';
 
 // Offset hari jadwal NO_PURCHASE per stage (stage 1, 2, 3 -> +3, +7, +14 hari).
 export const NO_PURCHASE_STAGE_DAYS: readonly number[] = [3, 7, 14];
@@ -43,6 +44,9 @@ export const CANCEL_REASON = {
   NON_SERIOUS_STAGE3: 'Pengingat hari ke-14 hanya untuk kontak serius (MQL/legacy)',
   UNRESOLVED_PLACEHOLDER: 'Placeholder pesan belum tersubstitusi (dibatalkan gerbang pengiriman)',
   HOLIDAY_STALE: 'Kadaluarsa: melewati batas kesegaran setelah mode libur',
+  RECIPIENT_INVALID: 'Nomor penerima tidak valid / tidak dapat dijangkau',
+  PROVIDER_STALE: 'Kadaluarsa: backlog melewati batas simpan saat pemulihan provider',
+  PAUSE_STALE: 'Kadaluarsa: backlog melewati batas simpan saat pause manual',
 } as const;
 
 export const FOLLOWUP_TYPE_PRIORITY: Record<string, number> = {
@@ -96,7 +100,7 @@ export class FollowUpLifecycleService {
           where: { id: customerId },
           include: { labels: { include: { label: true } } },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
       if (
         customer &&
         (customer.is_sandbox_test ||
@@ -118,7 +122,7 @@ export class FollowUpLifecycleService {
             status: { in: ['pending', 'confirmed', 'en_route', 'completed'] },
           },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
       if (hasReservation) {
         console.log(`[FollowUp Lifecycle] Customer ${customerId} already has reservation (${hasReservation.id}). Skipping NO_PURCHASE.`);
         return;
@@ -134,7 +138,7 @@ export class FollowUpLifecycleService {
             status: { in: ['PENDING', 'QUEUED'] },
           },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
       if (existing) {
         return;
       }
@@ -153,12 +157,12 @@ export class FollowUpLifecycleService {
         const sd: any = (conv as any)?.session_data || {};
         if (sd.targetAudience === 'MOMS' || sd.momProfile?.stage) audience = 'MOMS';
         momStage = canonicalMomStage(sd.momProfile?.stage);
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
 
       let holidayConfig: any = null;
       try {
         holidayConfig = await getFollowUpHolidayConfig(tenantId);
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.best_effort', _scErr3); }
 
       await Promise.all(
         stages.map(async (stage, idx) => {
@@ -179,7 +183,7 @@ export class FollowUpLifecycleService {
                 status: 'QUEUED',
               },
             });
-          } catch (_) {}
+          } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
         })
       );
       console.log(`[FollowUp Lifecycle] Queued NO_PURCHASE follow-ups for customer: ${customerId}`);
@@ -209,7 +213,7 @@ export class FollowUpLifecycleService {
             status: { in: ['pending', 'confirmed', 'en_route', 'completed'] },
           },
         });
-      } catch (_) {}
+      } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
       if (hasReservation) {
         let cancelled = 0;
         try {
@@ -223,7 +227,7 @@ export class FollowUpLifecycleService {
             data: { status: 'CANCELLED', cancel_reason: CANCEL_REASON.INBOUND_HAS_RESERVATION },
           });
           cancelled = res?.count || 0;
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.followUp_updateMany', _); }
         if (cancelled > 0) {
           console.log(`[FollowUp Lifecycle] Inbound chat: cancelled ${cancelled} NO_PURCHASE (customer ${customerId} has active reservation).`);
         }
@@ -243,7 +247,7 @@ export class FollowUpLifecycleService {
         if ((wb?.count || 0) > 0) {
           console.log(`[FollowUp Lifecycle] Inbound chat: cancelled ${wb.count} WINBACK_60D for customer ${customerId}.`);
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('follow_up_lifecycle.followUp_updateMany', _); }
 
       let active: any[] = [];
       try {
@@ -271,7 +275,7 @@ export class FollowUpLifecycleService {
             data: { scheduled_at: scheduledAt },
           });
           rescheduled++;
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.followUp_update', _); }
       }
       if (rescheduled > 0) {
         console.log(`[FollowUp Lifecycle] Inbound chat: slid ${rescheduled} NO_PURCHASE schedule(s) for customer ${customerId} from ${anchor.toISOString()}.`);
@@ -297,7 +301,7 @@ export class FollowUpLifecycleService {
             tenant_id: tenantId,
           },
         })) || [];
-      } catch (_) {}
+      } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
 
       if (activeFollowUps && activeFollowUps.length > 0) {
         try {
@@ -307,7 +311,7 @@ export class FollowUpLifecycleService {
             },
             data: { status: 'CANCELLED', cancel_reason: CANCEL_REASON.RESERVATION_CREATED },
           });
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
         console.log(`[FollowUp Lifecycle] Cancelled ${activeFollowUps.length} active follow-ups for customer: ${customerId} (reservation ${reservationId}).`);
       }
     } catch (err) {
@@ -341,7 +345,7 @@ export class FollowUpLifecycleService {
           where: { id: customerId },
           include: { labels: { include: { label: true } } },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
       if (
         customer &&
         (customer.is_sandbox_test ||
@@ -366,7 +370,7 @@ export class FollowUpLifecycleService {
       let holidayConfig: any = null;
       try {
         holidayConfig = await getFollowUpHolidayConfig(tenantId);
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.best_effort', _scErr3); }
 
       const now = new Date();
       const bDateWib = new Date(bDate.getTime() + 7 * 60 * 60 * 1000);
@@ -408,7 +412,7 @@ export class FollowUpLifecycleService {
               status: { in: ['PENDING', 'QUEUED'] },
             },
           });
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
 
         if (!existingReminder) {
           try {
@@ -443,7 +447,7 @@ export class FollowUpLifecycleService {
               status: { in: ['PENDING', 'QUEUED'] },
             },
           });
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
 
         if (!existingReview) {
           try {
@@ -554,7 +558,7 @@ export class FollowUpLifecycleService {
           where: { id: customerId },
           include: { labels: { include: { label: true } } },
         });
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
       if (
         customer &&
         (customer.is_sandbox_test ||
@@ -581,7 +585,7 @@ export class FollowUpLifecycleService {
             select: { mom_stage: true },
           });
           reservationMomStage = (row as any)?.mom_stage ?? null;
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
       }
 
       let created = 0;
@@ -592,7 +596,7 @@ export class FollowUpLifecycleService {
       let holidayConfig: any = null;
       try {
         holidayConfig = await getFollowUpHolidayConfig(tenantId);
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.best_effort', _scErr3); }
 
       for (const stage of [1, 2, 3] as const) {
         const rawScheduledAt = this.computeNextTreatmentAtWib0900(bDate, stage);
@@ -616,7 +620,7 @@ export class FollowUpLifecycleService {
             },
             orderBy: { created_at: 'desc' },
           });
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
 
         if (exists) {
           const existsStatus = String(exists.status || '').toUpperCase();
@@ -652,7 +656,7 @@ export class FollowUpLifecycleService {
                       data: { scheduled_at: scheduledAt },
                     });
                     reAnchored++;
-                  } catch (_) {}
+                  } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
                 } else {
                   console.warn('[FollowUp Lifecycle] Re-anchor NEXT_TREATMENT failed:', updErr?.message || updErr);
                 }
@@ -702,7 +706,7 @@ export class FollowUpLifecycleService {
             },
           });
           created++;
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.db_undefined', _); }
       }
 
       if (created > 0) {
@@ -781,7 +785,7 @@ export class FollowUpLifecycleService {
           },
           select: { customer_id: true, booking_date: true },
         })) as any;
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.reservation_findMany', _scErr3); }
       const hasNewerUncompleted = new Set<string>();
       for (const r of uncompleted || []) {
         if (!r.customer_id || !r.booking_date) continue;
@@ -806,7 +810,7 @@ export class FollowUpLifecycleService {
           },
           select: { customer_id: true, stage: true },
         })) as any;
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.followUp_findMany', _scErr3); }
       const stagesByCust = new Map<string, Set<number>>();
       for (const r of hasNext || []) {
         if (!r.customer_id) continue;
@@ -835,7 +839,7 @@ export class FollowUpLifecycleService {
             include: { labels: { include: { label: true } } },
           })) as any[];
           for (const c of withLabels || []) labelMap.set(c.id, c);
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('follow_up_lifecycle.customer_findMany', _scErr4); }
         filtered = [];
         for (const c of customers || []) {
           if (!c) continue;
@@ -845,11 +849,11 @@ export class FollowUpLifecycleService {
           if (isDummyOrTestContact(c.phone, c.name)) continue;
           try {
             if (await checkCustomerBypass({ customerId: c.id, tenantId })) continue;
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('follow_up_lifecycle.best_effort', _scErr4); }
           filtered.push(c.id);
         }
         if ((customers || []).length === 0 && orphaned.length > 0) filtered = orphaned;
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.customer_findMany', _scErr3); }
 
       let reconciledCount = 0;
       const reconciledIds: string[] = [];
@@ -868,7 +872,7 @@ export class FollowUpLifecycleService {
             reconciledCount++;
             reconciledIds.push(cid);
           }
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.followUp_count', _scErr3); }
       }
 
       if (reconciledCount > 0) {
@@ -989,7 +993,7 @@ export class FollowUpLifecycleService {
             },
           });
           created++;
-        } catch (_) {}
+        } catch (_) { logBestEffortError('follow_up_lifecycle.followUp_create', _); }
       }
 
       if (created > 0) {
@@ -1171,7 +1175,7 @@ export class FollowUpLifecycleService {
                 data: { status: 'lost' },
               });
               console.log(`[FollowUp Lifecycle] Customer ${f.customer_id} marked as 'lost' (WINBACK_60D).`);
-            } catch (_) {}
+            } catch (_) { logBestEffortError('follow_up_lifecycle.customer_update', _); }
           }
         }
       } catch (wbErr: any) {

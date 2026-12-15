@@ -13,7 +13,9 @@ import { normalizePhoneID } from '../../utils/phone-normalizer';
 import { staffOwnershipService } from '../../services/staff-ownership.service';
 import { customersExportRoutes } from './customers-export.subroute';
 import { customersAddressRoutes } from './customers-address.subroute';
+import { logRouteError } from '../shared/route-error-logger';
 import { customersLocationRoutes } from './customers-location.subroute';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export async function customerAdminRoutes(fastify: FastifyInstance) {
   // Register submodules (API-01: Modular route split)
@@ -69,6 +71,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           .status(200)
           .send({ success: true, ...result });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -109,7 +112,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
             },
           });
         } catch (dbErr) {
-          // DB offline fallback
+          logBestEffortError('customers.customer_findFirst', dbErr);
         }
 
         if (!customer) {
@@ -169,8 +172,8 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
             if (matched.length > 0) {
               customerLabels = matched;
             }
-          } catch {
-            // fallback ignore
+          } catch (_scErr4) {
+            logBestEffortError('customers.best_effort', _scErr4);
           }
         }
 
@@ -245,6 +248,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -285,6 +289,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, count: messages.length, data: messages });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -355,6 +360,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           .status(200)
           .send({ success: true, count: data.length, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -442,6 +448,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           data: capiResult,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -569,6 +576,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           data: { id, phone: customer.phone, label, enabled, dbOnly: true },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -669,6 +677,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           data: { id, aiOverride: updated.ai_override ?? null },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -738,6 +747,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }

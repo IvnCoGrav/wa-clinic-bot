@@ -79,10 +79,14 @@
       "description": "Memetakan baris percakapan/kustomer/reservasi menjadi DTO LiveChat (badge reservasi, sumber lokasi, awaiting-reply) tanpa akses DB.",
       "canonical": "src/services/live-chat.serializer.ts",
       "exports": [
-        "serializeLiveChatConversation"
+        "serializeLiveChatConversation",
+        "buildLiveChatLocationFields",
+        "buildLiveChatLocationOverrides"
       ],
       "forbiddenDeclarations": [
-        "serializeLiveChatConversation"
+        "serializeLiveChatConversation",
+        "buildLiveChatLocationFields",
+        "buildLiveChatLocationOverrides"
       ],
       "allowedFiles": [
         "src/services/live-chat.serializer.ts"
@@ -174,6 +178,24 @@
         "src/utils/pii-masker.ts"
       ],
       "test": "tests/unit/staff-chat-pii-masker.test.ts"
+    },
+    {
+      "id": "queue.job_age_gate",
+      "title": "Gerbang umur job antrean (anti-replay)",
+      "description": "Menentukan apakah job antrean pesan sudah kedaluwarsa dan harus dibuang tanpa diproses (insiden replay job test 2026-12-14, #386). Ambang default 6 jam via env QUEUE_JOB_MAX_AGE_MS; timestamp tidak valid/masa depan fail-safe ke memproses.",
+      "canonical": "src/utils/queue-job-age.ts",
+      "exports": [
+        "resolveQueueJobMaxAgeMs",
+        "isQueueJobStale"
+      ],
+      "forbiddenDeclarations": [
+        "resolveQueueJobMaxAgeMs",
+        "isQueueJobStale"
+      ],
+      "allowedFiles": [
+        "src/utils/queue-job-age.ts"
+      ],
+      "test": "tests/unit/queue-job-age-gate.test.ts"
     },
     {
       "id": "regex.escape",
@@ -1099,6 +1121,54 @@
         "src/utils/sse-lifecycle.ts"
       ],
       "test": "tests/unit/sse-lifecycle.test.ts"
+    },
+    {
+      "id": "whatsapp.send_failure",
+      "title": "Klasifikasi kegagalan kirim WhatsApp kanonis",
+      "description": "Klasifier murni kegagalan kirim WAHA/WABA menjadi PROVIDER_DOWN/RATE_LIMIT/RECIPIENT_INVALID/CONTENT_REJECTED/CUTOFF/UNKNOWN dengan httpStatus & retryable — satu seam agar driver tidak membuang status HTTP dan worker follow-up dapat membedakan gangguan provider dari kesalahan item.",
+      "canonical": "src/integrations/whatsapp/send-failure.ts",
+      "exports": [
+        "classifySendFailure",
+        "SendFailureKind",
+        "NormalizedSendFailure"
+      ],
+      "forbiddenDeclarations": [
+        "classifySendFailure",
+        "SendFailureKind",
+        "NormalizedSendFailure"
+      ],
+      "allowedFiles": [
+        "src/integrations/whatsapp/send-failure.ts",
+        "src/integrations/whatsapp/gateway.types.ts",
+        "src/integrations/whatsapp/waha.driver.ts",
+        "src/integrations/whatsapp/waba.driver.ts",
+        "src/services/typing.service.ts",
+        "src/services/follow-up-engine.service.ts",
+        "src/services/whatsapp-provider-health.service.ts"
+      ],
+      "test": "tests/unit/whatsapp-send-failure-classifier.test.ts"
+    },
+    {
+      "id": "followup.provider_health",
+      "title": "Kesehatan provider WhatsApp per tenant (suspend/probe follow-up)",
+      "description": "State persisten per tenant+provider (tabel whatsapp_provider_health) untuk kebijakan suspend/probe anti-flapping pengiriman follow-up: ALLOW/BLOCKED/PROBE, cooldown eksponensial, klaim probe atomik, dan alert transisi episode via last_alerted_at. Fail-open saat DB tidak tersedia.",
+      "canonical": "src/services/whatsapp-provider-health.service.ts",
+      "exports": [
+        "WhatsappProviderHealthService",
+        "SendPermission",
+        "ProviderHealthSnapshot"
+      ],
+      "forbiddenDeclarations": [
+        "WhatsappProviderHealthService",
+        "SendPermission",
+        "ProviderHealthSnapshot"
+      ],
+      "allowedFiles": [
+        "src/services/whatsapp-provider-health.service.ts",
+        "src/services/follow-up-engine.service.ts",
+        "src/routes/admin/follow-up.subroute.ts"
+      ],
+      "test": "tests/unit/whatsapp-provider-health.test.ts"
     }
   ]
 }

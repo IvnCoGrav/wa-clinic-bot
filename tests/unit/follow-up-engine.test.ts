@@ -141,7 +141,7 @@ describe('Follow-Up & Rolling Templates Engine Unit Tests', () => {
     };
 
     vi.spyOn(prisma.followUp, 'findMany').mockResolvedValueOnce([mockDueFollowUp] as any);
-    const executeSpy = vi.spyOn(followUpService, 'executeFollowUp').mockResolvedValueOnce(true);
+    const executeSpy = vi.spyOn(followUpService, 'executeFollowUpDetailed').mockResolvedValueOnce({ sent: true } as any);
 
     const processed = await followUpService.processDueFollowUps(DEFAULT_TENANT_ID);
     expect(processed).toBe(1);
@@ -176,7 +176,7 @@ describe('Follow-Up & Rolling Templates Engine Unit Tests', () => {
 
     vi.spyOn(prisma.followUp, 'findMany').mockResolvedValueOnce([mockDueFollowUp] as any);
     const updateSpy = vi.spyOn(prisma.followUp, 'update').mockResolvedValueOnce({} as any);
-    const executeSpy = vi.spyOn(followUpService, 'executeFollowUp').mockResolvedValueOnce(true);
+    const executeSpy = vi.spyOn(followUpService, 'executeFollowUpDetailed').mockResolvedValueOnce({ sent: true } as any);
 
     const processed = await followUpService.processDueFollowUps(DEFAULT_TENANT_ID);
     // Not sent immediately, postponed instead
@@ -572,7 +572,7 @@ describe('Follow-Up & Rolling Templates Engine Unit Tests', () => {
       },
     ] as any);
     const updSpy = vi.spyOn(prisma.followUp, 'update').mockResolvedValue({} as any);
-    const execSpy = vi.spyOn(followUpService, 'executeFollowUp').mockResolvedValue(true as any);
+    const execSpy = vi.spyOn(followUpService, 'executeFollowUpDetailed').mockResolvedValue({ sent: true } as any);
 
     await followUpService.processDueFollowUps(DEFAULT_TENANT_ID);
 
@@ -599,7 +599,7 @@ describe('Follow-Up & Rolling Templates Engine Unit Tests', () => {
       },
     ] as any);
     vi.spyOn(prisma.followUp, 'update').mockResolvedValue({} as any);
-    const execSpy = vi.spyOn(followUpService, 'executeFollowUp').mockResolvedValue(true as any);
+    const execSpy = vi.spyOn(followUpService, 'executeFollowUpDetailed').mockResolvedValue({ sent: true } as any);
 
     await followUpService.processDueFollowUps(DEFAULT_TENANT_ID);
 

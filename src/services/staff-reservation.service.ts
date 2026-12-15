@@ -33,6 +33,7 @@ import { estimateTravelDurationMinutes } from '../utils/travel-duration';
 import { computeItineraryDelays } from '../domain/delay-watchdog';
 import { isStaffTherapistRole } from '../domain/staff-role';
 import { getDelayWatchdogSettings } from '../config/delay-watchdog-config';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface StaffTaskChild {
   name: string;
@@ -359,7 +360,7 @@ export function buildEffectiveTaskAddress(addr: any, cust: any): any {
     if (sameHouse && Number.isFinite(profTs) && Number.isFinite(addrTs) && profTs > addrTs) {
       useProfile = true;
     }
-  } catch { /* pure predicate; abaikan bila bentuk tak terduga */ }
+  } catch { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
 
   const chosenAddress = useProfile && prefs.address ? String(prefs.address).trim() : fallbackAddress;
   // Provenance transparansi (R2): dari mana email alamat tugas berasal — `card`
@@ -1372,8 +1373,8 @@ export class StaffReservationService {
       if (tenant?.name && !/default[\s_-]*clinic/i.test(tenant.name)) {
         return tenant.name.trim();
       }
-    } catch {
-      // offline / DB error fallback
+    } catch (_scErr2) {
+      logBestEffortError('staff_reservation.tenant_findUnique', _scErr2);
     }
     return FALLBACK_NAME;
   }
@@ -2197,7 +2198,7 @@ export class StaffReservationService {
         // Fase 5r: booking dadakan (mulai <=35 mnt) → kirim brief segera (idempoten).
         staffNotificationService.triggerPreVisitBriefIfImminent(reservationId, currentRes.tenant_id || DEFAULT_TENANT_ID);
         if (oldAssignedStaffId && oldAssignedStaffId !== targetStaffId) {
-          try { await staffNotificationService.sendTaskUnassignedNotification(reservationId, oldAssignedStaffId, targetStaff.name as string); } catch (_) {}
+          try { await staffNotificationService.sendTaskUnassignedNotification(reservationId, oldAssignedStaffId, targetStaff.name as string); } catch (_) { logBestEffortError('staff_reservation.best_effort', _); }
         }
       } catch (notifErr: any) {
         console.warn('[STAFF RESERVATION] Warning: could not send reassign notification:', notifErr.message);
@@ -2214,7 +2215,7 @@ export class StaffReservationService {
           payload: { previousStaffId: oldAssignedStaffId, newStaffId: targetStaffId },
           tenantId,
         });
-      } catch (_) {}
+      } catch (_) { logBestEffortError('staff_reservation.audit_log', _); }
 
       return {
         success: true,
@@ -2300,7 +2301,7 @@ export class StaffReservationService {
             };
           }
         } catch (_) {
-          // Bukan JSON, lanjut ke fallback
+          // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
         }
       }
 
@@ -2605,8 +2606,8 @@ export class StaffReservationService {
             customerId: reservation.customer_id,
             completedAt: new Date().toISOString(),
           },
-        }).catch(() => {});
-      } catch {}
+        }).catch((_scErr3) => logBestEffortError('staff_reservation.livechat_hub', _scErr3));
+      } catch (_scErr3) { logBestEffortError('staff_reservation.livechat_hub', _scErr3); }
 
       return { success: true, data: updated };
     } catch (err: any) {

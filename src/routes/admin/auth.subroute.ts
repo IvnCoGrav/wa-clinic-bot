@@ -10,6 +10,7 @@ import { isCopilotTenantAllowed } from '../../config/copilot-tenant';
 import { getBrandIdentityAsync } from '../../config/brand';
 import { resolveSessionTenantId } from './route-helpers';
 import { checkStateChangingCsrf } from '../../utils/csrf-guard';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /** S-011: umur cookie admin mengikuti TTL sesi (default 7 hari). */
 function adminCookieMaxAgeSec(): number {
@@ -215,7 +216,7 @@ export async function authAdminRoutes(fastify: FastifyInstance) {
                   redirectTo = allowed[0];
                 }
               }
-            } catch (_) {}
+            } catch (_) { logBestEffortError('auth.customRole_findFirst', _); }
 
             return reply.status(200).send({
               success: true,

@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "totals": {
+    "backendSilentCatch": 0,
+    "frontendSilentCatch": 162,
+    "unlogged500": 0
+  },
+  "files": {
+    "packages/admin-dashboard/src/components/calendar/DailyScheduleModal.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/calendar/DayScheduleGrid.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/calendar/QuickHoldModal.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/calendar/WeekScheduleGrid.tsx": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/common/AppErrorBoundary.tsx": {
+      "silentCatch": 3,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/common/Layout.tsx": {
+      "silentCatch": 3,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/common/MediaImage.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/copilot/AdminCopilotPanel.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/customer/AddressBookDrawer.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/livechat/LiveChatComposer.tsx": {
+      "silentCatch": 5,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/livechat/LiveChatModals.tsx": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/meta-performance/MetaPerformancePanel.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/modals/ChatHistoryModal.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/modals/InvoiceGeneratorModal.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/modals/ReservationDetailModal.tsx": {
+      "silentCatch": 3,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/components/settings/DailyReportPanel.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/contexts/AuthContext.tsx": {
+      "silentCatch": 5,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/contexts/BrandContext.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/contexts/CopilotContext.tsx": {
+      "silentCatch": 4,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/contexts/StaffAuthContext.tsx": {
+      "silentCatch": 6,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/contexts/ThemeContext.tsx": {
+      "silentCatch": 3,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useCalendarZoom.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useChartSeriesToggles.ts": {
+      "silentCatch": 3,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useFormDraft.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatActiveThread.ts": {
+      "silentCatch": 4,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatBackgroundSync.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatBotAndLabels.ts": {
+      "silentCatch": 5,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatComposerHandler.ts": {
+      "silentCatch": 8,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatDrafts.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatMessageOperations.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatNotification.ts": {
+      "silentCatch": 5,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatScroll.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatSse.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useLiveChatThreads.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/usePullToRefresh.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/hooks/useTripTelemetry.ts": {
+      "silentCatch": 7,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/staff/otwDeparture.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/staff/otwPendingStore.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/staff/useStaffChatSend.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/staff/useStaffFailedOutbox.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/AiSandbox.tsx": {
+      "silentCatch": 7,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/CustomerDatabase.tsx": {
+      "silentCatch": 9,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/Debug.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/FinancialAnalytics.tsx": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/FollowUpQueue.tsx": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/LiveChatMonitor.tsx": {
+      "silentCatch": 8,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/MetaCapiQueue.tsx": {
+      "silentCatch": 3,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/QuickReplies.tsx": {
+      "silentCatch": 3,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/Reservations.tsx": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/pages/tenant/TodayTreatments.tsx": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/services/api.ts": {
+      "silentCatch": 7,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/services/liveChatSse.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/services/notificationSound.ts": {
+      "silentCatch": 13,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/services/pushNotification.ts": {
+      "silentCatch": 2,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/utils/geoUtils.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    },
+    "packages/admin-dashboard/src/utils/mediaExtractor.ts": {
+      "silentCatch": 1,
+      "unlogged500": 0
+    }
+  }
+}

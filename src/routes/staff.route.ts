@@ -7,6 +7,7 @@ import { staffTodayRoutes } from './staff/today.subroute';
 import { staffQuickRepliesRoutes } from './staff/quick-replies.subroute';
 import { staffScorecardRoutes } from './staff/scorecard.subroute';
 import { staffDelayWatchdogRoutes } from './staff/delay-watchdog.subroute';
+import { registerClientErrorRoute } from './shared/client-errors.route';
 
 /**
  * Re-export kanonis: predikat peran tinggal di `src/domain/staff-role.ts` agar
@@ -114,4 +115,5 @@ export async function staffRoutes(fastify: FastifyInstance) {
   fastify.register(staffQuickRepliesRoutes);
   fastify.register(staffScorecardRoutes);
   fastify.register(staffDelayWatchdogRoutes);
+  registerClientErrorRoute(fastify, '/api/staff/client-errors');
 }

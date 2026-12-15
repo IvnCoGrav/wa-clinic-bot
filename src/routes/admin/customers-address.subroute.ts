@@ -3,6 +3,8 @@ import { prisma } from '../../db/client';
 import { customerService } from '../../services/customer.service';
 import { tenantOf } from './route-helpers';
 import { MAX_ADDRESS_LABEL_LENGTH } from '../../domain/customer-address';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Relink jadwal AKTIF yang memakai kartu alamat tertentu + selaraskan ongkir.
@@ -32,7 +34,7 @@ export async function relinkActiveReservationsForCard(params: {
           customer_address_id: cardId,
           ...(typeof fee === 'number' ? { delivery_fee: fee } : {}),
         },
-      }).catch(() => {});
+      }).catch((_scErr2) => logBestEffortError('customers_address.reservation_update', _scErr2));
     }
   } catch (syncErr: any) {
     console.warn('[ADMIN][addresses] relink active reservation skipped:', syncErr?.message);
@@ -52,6 +54,7 @@ export async function customersAddressRoutes(fastify: FastifyInstance) {
         const addresses = await customerService.getSavedAddresses(id, tenantId);
         return reply.status(200).send({ success: true, addresses });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers-address');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -145,6 +148,7 @@ export async function customersAddressRoutes(fastify: FastifyInstance) {
         await customerService.setDefaultAddress(id, addressId, tenantId);
         return reply.status(200).send({ success: true });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers-address');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -323,6 +327,7 @@ export async function customersAddressRoutes(fastify: FastifyInstance) {
         }
         return reply.status(200).send({ success: true, deleted: true });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.customers-address');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }

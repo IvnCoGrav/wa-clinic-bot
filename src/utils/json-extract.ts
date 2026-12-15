@@ -46,7 +46,7 @@ export function extractBalancedJson(raw: string, preferredKey?: string | string[
               if (containsPreferredKey(slice, preferredKey)) return slice;
               validFallback = validFallback || slice;
             } catch {
-              /* malformed, coba titik mulai berikutnya */
+              // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
             }
             break;
           }
@@ -98,7 +98,7 @@ export function repairTruncatedJson(raw: string, preferredKey?: string | string[
         return candidate;
       }
     } catch {
-      /* lanjut strategi berikutnya */
+      // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
     }
     return null;
   };
@@ -138,7 +138,7 @@ export function extractJsonContent(raw: string, preferredKey?: string | string[]
       return clean;
     }
   } catch {
-    /* lanjut strategi berikutnya */
+    // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
   }
 
   const balanced = extractBalancedJson(clean, preferredKey);
@@ -166,7 +166,7 @@ export function extractJsonContent(raw: string, preferredKey?: string | string[]
         return slice;
       }
     } catch {
-      /* tidak valid — biarkan null */
+      // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
     }
   }
 

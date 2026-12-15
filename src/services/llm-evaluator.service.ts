@@ -9,6 +9,7 @@ import {
   failingPersonaDimensions,
   type PersonaScores,
 } from '../evals/persona-rubric';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * LLM-as-Judge — Evaluasi kualitas balasan bot secara otomatis.
@@ -157,8 +158,8 @@ export class LlmEvaluatorService {
             startedAt,
             error: err,
           });
-        } catch {
-          // Fire-and-forget
+        } catch (_scErr4) {
+          logBestEffortError('llm_evaluator.best_effort', _scErr4);
         }
         throw err;
       }
@@ -176,8 +177,8 @@ export class LlmEvaluatorService {
           startedAt,
           usage: callResult.data?.usage,
         });
-      } catch {
-        // Fire-and-forget
+      } catch (_scErr3) {
+        logBestEffortError('llm_evaluator.best_effort', _scErr3);
       }
 
       const raw = callResult.data?.choices?.[0]?.message?.content?.trim();

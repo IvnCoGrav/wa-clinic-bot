@@ -1,13 +1,18 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
-import { followUpService } from '../../services/follow-up.service';
+import { followUpService, CANCEL_REASON } from '../../services/follow-up.service';
 import { auditService } from '../../services/audit.service';
 import { parsePositiveInt } from '../../utils/env-numeric';
 import { findForbiddenPlaceholders } from '../../utils/followup-placeholder';
 import { resolveSessionTenantId } from './route-helpers';
-import { parseFollowUpHolidayInput, resolveFollowUpHolidayState } from '../../config/followup-scheduling';
+import { parseFollowUpHolidayInput, resolveFollowUpHolidayState, parseFollowUpPauseConfig, resolveFollowUpPauseState } from '../../config/followup-scheduling';
 import { getWibDateKey } from '../../config/followup-templates';
 import { followUpHolidayService } from '../../services/followup-holiday.service';
+import { logRouteError } from '../shared/route-error-logger';
+import { prisma } from '../../db/client';
+import { getFollowUpPauseConfig, deepMergeSettings, updateTenantSettingsSafely } from '../../services/tenant-settings.store';
+import { WhatsappProviderHealthService } from '../../services/whatsapp-provider-health.service';
+import { whatsappProviderService } from '../../services/whatsapp-provider.service';
 
 export async function followUpAdminRoutes(fastify: FastifyInstance) {
   /**
@@ -85,6 +90,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
           message: 'Follow-up berhasil dijadwalkan dan masuk ke antrian.',
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up.schedule');
         return reply.status(500).send({ error: err.message || 'Gagal menjadwalkan follow-up.' });
       }
     }
@@ -116,6 +122,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
           count: queuedCount,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up.schedule-all');
         return reply.status(500).send({ error: err.message || 'Gagal menjadwalkan seluruh antrian.' });
       }
     }
@@ -177,6 +184,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, message: 'Follow-up dijadwalkan ulang untuk dikirim.' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up.retry');
         return reply.status(500).send({ error: err.message || 'Gagal mencoba ulang follow-up.' });
       }
     }
@@ -214,6 +222,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, message: 'Follow-up berhasil dibatalkan.' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -253,6 +262,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
           count: cancelledCount,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -301,6 +311,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data: updated });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -335,6 +346,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data: updated });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -519,6 +531,206 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
   );
 
   /**
+   * GET /api/admin/follow-ups/delivery-control
+   * Status pause manual, kesehatan provider, dan estimasi hari pengosongan backlog.
+   */
+  fastify.get(
+    '/api/admin/follow-ups/delivery-control',
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const tenantId = resolveSessionTenantId(request);
+        const pause = resolveFollowUpPauseState(await getFollowUpPauseConfig(tenantId));
+
+        const backlogCount = await followUpService.countDueBacklog(tenantId);
+
+        let maxPerDay = 40;
+        try {
+          const { getFollowUpMaxPerDay } = await import('../../config/followup-quota');
+          maxPerDay = await getFollowUpMaxPerDay(tenantId);
+        } catch {
+          maxPerDay = parsePositiveInt(process.env.FOLLOWUP_MAX_PER_DAY, 40);
+        }
+
+        const healthService = new WhatsappProviderHealthService();
+        const safeSnapshot = async (provider: 'WAHA' | 'WABA') => {
+          try {
+            return await healthService.snapshot(tenantId, provider);
+          } catch {
+            return null;
+          }
+        };
+        const [wahaSnapshot, wabaSnapshot] = await Promise.all([safeSnapshot('WAHA'), safeSnapshot('WABA')]);
+
+        const etaDays = backlogCount > 0 ? Math.ceil(backlogCount / maxPerDay) : 0;
+
+        return reply.status(200).send({
+          success: true,
+          data: {
+            pause,
+            providerHealth: { WAHA: wahaSnapshot, WABA: wabaSnapshot },
+            backlogCount,
+            maxPerDay,
+            etaDays,
+          },
+        });
+      } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up.delivery-control.get');
+        return reply.status(500).send({ success: false, error: 'Gagal mengambil status delivery control follow-up', details: err.message });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/admin/follow-ups/delivery-control
+   * Pause/resume pengiriman follow-up oleh admin (alasan wajib saat pause).
+   */
+  fastify.patch(
+    '/api/admin/follow-ups/delivery-control',
+    async (
+      request: FastifyRequest<{ Body?: { paused?: unknown; reason?: unknown } }>,
+      reply: FastifyReply
+    ) => {
+      try {
+        const tenantId = resolveSessionTenantId(request);
+        const paused = request.body?.paused;
+        const reasonRaw = request.body?.reason;
+
+        if (typeof paused !== 'boolean') {
+          return reply.status(400).send({ success: false, error: 'paused harus bernilai boolean.' });
+        }
+        if (typeof reasonRaw === 'string' && reasonRaw.length > 200) {
+          return reply.status(400).send({ success: false, error: 'reason maksimal 200 karakter.' });
+        }
+        if (paused && (typeof reasonRaw !== 'string' || !reasonRaw.trim())) {
+          return reply.status(400).send({ success: false, error: 'reason wajib diisi saat pause aktif.' });
+        }
+
+        const reason = paused ? String(reasonRaw).trim() : null;
+        const actor = (request as any).adminIdentity || (request as any).adminKeyUsed || 'Admin';
+
+        // Resume dari pause manual: sebarkan backlog overdue SEBELUM pause
+        // dimatikan, agar tick pertama setelah resume tidak membunuhnya via
+        // sweep EXPIRED_PENDING / aturan 48 jam. Best-effort di dalam service.
+        let resumeReschedule: { rescheduledCount: number; daysCount: number; staleCancelledCount: number } | undefined;
+        if (!paused) {
+          const prevPause = await getFollowUpPauseConfig(tenantId);
+          if (prevPause.enabled) {
+            resumeReschedule = await followUpService.rescheduleOverdueAfterPause(tenantId);
+          }
+        }
+
+        const updated = await updateTenantSettingsSafely(prisma, tenantId, (current) => deepMergeSettings(current, {
+          followUpPause: {
+            enabled: paused,
+            reason: paused ? reason : null,
+            pausedAt: paused ? new Date().toISOString() : null,
+            pausedBy: paused ? actor : null,
+          },
+        }));
+
+        await auditService.logAdminAction({
+          tenantId,
+          apiKey: (request as any).adminKeyUsed || 'SYSTEM',
+          adminIdentity: actor,
+          action: 'FOLLOWUP_PAUSE_TOGGLE',
+          payload: { paused, reason, tenantId, resumeReschedule },
+          ipAddress: request.ip,
+        });
+
+        return reply.status(200).send({
+          success: true,
+          data: {
+            pause: parseFollowUpPauseConfig((updated as Record<string, any>)?.followUpPause),
+            ...(resumeReschedule ? { resumeReschedule } : {}),
+          },
+        });
+      } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up.delivery-control.patch');
+        const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+        return reply.status(statusCode).send({ success: false, error: err.message || 'Gagal memperbarui pause follow-up.' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/admin/follow-ups/delivery-control/reset
+   * Pemulihan paksa kesehatan provider (WAHA/WABA) oleh admin — menutup
+   * suspend yang stuck tanpa menunggu probe. Body: { provider, reason }.
+   */
+  fastify.post(
+    '/api/admin/follow-ups/delivery-control/reset',
+    async (
+      request: FastifyRequest<{ Body?: { provider?: unknown; reason?: unknown } }>,
+      reply: FastifyReply
+    ) => {
+      try {
+        const tenantId = resolveSessionTenantId(request);
+        const providerRaw = request.body?.provider;
+        const reasonRaw = request.body?.reason;
+
+        if (providerRaw !== 'WAHA' && providerRaw !== 'WABA') {
+          return reply.status(400).send({ success: false, error: 'provider harus WAHA atau WABA.' });
+        }
+        if (typeof reasonRaw !== 'string' || !reasonRaw.trim()) {
+          return reply.status(400).send({ success: false, error: 'reason wajib diisi.' });
+        }
+        if (reasonRaw.trim().length > 500) {
+          return reply.status(400).send({ success: false, error: 'reason maksimal 500 karakter.' });
+        }
+        const provider = providerRaw as 'WAHA' | 'WABA';
+        const reason = reasonRaw.trim();
+        const actor = (request as any).adminIdentity || (request as any).adminKeyUsed || 'Admin';
+
+        // Provider harus sama dengan gateway aktif tenant agar tidak menulis
+        // baris health nyasar. Gagal resolve → izinkan (best-effort), catat di audit.
+        let gatewayProviderType: string | null = null;
+        let gatewayResolveFailed = false;
+        try {
+          gatewayProviderType = await whatsappProviderService.getActiveProviderTypeForTenant(tenantId);
+        } catch {
+          gatewayResolveFailed = true;
+        }
+        if (!gatewayResolveFailed && gatewayProviderType && gatewayProviderType !== provider) {
+          return reply.status(400).send({
+            success: false,
+            error: `provider ${provider} tidak sesuai dengan gateway aktif tenant (${gatewayProviderType}). Gunakan provider ${gatewayProviderType}.`,
+          });
+        }
+
+        // Backlog hanya disebar bila episode outage memang sedang SUSPENDED:
+        // reset saat HEALTHY tidak boleh menyentuh jadwal antrean yang sehat.
+        // Bila SUSPENDED, lepas suspend hanya setelah backlog disebar: tanpa
+        // tick probe, recovery reschedule tidak akan jalan dan backlog >48 jam
+        // mati. Method best-effort (gagal → 0) — reset tetap berjalan.
+        const healthSnapshot = await new WhatsappProviderHealthService().snapshot(tenantId, provider);
+        let resumeReschedule: { rescheduledCount: number; daysCount: number; staleCancelledCount: number } | null = null;
+        if (healthSnapshot?.state === 'SUSPENDED') {
+          resumeReschedule = await followUpService.rescheduleOverdueAfterPause(tenantId, {
+            staleCancelReason: CANCEL_REASON.PROVIDER_STALE,
+          });
+        }
+
+        await new WhatsappProviderHealthService().reset(tenantId, provider, actor, reason);
+
+        await auditService.logAdminAction({
+          tenantId,
+          apiKey: (request as any).adminKeyUsed || 'SYSTEM',
+          adminIdentity: actor,
+          action: 'FOLLOWUP_PROVIDER_HEALTH_RESET',
+          targetId: provider,
+          payload: { provider, reason, tenantId, resumeReschedule, gatewayProviderType, gatewayResolveFailed },
+          ipAddress: request.ip,
+        });
+
+        return reply.status(200).send({ success: true, data: { provider, resumeReschedule } });
+      } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up.delivery-control.reset');
+        return reply.status(500).send({ success: false, error: err.message || 'Gagal mereset kesehatan provider follow-up.' });
+      }
+    }
+  );
+
+  /**
    * GET /api/admin/follow-up-templates
    */
   fastify.get('/api/admin/follow-up-templates', async (_request: FastifyRequest, reply: FastifyReply) => {
@@ -526,6 +738,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
       const templates = await followUpService.getAllTemplates(resolveSessionTenantId(_request));
       return reply.status(200).send({ success: true, data: templates });
     } catch (err: any) {
+      logRouteError(_request, err, 'admin.follow-up.templates.get');
       return reply.status(500).send({ error: 'Failed to load follow-up templates' });
     }
   });
@@ -564,6 +777,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
 
       return reply.status(200).send({ success: true, message: 'Template saved successfully' });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.follow-up.templates.save');
       return reply.status(500).send({ error: 'Failed to save template' });
     }
   };
@@ -595,6 +809,7 @@ export async function followUpAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, message: 'Template reset to default' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.follow-up.templates.reset');
         return reply.status(500).send({ error: 'Failed to reset template' });
       }
     }

@@ -1,5 +1,6 @@
 import { prisma } from '../db/client';
 import { Direction } from '@prisma/client';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * FrustrationSignalService (Fase 4) — Pulse alert kekecewaan pasien.
@@ -142,8 +143,8 @@ export class FrustrationSignalService {
       try {
         const wasChanged = await this.evaluateConversation(conv.id, tenantId);
         if (wasChanged) changed++;
-      } catch {
-        // best-effort; lanjutkan sapuan
+      } catch (_scErr2) {
+        logBestEffortError('frustration_signal.best_effort', _scErr2);
       }
     }
 
@@ -164,8 +165,8 @@ export class FrustrationSignalService {
       try {
         const wasChanged = await this.evaluateConversation(conv.id, tenantId);
         if (wasChanged) changed++;
-      } catch {
-        // best-effort; lanjutkan sapuan
+      } catch (_scErr2) {
+        logBestEffortError('frustration_signal.best_effort', _scErr2);
       }
     }
 
@@ -186,8 +187,8 @@ export class FrustrationSignalService {
         tenantId,
         payload: buildConversationUpdatedPayload(conversation),
       });
-    } catch {
-      // best-effort; kegagalan siaran tidak boleh menggagalkan evaluasi
+    } catch (_scErr2) {
+      logBestEffortError('frustration_signal.livechat_hub', _scErr2);
     }
   }
 }

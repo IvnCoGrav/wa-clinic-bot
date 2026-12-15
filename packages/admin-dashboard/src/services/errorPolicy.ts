@@ -1,4 +1,5 @@
 import { toast } from '../lib/toastBridge';
+import { reportClientError } from './clientErrorReporter';
 
 /**
  * Kontrak error dashboard (T-1.4).
@@ -9,17 +10,21 @@ import { toast } from '../lib/toastBridge';
  * hilang tanpa keputusan.
  */
 
-/** Kegagalan opsional: tidak mengganggu pengguna, cukup jejak di konsol. */
+/** Kegagalan opsional: tidak mengganggu pengguna, dicatat ke console & reporter backend. */
 export function fireAndForget(p: Promise<unknown>, label: string): void {
-  void p.catch((e) => console.debug(`[opsional] ${label}`, e));
+  void p.catch((e) => {
+    console.debug(`[opsional] ${label}`, e);
+    reportClientError(e, `fireAndForget:${label}`);
+  });
 }
 
-/** Kegagalan opsional dengan satu percobaan ulang senyap. */
+/** Kegagalan opsional dengan satu percobaan ulang senyap, lalu lapor bila tetap gagal. */
 export function retrySilently<T>(fn: () => Promise<T>, label: string, retries = 1): Promise<T | null> {
   const attempt = (n: number): Promise<T | null> =>
     fn().catch((e) => {
       if (n > 0) return attempt(n - 1);
       console.debug(`[dilewati] ${label}`, e);
+      reportClientError(e, `retrySilently:${label}`);
       return null;
     });
   return attempt(retries);
@@ -30,6 +35,7 @@ export async function mustSucceed<T>(fn: () => Promise<T>, label: string): Promi
   try {
     return await fn();
   } catch (e: any) {
+    reportClientError(e, `mustSucceed:${label}`);
     toast(`${label} gagal: ${e?.message || 'coba lagi'}`, 'error');
     throw e;
   }

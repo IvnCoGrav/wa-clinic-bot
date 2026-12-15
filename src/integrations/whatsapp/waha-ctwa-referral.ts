@@ -71,7 +71,7 @@ export function decodeCtwaPayload(raw: unknown): string | undefined {
     if (decoded && (decoded.startsWith('Afi') || decoded.startsWith('PA'))) {
       return decoded;
     }
-  } catch (_) {}
+  } catch (_) { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
 
   return undefined;
 }

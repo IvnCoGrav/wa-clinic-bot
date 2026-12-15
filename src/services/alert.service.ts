@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import { sanitizeLogPayload } from '../utils/logger-sanitizer';
+import { logBestEffortError } from '../utils/safe-catch';
 
 dotenv.config();
 
@@ -41,6 +42,10 @@ export enum AlertType {
   CRON_LEADER_STANDBY = 'CRON_LEADER_STANDBY',
   /** Sesi WAHA berhenti total (FAILED/STOPPED), bukan sekadar STARTING lama. */
   WAHA_SESSION_FAILED = 'WAHA_SESSION_FAILED',
+  /** Provider WhatsApp (WAHA/WABA) terdeteksi down; follow-up ditahan otomatis. */
+  FOLLOWUP_PROVIDER_DOWN = 'FOLLOWUP_PROVIDER_DOWN',
+  /** Provider WhatsApp pulih; antrean follow-up dijadwalkan ulang bertahap. */
+  FOLLOWUP_PROVIDER_RECOVERED = 'FOLLOWUP_PROVIDER_RECOVERED',
 }
 
 
@@ -73,7 +78,7 @@ export class AlertService {
       try {
         fs.mkdirSync(logsDir, { recursive: true });
       } catch (err) {
-        // Ignore fallback dir error in test environments
+        // safe-catch-ok: best-effort temporary file or dir cleanup
       }
     }
     this.emergencyLogPath = path.join(logsDir, 'emergency_alerts.log');
@@ -161,8 +166,8 @@ export class AlertService {
             if (!isNaN(parsed)) messageThreadId = parsed;
           }
         }
-      } catch {
-        // Fallback silently if DB is unreachable
+      } catch (_scErr2) {
+        logBestEffortError('alert.tenant_findUnique', _scErr2);
       }
     }
 

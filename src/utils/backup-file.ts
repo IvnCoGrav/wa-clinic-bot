@@ -58,7 +58,7 @@ export function isValidGzipHeader(filePath: string): boolean {
     return false;
   } finally {
     if (fd !== null) {
-      try { fs.closeSync(fd); } catch (_) {}
+      try { fs.closeSync(fd); } catch (_) { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }
     }
   }
 }
@@ -78,7 +78,7 @@ export function isValidEncryptedHeader(filePath: string): boolean {
     return false;
   } finally {
     if (fd !== null) {
-      try { fs.closeSync(fd); } catch (_) {}
+      try { fs.closeSync(fd); } catch (_) { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ }
     }
   }
 }

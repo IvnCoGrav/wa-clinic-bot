@@ -4,6 +4,7 @@ import { googleOAuthClientManager } from '../../integrations/google-contacts/goo
 import { googleContactsService } from '../../services/google-contacts.service';
 import { auditService } from '../../services/audit.service';
 import { resolveSessionTenantId } from './route-helpers';
+import { logRouteError } from '../shared/route-error-logger';
 
 /** Cfg-012: tenant peminta (sesi/header/query), bukan hardcode default-tenant. */
 function resolveTenant(request: FastifyRequest): string {
@@ -33,6 +34,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
           data: { authUrl },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -100,6 +102,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
           data: status,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -158,6 +161,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
           message: 'Pengaturan Google Contacts berhasil disimpan.',
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -203,6 +207,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
           message: `Sinkronisasi selesai. Berhasil: ${result.success}, Gagal: ${result.failed}, Total: ${result.total}.`,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -248,6 +253,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
           message: `Berhasil menarik ${result.totalFetched} kontak dari Google Contacts: ${result.newlyCreated} pasien baru ditambahkan, ${result.updatedExisting} pasien diperbarui, ${result.skippedNoPhone} dilewati (tanpa no HP).`,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -284,6 +290,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
           message: 'Koneksi Google Contacts berhasil diputus.',
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -310,6 +317,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -357,6 +365,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, message: 'Konfigurasi rekapan Sheets tersimpan.' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -383,6 +392,7 @@ export async function googleIntegrationAdminRoutes(fastify: FastifyInstance) {
         });
         return reply.status(200).send({ success: true, requeued });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.google-integration');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }

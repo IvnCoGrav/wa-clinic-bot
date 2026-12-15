@@ -91,7 +91,8 @@ const registry = {
       { file: 'src/pages/tenant/CustomerDatabase.tsx', reason: 'Audience export blob download' },
       { file: 'src/pages/tenant/FinancialAnalytics.tsx', reason: 'Financial report blob download' },
       { file: 'src/pages/tenant/KnowledgeBase.tsx', reason: 'Markdown/raw file export blob download' },
-      { file: 'src/utils/geoUtils.ts', reason: 'Nominatim/ORS reverse geocode fetch' }
+      { file: 'src/utils/geoUtils.ts', reason: 'Nominatim/ORS reverse geocode fetch' },
+      { file: 'src/services/clientErrorReporter.ts', reason: 'Telemetry beacon fetch with keepalive avoiding circular apiRequest loop' }
     ]
   }
 };

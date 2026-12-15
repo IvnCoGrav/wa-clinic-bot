@@ -6,6 +6,7 @@ import { responseCacheService } from './response-cache.service';
 import { messagePinService } from './message-pin.service';
 import { messageReactionService } from './message-reaction.service';
 import { messageReadStatusService } from './message-read-status.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 // In-Memory store fallback untuk idempotency check jika DB belum terkoneksi saat dev local.
 // Batas FIFO agar tidak tumbuh tanpa batas (memory leak) pada proses long-running.
@@ -427,7 +428,7 @@ export class MessageService {
         }
         return true;
       }
-    } catch (_) {}
+    } catch (_) { logBestEffortError('message.message_findFirst', _); }
 
     return false;
   }
@@ -537,7 +538,7 @@ export class MessageService {
             );
           }
         }
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('message.best_effort', _scErr2); }
 
       // Non-pelanggan = sandbox/QA test ATAU staf internal → tidak ada otomasi CRM.
       const isNonCustomer = isSandboxCustomer || isInternalStaff;
@@ -547,7 +548,7 @@ export class MessageService {
         try {
           const { customerService } = await import('./customer.service');
           if (resolvedCustomer?.id && !isNonCustomer) {
-            customerService.incrementCustomerMessageCount(resolvedCustomer.id, data.tenantId).catch(() => {});
+            customerService.incrementCustomerMessageCount(resolvedCustomer.id, data.tenantId).catch((_scErr2) => logBestEffortError('message.best_effort', _scErr2));
           }
         } catch (mqlErr: any) {
           console.warn('[MQL] Failed to increment bubble count:', mqlErr.message);
@@ -572,7 +573,7 @@ export class MessageService {
               data.tenantId,
               effectiveMsgDate
             );
-          } catch (_) {}
+          } catch (_) { logBestEffortError('message.followup', _); }
         })();
       }
 
@@ -605,7 +606,7 @@ export class MessageService {
             ),
           },
         })
-        .catch(() => {});
+        .catch((_scErr1) => logBestEffortError('message.livechat_hub', _scErr1));
 
       // Invalidate live chat cached lists & unread badge for instant update
       responseCacheService.invalidatePrefix('livechat:');
@@ -624,7 +625,7 @@ export class MessageService {
               content: data.content,
               payloadRaw: data.payloadRaw,
             });
-          } catch {}
+          } catch (_scErr3) { logBestEffortError('message.best_effort', _scErr3); }
         })();
       }
     }
@@ -674,7 +675,7 @@ export class MessageService {
         },
       });
       if (message) return message;
-    } catch (_) {}
+    } catch (_) { logBestEffortError('message.message_findFirst', _); }
 
     // Fallback memory store
     const found = memoryMessages.find(
@@ -861,7 +862,7 @@ export class MessageService {
           matchedMessageId = existing.id;
           matchedConversationId = existing.conversation_id;
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('message.db_undefined', _); }
 
       const result = await (prisma.message as any).updateMany({
         where: whereClause,
@@ -887,8 +888,8 @@ export class MessageService {
             readAt: data.read_at || null,
           },
         })
-        .catch(() => {});
-    } catch {}
+        .catch((_scErr2) => logBestEffortError('message.livechat_hub', _scErr2));
+    } catch (_scErr2) { logBestEffortError('message.livechat_hub', _scErr2); }
 
     return { matched: isMatched || !!matchedMessageId };
   }
@@ -912,7 +913,7 @@ export class MessageService {
       });
       if (Array.isArray(res)) return res;
     } catch (error) {
-      // DB offline / fallback
+      logBestEffortError('message.message_findMany', error);
     }
     // Memory fallback untuk offline / unit test
     return memoryMessages
@@ -997,7 +998,7 @@ export class MessageService {
             delete session.pinned_message_id;
             await updateScopedConversation(conv!.id, tenantId, { session_data: session });
           }
-        } catch (_) {}
+        } catch (_) { logBestEffortError('message.conversation_findFirst', _); }
       }
     } catch (error) {
       console.warn('DB markMessageDeleted error (using memory fallback):', (error as Error).message);
@@ -1041,7 +1042,7 @@ export class MessageService {
                 delete inMemConv.session_data.pinned_message_id;
               }
             }
-          } catch (_) {}
+          } catch (_) { logBestEffortError('message.best_effort', _); }
         }
       }
     }
@@ -1054,7 +1055,7 @@ export class MessageService {
     // Invalidate response cache
     try {
       await responseCacheService.invalidatePrefix('livechat:');
-    } catch (_) {}
+    } catch (_) { logBestEffortError('message.cache_invalidate', _); }
 
     // Broadcast update via LiveChatHub
     try {
@@ -1190,7 +1191,7 @@ export class MessageService {
     // V-06: invalidate cache list livechat agar preview sidebar segar
     try {
       await responseCacheService.invalidatePrefix('livechat:');
-    } catch (_) {}
+    } catch (_) { logBestEffortError('message.cache_invalidate', _); }
 
     // Broadcast update via LiveChatHub
     try {

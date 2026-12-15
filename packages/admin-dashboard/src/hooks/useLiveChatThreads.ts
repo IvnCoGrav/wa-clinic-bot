@@ -239,13 +239,22 @@ export function useLiveChatThreads({
   const handleTogglePin = useCallback(async (chat: LiveChatItem) => {
     const newPinned = !chat.isPinned;
     try {
-      await apiRequest(`/api/admin/live-chat/conversations/${chat.conversationId}/pin`, {
+      const res = await apiRequest(`/api/admin/live-chat/conversations/${chat.conversationId}/pin`, {
         method: 'PATCH',
         body: JSON.stringify({ isPinned: newPinned }),
       });
+      // GERBANG paritas T-01: memory fallback bukan "tersimpan". Jangan palsukan
+      // badge; muat ulang kebenaran dari server.
+      if ((res as any)?.degraded) {
+        toast('Status sematan belum tersinkron ke database. Data dimuat ulang dari server.', 'info');
+        void refreshChatItem(chat.conversationId);
+        return;
+      }
       setChats((prev) => {
         const updated = prev.map((c) =>
-          c.conversationId === chat.conversationId ? { ...c, isPinned: newPinned } : c
+          c.conversationId === chat.conversationId
+            ? { ...c, isPinned: newPinned, pinnedAt: newPinned ? new Date().toISOString() : null }
+            : c
         );
         const sorted = sortChats(updated);
         chatsRef.current = sorted;
@@ -255,7 +264,7 @@ export function useLiveChatThreads({
     } catch (err: any) {
       toast(`Gagal mengubah status sematan: ${err.message}`, 'error');
     }
-  }, [sortChats, toast]);
+  }, [refreshChatItem, sortChats, toast]);
 
   const handleToggleReadStatus = useCallback(async (chat: LiveChatItem) => {
     const isCurrentlyUnread = (chat.unreadCount || 0) > 0 || chat.isManualUnread;

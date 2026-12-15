@@ -4,6 +4,7 @@ import zlib from 'zlib';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { prisma } from '../db/client';
+import { logBestEffortError } from '../utils/safe-catch';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { googleOAuthClientManager } from '../integrations/google-contacts/google-oauth.client';
 import { googleDriveBackupClient, DriveBackupFile } from '../integrations/google-drive/client';
@@ -68,7 +69,10 @@ async function gzipStringFragments(fragments: Iterable<string>): Promise<Buffer>
   gzip.on('data', (chunk: Buffer) => chunks.push(chunk));
   // Wajib ada listener agar error stream tidak menjadi uncaught exception;
   // kegagalan tetap terpropagasi lewat callback write().
-  gzip.on('error', () => {});
+  gzip.on('error', (err) => {
+    logBestEffortError('backup.gzip', err, undefined, { level: 'error' });
+    gzip.destroy();
+  });
 
   const completed = new Promise<void>((resolve, reject) => {
     gzip.once('end', () => resolve());
@@ -171,7 +175,7 @@ export class BackupService {
       } finally {
         try {
           if (fs.existsSync(tmpSqlPath)) fs.unlinkSync(tmpSqlPath);
-        } catch {}
+        } catch { /* safe-catch-ok: best-effort temporary file or dir cleanup */ }
       }
     } else {
       // Fallback programmatic dump (kompatibel lintas platform Windows/Linux & offline tests)
@@ -203,10 +207,10 @@ export class BackupService {
       for (const old of files.slice(LOCAL_BACKUP_RETENTION)) {
         try {
           fs.unlinkSync(old.full);
-        } catch {}
+        } catch { /* safe-catch-ok: best-effort temporary file or dir cleanup */ }
       }
     } catch {
-      // best-effort
+      // safe-catch-ok: best-effort temporary file or dir cleanup
     }
   }
 
@@ -346,8 +350,8 @@ export class BackupService {
           payload: JSON.stringify({ fileName, driveFileId: uploadedFile.id }),
         },
       });
-    } catch {
-      // Degrade silently
+    } catch (_scErr2) {
+      logBestEffortError('backup.auditLog_create', _scErr2);
     }
 
     return uploadedFile;
@@ -630,7 +634,7 @@ export class BackupService {
               prevBackupCustCount = predCounts.customers || 0;
             }
           }
-        } catch {}
+        } catch (_scErr2) { logBestEffortError('backup.best_effort', _scErr2); }
       }
 
       const baselineRes = Math.max(currentResCount, prevBackupResCount);
@@ -671,7 +675,7 @@ export class BackupService {
               }),
             },
           });
-        } catch {}
+        } catch (_scErr2) { logBestEffortError('backup.auditLog_create', _scErr2); }
         throw new Error(errorMsg);
       }
     }
@@ -957,6 +961,7 @@ export class BackupService {
                   last_message_at: conv.last_message_at ? new Date(conv.last_message_at) : new Date(),
                   last_customer_message_at: conv.last_customer_message_at ? new Date(conv.last_customer_message_at) : undefined,
                   is_pinned: conv.is_pinned ?? false,
+                  pinned_at: conv.pinned_at ? new Date(conv.pinned_at) : null,
                   is_manual_unread: conv.is_manual_unread ?? false,
                   escalation_reason: conv.escalation_reason,
                   review_flagged: conv.review_flagged ?? false,
@@ -1032,8 +1037,8 @@ export class BackupService {
           }),
         },
       });
-    } catch {
-      // Degrade silently
+    } catch (_scErr2) {
+      logBestEffortError('backup.auditLog_create', _scErr2);
     }
 
     const detailMsg = restoredSummary.length > 0 ? ` (${restoredSummary.join(', ')})` : '';

@@ -1,4 +1,5 @@
 import { distributedKv, type DistributedKv } from './distributed-kv';
+import { logBestEffortError } from './safe-catch';
 
 /**
  * client-idempotency.ts
@@ -93,8 +94,8 @@ export class ClientIdempotencyStore {
     this.set(key, value, now);
     try {
       await this.kv.set(this.kvKey(key), JSON.stringify({ ...value, at: now }), this.ttlMs);
-    } catch {
-      // Fallback lokal sudah tersimpan; KV bersama opsional.
+    } catch (_scErr2) {
+      logBestEffortError('client_idempotency.kv_set', _scErr2);
     }
   }
 

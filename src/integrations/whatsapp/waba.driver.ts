@@ -6,6 +6,8 @@ import {
 } from './gateway.types';
 import { GRAPH_API_VERSION, GRAPH_API_BASE_URL } from './graph.constants';
 import { normalizeWhatsAppFormat } from '../../utils/whatsapp-format';
+import { logBestEffortError } from '../../utils/safe-catch';
+import { classifySendFailure } from './send-failure';
 
 const TYPING_INDICATOR_MAX_MS = 25000;
 
@@ -82,7 +84,23 @@ export class WabaGatewayDriver implements WhatsAppGateway {
     } catch (err: any) {
       const code = err?.response?.data?.error?.code?.toString() || 'WABA_SEND_REACTION';
       const message = err?.response?.data?.error?.message || err?.message || 'sendReaction failed';
-      return { success: false, provider: 'WABA', error: { code, message } };
+      const failure = classifySendFailure({
+        provider: 'WABA',
+        code,
+        message,
+        httpStatus: err?.response?.status,
+      });
+      return {
+        success: false,
+        provider: 'WABA',
+        error: {
+          code: failure.code,
+          message: failure.message,
+          isRateLimit: failure.kind === 'RATE_LIMIT',
+          httpStatus: failure.httpStatus,
+          kind: failure.kind,
+        },
+      };
     }
   }
 
@@ -137,8 +155,24 @@ export class WabaGatewayDriver implements WhatsAppGateway {
     } catch (err: any) {
       const code = err?.response?.data?.error?.code?.toString() || 'WABA_SEND_TEXT';
       const message = err?.response?.data?.error?.message || err?.message || 'sendText failed';
-      const isRateLimit = code === '130429' || code === '131026';
-      return { success: false, provider: 'WABA', error: { code, message, isRateLimit } };
+      // Catatan: 131026 sebelumnya salah dikelasifikasikan sebagai rate limit; 131026 = undeliverable/recipient invalid.
+      const failure = classifySendFailure({
+        provider: 'WABA',
+        code,
+        message,
+        httpStatus: err?.response?.status,
+      });
+      return {
+        success: false,
+        provider: 'WABA',
+        error: {
+          code: failure.code,
+          message: failure.message,
+          isRateLimit: failure.kind === 'RATE_LIMIT',
+          httpStatus: failure.httpStatus,
+          kind: failure.kind,
+        },
+      };
     }
   }
 
@@ -188,8 +222,23 @@ export class WabaGatewayDriver implements WhatsAppGateway {
     } catch (err: any) {
       const code = err?.response?.data?.error?.code?.toString() || 'WABA_SEND_TEMPLATE';
       const message = err?.response?.data?.error?.message || err?.message || 'sendTemplate failed';
-      const isRateLimit = code === '130429' || code === '131026' || code === '131047';
-      return { success: false, provider: 'WABA', error: { code, message, isRateLimit } };
+      const failure = classifySendFailure({
+        provider: 'WABA',
+        code,
+        message,
+        httpStatus: err?.response?.status,
+      });
+      return {
+        success: false,
+        provider: 'WABA',
+        error: {
+          code: failure.code,
+          message: failure.message,
+          isRateLimit: failure.kind === 'RATE_LIMIT',
+          httpStatus: failure.httpStatus,
+          kind: failure.kind,
+        },
+      };
     }
   }
 
@@ -228,7 +277,23 @@ export class WabaGatewayDriver implements WhatsAppGateway {
     } catch (err: any) {
       const code = err?.response?.data?.error?.code?.toString() || 'WABA_SEND_IMAGE';
       const message = err?.response?.data?.error?.message || err?.message || 'sendImage failed';
-      return { success: false, provider: 'WABA', error: { code, message } };
+      const failure = classifySendFailure({
+        provider: 'WABA',
+        code,
+        message,
+        httpStatus: err?.response?.status,
+      });
+      return {
+        success: false,
+        provider: 'WABA',
+        error: {
+          code: failure.code,
+          message: failure.message,
+          isRateLimit: failure.kind === 'RATE_LIMIT',
+          httpStatus: failure.httpStatus,
+          kind: failure.kind,
+        },
+      };
     }
   }
 
@@ -253,8 +318,8 @@ export class WabaGatewayDriver implements WhatsAppGateway {
         { headers: this.headers, timeout: 5000 }
       );
       await this.sleep(cappedDuration);
-    } catch {
-      /* best-effort */
+    } catch (_scErr2) {
+      logBestEffortError('waba.driver.best_effort', _scErr2);
     }
   }
 
@@ -278,8 +343,8 @@ export class WabaGatewayDriver implements WhatsAppGateway {
         },
         { headers: this.headers, timeout: 5000 }
       );
-    } catch {
-      /* best-effort */
+    } catch (_scErr2) {
+      logBestEffortError('waba.driver.best_effort', _scErr2);
     }
   }
 

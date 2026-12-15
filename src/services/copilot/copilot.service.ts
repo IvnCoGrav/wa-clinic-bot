@@ -5,6 +5,7 @@ import { parsePositiveInt } from '../../utils/env-numeric';
 import { maxTokensPerTurn } from './copilot-budget';
 import { requestHermesRouter, requestHermesSummarize, resolveHermesConfig } from './hermes-adapter';
 import { isCopilotTenantAllowed, COPILOT_DEPRECATED_ERROR } from '../../config/copilot-tenant';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * copilot.service.ts (Fase 6r + fixing plan) — AI Clinic Copilot in-system.
@@ -656,9 +657,7 @@ export async function loadCopilotStyle(tenantId: string): Promise<CopilotStyleCo
  */
 export function withDeadline<T>(factory: () => Promise<T>, ms: number): Promise<T> {
   const p = factory();
-  p.catch(() => {
-    /* hasil yang datang setelah deadline dibuang; jangan unhandled-reject */
-  });
+  p.catch(() => { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ });
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(COPILOT_DEADLINE_ERROR)), Math.max(1, ms));
@@ -740,7 +739,7 @@ export class CopilotService {
           elapsedMs: Date.now() - turnStartedAt,
           degraded: res.degraded,
         }));
-      } catch {}
+      } catch { /* safe-catch-ok: best-effort non-critical diagnostic/telemetry formatting */ }
     };
 
     let timedOut = false;
@@ -922,7 +921,7 @@ export class CopilotService {
             priorSteps: priorSteps.length,
             model: cfg.model,
           }));
-        } catch {}
+        } catch { /* safe-catch-ok: best-effort non-critical diagnostic/telemetry formatting */ }
 
         let toolName: string | null = null;
         let toolArgs: Record<string, any> = {};
@@ -1158,7 +1157,7 @@ export class CopilotService {
           toolsUsed: collected.map((c) => c.tool),
           model: cfg.model,
         }));
-      } catch {}
+      } catch { /* safe-catch-ok: best-effort non-critical diagnostic/telemetry formatting */ }
 
       // Jalur Hermes dulu (bila aktif); gagal → jatuh ke summarize internal di bawah.
       let hermesSummary: string | null = null;
@@ -1316,8 +1315,8 @@ export class CopilotService {
               startedAt: continueCallStart,
               usage: continueUsage,
             });
-          } catch {
-            // Jika panggilan lanjutan timeout/gagal, rawAnswer tetap dipakai dan dipangkas deterministik di bawah
+          } catch (_scErr3) {
+            logBestEffortError('copilot.best_effort', _scErr3);
           }
         }
 

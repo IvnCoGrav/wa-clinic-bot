@@ -33,6 +33,7 @@ import {
   wibDateParts,
 } from '../domain/daily-baseline';
 import { escapeCsvCell } from '../utils/spreadsheet-escape';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export { escapeCsvCell };
 
@@ -332,8 +333,8 @@ export class FinancialAnalyticsService {
         cancelled += Number(c) || 0;
         total += Number(t) || 0;
       }
-    } catch {
-      // DB offline / mock tanpa count -> tanpa adjustment
+    } catch (_scErr2) {
+      logBestEffortError('financial_analytics.reservation_count', _scErr2);
     }
 
     const rate = total > 0 ? Math.min(0.5, Math.max(0, cancelled / total)) : 0;

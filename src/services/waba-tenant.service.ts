@@ -1,5 +1,6 @@
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { TtlCache, resolveTtlMs } from '../utils/ttl-cache';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Resolve tenant dari phone_number_id WABA yang tertera di webhook Meta.
@@ -73,8 +74,8 @@ export class WabaTenantService {
         try {
           const { decryptSecret } = await import('../utils/encryption');
           secret = decryptSecret(secret) || secret;
-        } catch {
-          // gunakan plaintext bila decrypt gagal
+        } catch (_scErr3) {
+          logBestEffortError('waba_tenant.best_effort', _scErr3);
         }
       }
       this.secretCache.set(phoneNumberId, secret);

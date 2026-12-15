@@ -8,6 +8,8 @@ import { conversationService } from './conversation.service';
 import { hashPiiPhone } from '../utils/logger-sanitizer';
 import { contextStorage } from '../utils/context';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
+import { isQueueJobStale, resolveQueueJobMaxAgeMs } from '../utils/queue-job-age';
 import dotenv from 'dotenv';
 dotenv.config();
 
@@ -24,6 +26,12 @@ export interface QueuePayload {
   provider?: 'WAHA' | 'WABA';
   /** ID pesan asli provider. */
   inboundMessageId?: string;
+  /**
+   * Waktu enqueue (epoch ms) — dipakai gerbang umur job pada jalur fallback
+   * memori. Diisi otomatis di `enqueueMessage()` bila caller tidak mengisinya;
+   * jalur BullMQ memakai `job.timestamp` bawaan BullMQ.
+   */
+  enqueuedAt?: number;
 }
 
 /**
@@ -143,8 +151,8 @@ export class QueueService {
           lockKey,
           token
         );
-      } catch {
-        // Best-effort: TTL Redis akan membersihkan sendiri.
+      } catch (_scErr2) {
+        logBestEffortError('queue.kv_eval', _scErr2);
       }
     }
     this.bullProcessing.delete(lockKey);
@@ -156,6 +164,16 @@ export class QueueService {
    */
   private initQueueSystem(): void {
     if (process.env.DISABLE_REDIS === 'true') {
+      this.redisEnabled = false;
+      this.redisInitPromise = Promise.resolve(false);
+      return;
+    }
+    // ISOLASI TEST (insiden replay 2026-12-14): di NODE_ENV=test, QueueService
+    // DILARANG membuat koneksi Redis NYATA kecuali di-opt-in eksplisit lewat
+    // QUEUE_TEST_REDIS=true. Tanpa ini, job test tertulis ke antrean bersama
+    // (bull:message_queue_shard_*) dan bisa diproses ulang berbulan-bulan
+    // kemudian oleh server dev/produksi sebagai pesan customer sungguhan.
+    if (process.env.NODE_ENV === 'test' && process.env.QUEUE_TEST_REDIS !== 'true') {
       this.redisEnabled = false;
       this.redisInitPromise = Promise.resolve(false);
       return;
@@ -187,7 +205,7 @@ export class QueueService {
           console.log(`\nâš¡ [QUEUE] Redis connection restored/ready at ${host}:${port}. Restoring BullMQ mode...`);
           this.redisEnabled = true;
           if (this.bullQueues.size === 0) {
-            this.initBullMQShards();
+            this.initBullMQShards().catch((initErr) => logBestEffortError('queue.init_shards', initErr));
           }
         }
       });
@@ -197,7 +215,7 @@ export class QueueService {
           console.log(`\nâš¡ [QUEUE] Successfully connected to Redis at ${host}:${port}. Initializing sharded BullMQ...`);
           this.redisEnabled = true;
           if (this.bullQueues.size === 0) {
-            this.initBullMQShards();
+            this.initBullMQShards().catch((initErr) => logBestEffortError('queue.init_shards', initErr));
           }
           return true;
         })
@@ -216,7 +234,7 @@ export class QueueService {
    * Menginisialisasi shard queues & workers BullMQ.
    * worker memiliki concurrency = 1 per shard untuk menjamin FIFO/sekuensial per customer.
    */
-  private initBullMQShards(): void {
+  private async initBullMQShards(): Promise<void> {
     const host = process.env.REDIS_HOST || 'localhost';
     const port = parseInt(process.env.REDIS_PORT || '6379', 10);
 
@@ -259,10 +277,37 @@ export class QueueService {
         continue;
       }
 
+      // PEMBERSIHAN DEV (WAHA_MOCK=true): antrean BullMQ lokal tidak boleh
+      // menyimpan job lama — saat monitor WAHA me-resume antrean, job sisa
+      // test akan diproses sebagai pesan nyata (insiden replay 2026-12-14).
+      // Kuras antrean SEBELUM worker shard ini mulai mengonsumsi.
+      if (process.env.WAHA_MOCK === 'true') {
+        try {
+          await queue.drain(true);
+          await queue.clean(0, 0, 'completed');
+          await queue.clean(0, 0, 'failed');
+          console.warn(`[QUEUE DEV] WAHA_MOCK=true: antrean ${queueName} dibersihkan saat boot untuk mencegah replay job lama.`);
+        } catch (purgeErr) {
+          logBestEffortError('queue.mock_boot_purge', purgeErr, { queueName });
+        }
+      }
+
       // 2. Buat Worker dengan concurrency = 1 (proses pesan berurutan per antrian)
       const worker = new Worker(
         queueName,
         async (job: Job<QueuePayload>) => {
+          // GERBANG UMUR JOB (insiden replay 2026-12-14): job yang sudah
+          // kedaluwarsa (mis. sisa test berbulan-bulan di Redis) DIBUANG di
+          // sini — tidak dilempar (agar tidak di-retry) dan tidak dibalas ke
+          // customer. Job terjadwal memakai waktu jadwalnya
+          // (timestamp + delay), bukan waktu enqueue.
+          const scheduledAt = job.timestamp + ((job.opts?.delay as number) || 0);
+          if (isQueueJobStale(scheduledAt)) {
+            const ageHours = Math.round(((Date.now() - scheduledAt) / 3600000) * 10) / 10;
+            console.warn(`[QUEUE SKIP STALE] Job ${job.id} shard ${i} berumur ${ageHours} jam (batas ${Math.round(resolveQueueJobMaxAgeMs() / 3600000)} jam) — dibuang tanpa diproses.`);
+            return;
+          }
+
           const phoneKey = job.data?.phone || job.data?.customerId || 'unknown';
           const tenantForLock = (job.data as any)?.tenantId || DEFAULT_TENANT_ID;
           const lockKey = `lock:${tenantForLock}:${phoneKey}`;
@@ -305,7 +350,9 @@ export class QueueService {
                 console.log(`[QUEUE TURN SKIP] Turn ${job.data?.turnId} sudah diproses â€” lewati retry.`);
                 return;
               }
-            } catch {}
+            } catch (claimErr) {
+              logBestEffortError('queue.claim_turn', claimErr, { turnId: job.data?.turnId });
+            }
             await contextStorage.run(
               {
                 correlationId: job.data?.correlationId,
@@ -322,7 +369,9 @@ export class QueueService {
             try {
               const { turnRepository } = await import('../repositories/turn.repository');
               await turnRepository.markStatus({ tenantId: ctx.tenantId || DEFAULT_TENANT_ID, provider: job.data?.provider || 'WAHA', inboundMessageId: job.data?.inboundMessageId || '', status: 'RESPONSE_READY' });
-            } catch {}
+            } catch (markErr) {
+              logBestEffortError('queue.mark_turn_ready', markErr, { turnId: job.data?.turnId });
+            }
           } catch (err: any) {
             console.error(`[QUEUE BullMQ - Shard ${i}] Exception during processMessage for job ${job.id}:`, err.message);
             throw err; // Throw agar BullMQ mencatat attempt gagal dan menjalankan retry backoff
@@ -411,6 +460,9 @@ export class QueueService {
 
   public async enqueueMessage(payload: QueuePayload): Promise<void> {
     const phone = payload.phone || payload.customerId;
+    // Cap waktu enqueue untuk gerbang umur job jalur memori (caller yang sudah
+    // mengisi enqueuedAt dipertahankan — dipakai payload hasil replay/restore).
+    payload.enqueuedAt ??= Date.now();
     // Phase 4: catat turn terbaru SEBELUM proses, agar turn in-flight tahu ia usang.
     this.markLatestTurn(phone, payload.turnId);
 
@@ -485,6 +537,16 @@ export class QueueService {
     const payload = queue.shift()!;
 
     try {
+      // GERBANG UMUR JOB (jalur memori): payload yang tertunda terlalu lama
+      // (mis. ditahan selama antrean pause berhari-hari) dibuang, bukan
+      // diproses. Blok `finally` tetap membersihkan lock dan melanjutkan
+      // pesan berikutnya.
+      if (isQueueJobStale(payload.enqueuedAt)) {
+        const ageHours = Math.round(((Date.now() - (payload.enqueuedAt as number)) / 3600000) * 10) / 10;
+        console.warn(`[QUEUE SKIP STALE] Pesan memori untuk ${hashPiiPhone(phone)} berumur ${ageHours} jam (batas ${Math.round(resolveQueueJobMaxAgeMs() / 3600000)} jam) — dibuang tanpa diproses.`);
+        return;
+      }
+
       const ctx = await this.resolveFreshContext(payload);
       if (!ctx) {
         this.memoryProcessing.delete(phone);
@@ -518,7 +580,9 @@ export class QueueService {
           console.log(`[QUEUE TURN SKIP] Turn ${payload?.turnId} sudah diproses â€” lewati.`);
           return;
         }
-      } catch {}
+      } catch (claimErr) {
+        logBestEffortError('queue.memory_claim_turn', claimErr, { turnId: payload?.turnId });
+      }
       await contextStorage.run(
         {
           correlationId: payload?.correlationId,
@@ -534,7 +598,9 @@ export class QueueService {
       try {
         const { turnRepository } = await import('../repositories/turn.repository');
         await turnRepository.markStatus({ tenantId: ctx.tenantId || DEFAULT_TENANT_ID, provider: payload?.provider || 'WAHA', inboundMessageId: payload?.inboundMessageId || '', status: 'RESPONSE_READY' });
-      } catch {}
+      } catch (markErr) {
+        logBestEffortError('queue.memory_mark_turn_ready', markErr, { turnId: payload?.turnId });
+      }
     } catch (e: any) {
       console.error(`[QUEUE Memory-Fallback ERROR] Failed processing message for ${phone}:`, e.message);
       const attempts = ((payload as any)._memoryAttempts || 0) + 1;
@@ -563,7 +629,7 @@ export class QueueService {
             message: `[QUEUE DEAD-LETTER] In-memory ${phone} failed after ${attempts} attempts: ${e.message}`,
             metadata: { tenantId: (payload as any).tenantId, phone: hashPiiPhone(phone), error: e.message, attempts },
           });
-        } catch {}
+        } catch (_scErr3) { logBestEffortError('queue.alert_notify', _scErr3); }
       }
     } finally {
       const isRetryPending = (payload as any)._retryPending === true;
@@ -619,7 +685,7 @@ export class QueueService {
     this.pauseTimestamp = Date.now();
 
     for (const queue of this.bullQueues.values()) {
-      await queue.pause().catch(() => {});
+      await queue.pause().catch((_scErr1) => logBestEffortError('queue.best_effort', _scErr1));
     }
 
     const { alertService, AlertType, AlertSeverity } = await import('./alert.service');
@@ -642,7 +708,7 @@ export class QueueService {
     this.pauseTimestamp = null;
 
     for (const queue of this.bullQueues.values()) {
-      await queue.resume().catch(() => {});
+      await queue.resume().catch((_scErr1) => logBestEffortError('queue.best_effort', _scErr1));
     }
 
     // Kuras antrian in-memory yang tertahan selama jeda (WAHA offline fallback).
@@ -688,7 +754,7 @@ export class QueueService {
       await worker.close();
     }
     if (this.redisClient && this.redisClient.status !== 'end') {
-      await this.redisClient.quit().catch(() => {});
+      await this.redisClient.quit().catch(() => { /* safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation */ });
     }
     this.redisEnabled = false;
     console.log('[QUEUE] All BullMQ and Redis connections closed.');

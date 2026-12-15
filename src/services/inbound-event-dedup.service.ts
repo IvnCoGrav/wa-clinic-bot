@@ -1,4 +1,5 @@
 import { distributedKv, DistributedKv } from '../utils/distributed-kv';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Klaim sekali-pakai untuk event inbound NON-PESAN (reaction, ack, dsb).
@@ -43,8 +44,8 @@ class InboundEventDedupService {
           return false;
         }
       }
-    } catch {
-      /* Redis error → lanjut dengan memori (jangan blokir event) */
+    } catch (_scErr2) {
+      logBestEffortError('inbound_event_dedup.kv_isShared', _scErr2);
     }
 
     this.memory.set(key, now + ttlMs);

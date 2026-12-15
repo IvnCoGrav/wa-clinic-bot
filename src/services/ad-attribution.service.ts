@@ -5,6 +5,7 @@ import { capiService, getTenantCapiFormats, maskPhone } from './capi.service';
 import { ctwaTextCatcherService } from './ctwa-text-catcher.service';
 import { escapeRegex } from '../utils/regex-escape';
 import type { AdReferral } from '../integrations/whatsapp/gateway.types';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Ekstrak prefix tag sebelum `[` dari konfigurasi `Tenant.format_visit`
@@ -105,8 +106,8 @@ export async function matchAdClickAndFireContact(
         existingAdClick = await prisma.adClick.findUnique({
           where: { customerId: customer.id },
         });
-      } catch {
-        // Best-effort: bila DB offline atau unit test mock
+      } catch (_scErr3) {
+        logBestEffortError('ad_attribution.adClick_findUnique', _scErr3);
       }
 
       if (existingAdClick) {
@@ -183,8 +184,8 @@ export async function matchAdClickAndFireContact(
         existingAdClick = await prisma.adClick.findUnique({
           where: { customerId: customer.id },
         });
-      } catch {
-        // Best-effort: bila DB offline atau unit test mock
+      } catch (_scErr3) {
+        logBestEffortError('ad_attribution.adClick_findUnique', _scErr3);
       }
 
       if (existingAdClick) {
@@ -204,8 +205,8 @@ export async function matchAdClickAndFireContact(
               ],
             },
           });
-        } catch {
-          // Best-effort
+        } catch (_scErr3) {
+          logBestEffortError('ad_attribution.adClick_findFirst', _scErr3);
         }
 
         if (incomingClick) {
@@ -334,8 +335,8 @@ export async function matchAdClickAndFireContact(
         if (existing) {
           hasExistingAttribution = Boolean(existing.ctwa_clid || existing.utmCampaign);
         }
-      } catch {
-        // Best-effort: DB offline / unit test mock → anggap belum ber-atribusi.
+      } catch (_scErr2) {
+        logBestEffortError('ad_attribution.adClick_findUnique', _scErr2);
       }
 
       try {
@@ -347,8 +348,8 @@ export async function matchAdClickAndFireContact(
           },
         });
         isRepeatCustomer = resCount > 0;
-      } catch {
-        // Best-effort: DB offline / unit test mock
+      } catch (_scErr2) {
+        logBestEffortError('ad_attribution.reservation_count', _scErr2);
       }
     }
 
@@ -371,8 +372,8 @@ export async function matchAdClickAndFireContact(
               existingAdClick = await prisma.adClick.findUnique({
                 where: { customerId: customer.id },
               });
-            } catch {
-              // Best-effort: bila DB offline atau unit test mock
+            } catch (_scErr4) {
+              logBestEffortError('ad_attribution.adClick_findUnique', _scErr4);
             }
 
             let fuzzyClick: any = null;

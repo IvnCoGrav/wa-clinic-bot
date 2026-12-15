@@ -688,14 +688,53 @@ model FollowUp {
   processing_claimed_at DateTime?
   created_at     DateTime       @default(now())
   updated_at     DateTime       @updatedAt
+  /// Jumlah percobaan kirim (pola sama dengan SheetsSyncOutbox.attempts).
+  attempts         Int       @default(0)
+  /// Kapan item ini boleh dicoba lagi. NULL = tidak sedang menunggu retry.
+  next_retry_at    DateTime?
+  /// Kode error teknis terakhir (mis. '130429', 'WAHA_500', 'TIMEOUT').
+  last_error_code  String?
+  /// Kelas error: PROVIDER_DOWN | RATE_LIMIT | RECIPIENT_INVALID | CONTENT_REJECTED | UNKNOWN
+  last_error_class String?
+  last_attempt_at  DateTime?
 
   @@index([tenant_id])
   @@index([reservation_id])
   @@index([status, scheduled_at])
   @@index([tenant_id, status, scheduled_at])
   @@index([tenant_id, customer_id, type, status])
+  @@index([tenant_id, status, next_retry_at])
   @@unique([tenant_id, active_slot_key, type, stage])
   @@map("follow_ups")
+}
+
+/// Status kesehatan pengiriman per tenant+provider. Disimpan di DB (bukan memori)
+/// karena worker bisa berjalan di proses terpisah (SEPARATE_WORKER) / multi-instance.
+model WhatsappProviderHealth {
+  id                    String    @id @default(uuid())
+  tenant_id             String    @default("default-tenant")
+  provider              String                        // 'WAHA' | 'WABA'
+  state                 String    @default("HEALTHY") // HEALTHY | SUSPENDED
+  consecutive_failures  Int       @default(0)
+  suspended_at          DateTime?
+  suspend_reason        String?
+  last_error_code       String?
+  last_error_at         DateTime?
+  /// Kapan probe (half-open) boleh dicoba lagi.
+  probe_allowed_at      DateTime?
+  /// Cooldown aktif (menit) — dinaikkan eksponensial saat probe gagal (anti flapping).
+  cooldown_minutes      Int       @default(30)
+  /// Klaim probe agar dua proses tidak memprobe bersamaan.
+  probe_claimed_at      DateTime?
+  /// Dedupe alert: kapan alert outage terakhir dikirim untuk episode ini.
+  last_alerted_at       DateTime?
+  /// Idempotensi recovery reschedule.
+  last_recovery_at      DateTime?
+  created_at            DateTime  @default(now())
+  updated_at            DateTime  @updatedAt
+
+  @@unique([tenant_id, provider])
+  @@map("whatsapp_provider_health")
 }
 
 model AuditLog {
@@ -860,6 +899,9 @@ model Tenant {
   whatsapp_provider         WhatsappProvider @default(WAHA)
   waha_session_id           String?          @default("default")
   waha_outbound_cutoff      Boolean          @default(false)
+  // Sinkronisasi pin percakapan ke WhatsApp via WAHA App State. Default OFF —
+  // fitur berisiko (mutasi App State); lihat docs/KNOWN_ISSUES.md #387.
+  sync_pin_to_whatsapp      Boolean          @default(false)
   waba_phone_number_id      String?
   waba_business_account_id  String?
   waba_access_token         String?

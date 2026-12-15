@@ -1,4 +1,5 @@
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Resolve tenant dari WAHA session id yang tertera di payload webhook.
@@ -78,7 +79,7 @@ export class WahaTenantService {
         message: `[WAHA TENANT] ${reason}: ${session}.`,
         metadata: { provider: 'WAHA', reason, session },
       });
-    } catch { /* alert best-effort — jangan menggagalkan ingress */ }
+    } catch (_scErr2) { logBestEffortError('waha_tenant.alert_notify', _scErr2); }
   }
 
   /** Reset cache (dipakai unit test). */

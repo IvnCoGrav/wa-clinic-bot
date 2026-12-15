@@ -4,6 +4,7 @@ import { BabyDetail, classifyPatientEntity } from '../utils/reservation-text-par
 import { isGenericCustomerName } from '../utils/name-sanitizer';
 import { extractGestationalWeeksFromRawText } from './maternal-state.service';
 import { TreatmentCategory, ConversationState } from '@prisma/client';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Kanonis nama label lifecycle di DB internal (tabel `Label`, tenant-scoped).
@@ -57,7 +58,7 @@ export class ReservationLifecycleService {
           // Integritas penamaan: kecamatan hidup di kolom kecamatan (dipakai
           // formatter Google Contacts dari DB), DILARANG ditempel ke Customer.name.
           const contactFormattedName = isMale ? `Ayah ${cleanName}`.trim() : `Bunda ${cleanName}`.trim();
-          await customerService.updateCustomerName(customerId, contactFormattedName, tenantId, { source: 'reservation' }).catch(() => {});
+          await customerService.updateCustomerName(customerId, contactFormattedName, tenantId, { source: 'reservation' }).catch((_scErr2) => logBestEffortError('reservation_lifecycle.customer_updateCustomerName', _scErr2));
         }
       }
 
@@ -75,7 +76,7 @@ export class ReservationLifecycleService {
             },
           });
           reservationHasAddressCard = Boolean(existingRes?.customer_address_id);
-        } catch (_) {}
+        } catch (_) { logBestEffortError('reservation_lifecycle.reservation_findUnique', _); }
       }
 
       if (kecamatan || kota || kelurahan || address) {
@@ -128,7 +129,7 @@ export class ReservationLifecycleService {
               await prisma.reservation.update({
                 where: { id: reservationId },
                 data: { customer_address_id: upserted.id },
-              }).catch(() => {});
+              }).catch((_scErr3) => logBestEffortError('reservation_lifecycle.reservation_update', _scErr3));
             }
           } catch (e: any) {
             console.warn('[RESERVATION LIFECYCLE] upsertSavedAddress failed:', e?.message);
@@ -261,7 +262,7 @@ export class ReservationLifecycleService {
                       kota: resolvedKota,
                       text: fullAddressStr,
                     }) || undefined;
-                  } catch {}
+                  } catch (_scErr5) { logBestEffortError('reservation_lifecycle.best_effort', _scErr5); }
                 }
                 const { deliveryService } = await import('./delivery.service');
                 const delivery = await deliveryService.calculateDelivery({ lat: resolvedLat, lng: resolvedLng }, undefined, tenantId);
@@ -313,7 +314,7 @@ export class ReservationLifecycleService {
       try {
         const dbRes = await prisma.reservation.findUnique({ where: { id: reservationId }, select: { treatment_category: true } });
         treatmentCategory = (dbRes as any)?.treatment_category || null;
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('reservation_lifecycle.reservation_findUnique', _scErr3); }
       const childBabies = (babies || []).filter(
         (b) => classifyPatientEntity({ name: (b as any).name, ageText: (b as any).age ?? (b as any).ageText, treatmentCategory: (b as any).treatmentCategory || treatmentCategory }) === 'CHILD'
       );
@@ -510,8 +511,8 @@ export class ReservationLifecycleService {
           priorConfirmedCount = res.is_repeat_order ? 1 : 0;
           resolvedFromReservation = true;
         }
-      } catch {
-        // fallback ke count di bawah
+      } catch (_scErr2) {
+        logBestEffortError('reservation_lifecycle.reservation_findUnique', _scErr2);
       }
     }
 
@@ -618,7 +619,7 @@ export async function upsertReservationForm(params: UpsertReservationFormParams)
       if (breakdown.confident || breakdown.usedExplicitTag) {
         rest.durationMinutes = breakdown.totalMinutes;
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('reservation_lifecycle.best_effort', _scErr2); }
   }
   const { reservationCoreService } = await import('./reservation-core.service');
   // Petakan source lama ke kanal kanonis: admin-outbound & webhook-* → WEBHOOK,
@@ -744,7 +745,7 @@ export async function tryCaptureReservationFormFromRaw(params: TryCaptureReserva
         tenantId,
         customData: { source, treatment: p.treatmentDetail },
       });
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('reservation_lifecycle.best_effort', _scErr2); }
   }
 
   // Notifikasi realtime ke Live Chat Dashboard via SSE liveChatHubService
@@ -756,7 +757,7 @@ export async function tryCaptureReservationFormFromRaw(params: TryCaptureReserva
       try {
         const { conversationService } = await import('./conversation.service');
         conversationId = (await conversationService.getOrCreateConversation(customerId, tenantId))?.id || '';
-      } catch {}
+      } catch (_scErr3) { logBestEffortError('reservation_lifecycle.best_effort', _scErr3); }
     }
     if (conversationId) {
       await liveChatHubService.publish({

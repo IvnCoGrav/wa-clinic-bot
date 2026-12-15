@@ -3,6 +3,8 @@ import { prisma } from '../../db/client';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { auditService } from '../../services/audit.service';
 import { isMultiTenantEnabled, resolveSessionTenantId } from './route-helpers';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Cfg-012: tenant route WAJIB dari sesi/tenant eksplisit — body/query tidak
@@ -41,7 +43,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
           payload: { method: request.method, url: request.url, staffRole },
           ipAddress: request.ip,
         });
-      } catch (_) {}
+      } catch (_) { logBestEffortError('waba.audit_log', _); }
 
       return reply.status(403).send({
         error: 'Forbidden: Insufficient role privileges for WhatsApp provider operations.',
@@ -79,6 +81,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
           wahaSessionId: tenant?.waha_session_id || 'default',
           wahaStatus,
           wahaOutboundCutoff,
+          syncPinToWhatsApp: !!tenant?.sync_pin_to_whatsapp,
           waba: {
             configured: !!(tenant?.waba_phone_number_id && tenant?.waba_access_token),
             phoneNumberId: tenant?.waba_phone_number_id || null,
@@ -90,6 +93,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
         },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.waba');
       return reply.status(500).send({ error: err.message });
     }
   });
@@ -106,6 +110,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
         const data = await whatsappProviderService.getQrForTenant(tenantId);
         return reply.status(200).send({ success: true, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.waba');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -134,6 +139,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.waba');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -162,6 +168,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, data });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.waba');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -178,20 +185,41 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
         const { whatsappProviderService } = await import('../../services/whatsapp-provider.service');
         const data = await whatsappProviderService.disconnectSessionForTenant(tenantId);
 
+        // Gerbang jujur: WAHA yang masih melaporkan session aktif tidak boleh
+        // dibalas sukses. Frontend memakai status ini untuk menampilkan galat.
+        if (data.disconnected === false) {
+          await auditService.logAdminAction({
+            apiKey: (request as any).adminKeyUsed,
+            adminIdentity: (request as any).adminIdentity,
+            tenantId,
+            action: 'WAHA_SESSION_DISCONNECT_FAILED',
+            targetId: data.sessionId,
+            payload: { status: data.status, tenantId, verified: data.verified },
+            ipAddress: request.ip,
+          });
+
+          return reply.status(502).send({
+            success: false,
+            error: data.message,
+            data,
+          });
+        }
+
         await auditService.logAdminAction({
           apiKey: (request as any).adminKeyUsed,
           adminIdentity: (request as any).adminIdentity,
           tenantId,
           action: 'WAHA_SESSION_DISCONNECT',
           targetId: data.sessionId,
-          payload: { status: data.status, tenantId },
+          payload: { status: data.status, tenantId, verified: data.verified },
           ipAddress: request.ip,
         });
 
         return reply
           .status(200)
-          .send({ success: true, data, message: 'Session WAHA berhasil terputus (Disconnected).' });
+          .send({ success: true, data, message: data.message });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.waba');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -237,7 +265,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
             tenantId,
             payload: { wahaOutboundCutoff: newState, event: 'BOT_CUTOFF_CHANGED' },
           });
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('waba.livechat_hub', _scErr4); }
 
         return reply.status(200).send({
           success: true,
@@ -247,6 +275,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
             : 'Koneksi internal outbound ke WAHA berhasil disambungkan kembali (Normal).',
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.waba');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -267,6 +296,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
           waba_business_account_id?: string;
           waba_access_token?: string;
           waba_webhook_verify_token?: string;
+          sync_pin_to_whatsapp?: boolean;
         };
       }>,
       reply: FastifyReply
@@ -280,10 +310,14 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
         waba_business_account_id,
         waba_access_token,
         waba_webhook_verify_token,
+        sync_pin_to_whatsapp,
       } = body;
 
       if (provider && provider !== 'WAHA' && provider !== 'WABA') {
         return reply.status(400).send({ error: 'provider harus "WAHA" atau "WABA"' });
+      }
+      if (sync_pin_to_whatsapp !== undefined && typeof sync_pin_to_whatsapp !== 'boolean') {
+        return reply.status(400).send({ error: 'sync_pin_to_whatsapp harus boolean.' });
       }
 
       try {
@@ -292,6 +326,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
 
         if (provider) data.whatsapp_provider = provider;
         if (waha_session_id) data.waha_session_id = waha_session_id;
+        if (sync_pin_to_whatsapp !== undefined) data.sync_pin_to_whatsapp = sync_pin_to_whatsapp;
         if (waba_phone_number_id !== undefined) data.waba_phone_number_id = waba_phone_number_id || null;
         if (waba_business_account_id !== undefined) data.waba_business_account_id = waba_business_account_id || null;
         if (waba_webhook_verify_token !== undefined) data.waba_webhook_verify_token = waba_webhook_verify_token || null;
@@ -331,6 +366,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
             waha_session_id: tenant.waha_session_id,
             waba_phone_number_id: tenant.waba_phone_number_id,
             waba_configured: !!(tenant.waba_phone_number_id && tenant.waba_access_token),
+            sync_pin_to_whatsapp: !!tenant.sync_pin_to_whatsapp,
             tenantId,
           },
           ipAddress: request.ip,
@@ -339,9 +375,10 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
         return reply.status(200).send({
           success: true,
           message: `WhatsApp provider diubah ke ${tenant.whatsapp_provider}.`,
-          data: { provider: tenant.whatsapp_provider },
+          data: { provider: tenant.whatsapp_provider, syncPinToWhatsApp: !!tenant.sync_pin_to_whatsapp },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.waba');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -357,6 +394,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
       const templates = await wabaTemplateService.getAllTemplateMappings(tenantId);
       return reply.status(200).send({ success: true, data: templates });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.waba');
       return reply.status(500).send({ error: err.message });
     }
   });
@@ -409,6 +447,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
 
         return reply.status(200).send({ success: true, message: 'WABA template mapping berhasil disimpan!' });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.waba');
         return reply.status(500).send({ error: err.message });
       }
     }

@@ -145,7 +145,7 @@ function stripUrlMacros(value: string): string {
       }
       out = parsed.toString();
     } catch {
-      // URL tidak valid: biarkan validateAbsoluteUrl yang memutuskan.
+      // safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O
     }
   }
 
@@ -188,7 +188,7 @@ export function resolveCanonicalLandingUrl(
         return validateAbsoluteUrl(stripUrlMacros(nested));
       }
     }
-  } catch {}
+  } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
 
   const domain = (tenantLandingDomain || '').trim().replace(/\/+$/, '');
 
@@ -211,7 +211,7 @@ export function resolveCanonicalLandingUrl(
             if (parsedDomain.pathname && parsedDomain.pathname !== '/') {
               targetPath = parsedDomain.pathname;
             }
-          } catch {}
+          } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
         }
 
         // Ambil slug dari query parameter bila ada
@@ -231,7 +231,7 @@ export function resolveCanonicalLandingUrl(
         const queryStr = parsed.searchParams.toString();
         return validateAbsoluteUrl(`${targetProtocol}//${targetHost}${targetPath}${queryStr ? `?${queryStr}` : ''}`);
       }
-    } catch {}
+    } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
 
     return validateAbsoluteUrl(url);
   }
@@ -249,7 +249,7 @@ export function resolveCanonicalLandingUrl(
         const qIdx = cleanPath.indexOf('?');
         const query = qIdx !== -1 ? cleanPath.slice(qIdx) : '';
         return validateAbsoluteUrl(`${parsedDomain.origin}${targetPath}${query}`);
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
     }
     return validateAbsoluteUrl(`${cleanDomain}${cleanPath}`);
   }

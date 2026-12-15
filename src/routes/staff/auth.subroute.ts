@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { logRouteError } from '../shared/route-error-logger';
 import { StaffAuthService } from '../../services/staff-auth.service';
 import { SessionStoreUnavailable } from '../../services/admin-session.service';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
@@ -6,6 +7,7 @@ import { isMultiTenantEnabled } from '../admin/route-helpers';
 import { verifyPassword } from '../../utils/bcrypt';
 import { checkAccountLockout, recordAccountFailedAttempt, resetAccountLockout } from '../../services/account-lockout.service';
 import { prisma } from '../../db/client';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 // Rate limiting khusus endpoint staff login (terpisah dari admin)
 const staffLoginAttemptsMap = new Map<string, { count: number; resetAt: number }>();
@@ -96,8 +98,8 @@ export async function staffAuthRoutes(fastify: FastifyInstance) {
             error: `Akun "${staff.name}" adalah Staf Admin (${staff.role}) dan tidak boleh login memakai nomor HP. Gunakan email super admin, atau minta pengelola mengubah peran akun menjadi Terapis.`,
           });
         }
-      } catch {
-        // DB offline / error query — jatuh ke pesan generik di bawah
+      } catch (_scErr3) {
+        logBestEffortError('auth.staff_findFirst', _scErr3);
       }
       return reply.status(401).send({ error: 'Nomor HP atau password salah, atau akun nonaktif.' });
     }
@@ -253,6 +255,7 @@ export async function staffAuthRoutes(fastify: FastifyInstance) {
       }
       return reply.status(200).send({ success: true, data: info });
     } catch (err: any) {
+      logRouteError(request, err, 'staff.auth');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -272,6 +275,7 @@ export async function staffAuthRoutes(fastify: FastifyInstance) {
       const info = await staffNotificationService.regenerateStaffPairingToken(staffId);
       return reply.status(200).send({ success: true, data: info, message: 'Token Telegram staf berhasil diperbarui.' });
     } catch (err: any) {
+      logRouteError(request, err, 'staff.auth');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });

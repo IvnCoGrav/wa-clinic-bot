@@ -4,6 +4,7 @@ import { WabaGatewayDriver, WabaGatewayDriverConfig } from './waba.driver';
 import { wahaClient, WahaClient } from '../waha/client';
 import { prisma } from '../../db/client';
 import { decryptSecret } from '../../utils/encryption';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 const gatewayCache = new Map<string, WhatsAppGateway>();
 const wahaClientCache = new Map<string, WahaClient>();
@@ -106,8 +107,8 @@ export async function getWahaClientForTenant(tenantId: string): Promise<WahaClie
     });
     const own = typeof tenant?.waha_session_id === 'string' ? tenant.waha_session_id.trim() : '';
     if (own) sessionId = own;
-  } catch {
-    // DB offline → fallback env (single-tenant behavior).
+  } catch (_scErr2) {
+    logBestEffortError('factory.best_effort', _scErr2);
   }
 
   if (!sessionId || sessionId === envSession) {

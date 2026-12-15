@@ -3,6 +3,7 @@ import { Direction } from '@prisma/client';
 import { responseCacheService } from './response-cache.service';
 import { getLiveChatHub } from './live-chat-hub.service';
 import { memoryMessages } from './message-memory.store';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Service terspesialisasi untuk transisi status baca (Read / Unread) dan perhitungan batch unread count.
@@ -53,7 +54,7 @@ export class MessageReadStatusService {
     try {
       const { conversationService } = await import('./conversation.service');
       await conversationService.setManualUnread(conversationId, tenantId, false);
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('message_read_status.best_effort', _scErr2); }
 
     // Broadcast ke seluruh dashboard agar badge unread admin padam real-time
     if (dbPersisted) {
@@ -109,7 +110,7 @@ export class MessageReadStatusService {
         });
       }
     } catch (error) {
-      // Memory fallback
+      logBestEffortError('message_read_status.conversation_updateMany', error);
     }
 
     // 2. Update memory store fallback
@@ -124,7 +125,7 @@ export class MessageReadStatusService {
     try {
       const { conversationService } = await import('./conversation.service');
       await conversationService.setManualUnread(conversationId, tenantId, true);
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('message_read_status.best_effort', _scErr2); }
     responseCacheService.invalidatePrefix('livechat:');
   }
 
@@ -241,7 +242,7 @@ export class MessageReadStatusService {
         },
       });
     } catch (error) {
-      // Memory fallback
+      logBestEffortError('message_read_status.message_updateMany', error);
     }
 
     // 2. Update memory store fallback
@@ -261,7 +262,7 @@ export class MessageReadStatusService {
           await conversationService.setManualUnread(c.id, tenantId, false);
         }
       }
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('message_read_status.best_effort', _scErr2); }
 
     responseCacheService.invalidatePrefix('livechat:');
     return updatedCount;

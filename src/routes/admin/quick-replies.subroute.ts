@@ -4,6 +4,7 @@ import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { auditService } from '../../services/audit.service';
 import { resolveSessionTenantId } from './route-helpers';
 import { activeDeliveryTiers } from '../../services/delivery.service';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * Catatan kebijakan: template Quick Reply / Balasan Cepat adalah alat bantu
@@ -198,8 +199,8 @@ export async function buildDefaultQuickRepliesForTenant(tenantId: string): Promi
     const { getDeliveryTiersFromDb } = await import('../../services/delivery.service');
     const dbTiers = await getDeliveryTiersFromDb(tenantId);
     if (Array.isArray(dbTiers) && dbTiers.length > 0) tiers = dbTiers;
-  } catch {
-    // DB offline → file tiers
+  } catch (_scErr2) {
+    logBestEffortError('quick_replies.best_effort', _scErr2);
   }
   const ongkir = buildOngkirQuickReplies(tiers as any);
   const rest = DEFAULT_QUICK_REPLIES.filter((i) => !/^ongkir\d+$/.test(i.shortcut));
@@ -367,7 +368,7 @@ export async function quickRepliesAdminRoutes(fastify: FastifyInstance) {
             select: { settings: true },
           });
           alreadySeeded = Boolean((tenant?.settings as any)?.quickRepliesSeeded);
-        } catch {}
+        } catch (_scErr4) { logBestEffortError('quick_replies.best_effort', _scErr4); }
 
         if (!alreadySeeded) {
           const seedItems = await buildDefaultQuickRepliesForTenant(tenantId);
@@ -396,7 +397,7 @@ export async function quickRepliesAdminRoutes(fastify: FastifyInstance) {
               where: { id: tenantId },
               data: { settings: { ...prevSettings, quickRepliesSeeded: true } },
             });
-          } catch {}
+          } catch (_scErr4) { logBestEffortError('quick_replies.best_effort', _scErr4); }
 
           rows = await (prisma as any).quickReply.findMany({
             where: { tenant_id: tenantId },
@@ -410,7 +411,7 @@ export async function quickRepliesAdminRoutes(fastify: FastifyInstance) {
       try {
         const { StaffReservationService } = await import('../../services/staff-reservation.service');
         paymentInfo = await StaffReservationService.getPaymentInfo(tenantId);
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('quick_replies.best_effort', _scErr4); }
 
       const resolved = await Promise.all(rows.map((r: any) => resolveQuickReplyMedia(r, tenantId, paymentInfo)));
       return reply.status(200).send({ success: true, data: resolved });
@@ -424,7 +425,7 @@ export async function quickRepliesAdminRoutes(fastify: FastifyInstance) {
       try {
         const { StaffReservationService } = await import('../../services/staff-reservation.service');
         paymentInfo = await StaffReservationService.getPaymentInfo(tenantId);
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('quick_replies.best_effort', _scErr4); }
 
       const resolvedList = await Promise.all(list.map((r: any) => resolveQuickReplyMedia(r, tenantId, paymentInfo)));
       return reply.status(200).send({ success: true, data: resolvedList, note: 'Fallback in-memory mode' });
@@ -785,7 +786,7 @@ export async function quickRepliesAdminRoutes(fastify: FastifyInstance) {
       try {
         const { StaffReservationService } = await import('../../services/staff-reservation.service');
         paymentInfo = await StaffReservationService.getPaymentInfo(tenantId);
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('quick_replies.best_effort', _scErr4); }
       const resolved = await Promise.all(rows.map((r: any) => resolveQuickReplyMedia(r, tenantId, paymentInfo)));
       return reply.status(200).send({ success: true, data: resolved });
     } catch (err: any) {
@@ -800,7 +801,7 @@ export async function quickRepliesAdminRoutes(fastify: FastifyInstance) {
       try {
         const { StaffReservationService } = await import('../../services/staff-reservation.service');
         paymentInfo = await StaffReservationService.getPaymentInfo(tenantId);
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('quick_replies.best_effort', _scErr4); }
       const resolvedList = await Promise.all(list.map((r: any) => resolveQuickReplyMedia(r, tenantId, paymentInfo)));
       return reply.status(200).send({ success: true, data: resolvedList, note: 'Fallback in-memory mode' });
     }

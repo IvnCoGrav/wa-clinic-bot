@@ -46,6 +46,8 @@ import {
   MapPin,
   ChevronRight,
   Coffee,
+  Pause,
+  Play,
 } from 'lucide-react';
 import { formatWib, formatWibClock } from '../../utils/dateWib';
 
@@ -72,7 +74,7 @@ export const FollowUpQueue: React.FC = () => {
 
   // Confirmation Modal
   const [confirmAction, setConfirmAction] = useState<{
-    type: 'cancel' | 'send' | 'bulk-cancel' | 'queue' | 'bulk-queue' | 'reschedule-overdue';
+    type: 'cancel' | 'send' | 'bulk-cancel' | 'queue' | 'bulk-queue' | 'reschedule-overdue' | 'pause' | 'resume';
     id?: string;
   } | null>(null);
 
@@ -89,6 +91,32 @@ export const FollowUpQueue: React.FC = () => {
       setIsHolidayActive(res?.data?.state?.status === 'active');
     } catch {}
   }, []);
+
+  // Status jeda manual & kesehatan provider (Phase 7 — delivery control)
+  const [deliveryControl, setDeliveryControl] = useState<{
+    pause: { paused: boolean; reason: string | null; pausedAt: string | null; pausedBy: string | null };
+    providerHealth: { WAHA: any; WABA: any };
+    backlogCount: number;
+    maxPerDay: number;
+    etaDays: number;
+  } | null>(null);
+
+  const checkDeliveryControl = useCallback(async () => {
+    try {
+      const res = await apiRequest('follow-ups/delivery-control');
+      setDeliveryControl(res?.data ?? null);
+    } catch {
+      // safe-catch-ok: status delivery-control bersifat indikatif; kegagalan
+      // fetch tidak boleh mengganggu daftar follow-up, UI memakai nilai terakhir.
+    }
+  }, []);
+
+  const isFollowUpPaused = deliveryControl?.pause?.paused === true;
+  // Entri provider SUSPENDED beserta namanya untuk banner outage.
+  const suspendedProviders = [
+    { name: 'WAHA', health: deliveryControl?.providerHealth?.WAHA },
+    { name: 'WABA', health: deliveryControl?.providerHealth?.WABA },
+  ].filter((entry: any) => entry.health?.state === 'SUSPENDED');
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -171,6 +199,7 @@ export const FollowUpQueue: React.FC = () => {
   const loadFollowUps = useCallback(async () => {
     setLoading(true);
     checkHolidayStatus();
+    checkDeliveryControl();
     try {
       const params = new URLSearchParams();
       if (statusFilter) params.append('status', statusFilter);
@@ -323,6 +352,24 @@ export const FollowUpQueue: React.FC = () => {
       loadFollowUps();
     } catch (err: any) {
       setToastMsg({ type: 'error', text: `Gagal membatalkan antrian: ${err.message}` });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Jeda/aktifkan kembali pengiriman follow-up (alasan wajib saat pause)
+  const handleTogglePause = async (paused: boolean, reason?: string) => {
+    setActionLoading(paused ? 'pause' : 'resume');
+    try {
+      await apiRequest('follow-ups/delivery-control', {
+        method: 'PATCH',
+        body: JSON.stringify({ paused, reason: paused ? reason : undefined }),
+      });
+      setToastMsg({ type: 'success', text: paused ? 'Pengiriman follow-up dijeda.' : 'Pengiriman follow-up diaktifkan kembali.' });
+      await checkDeliveryControl();
+      await loadFollowUps();
+    } catch (err: any) {
+      setToastMsg({ type: 'error', text: err?.message || 'Gagal mengubah status jeda follow-up.' });
     } finally {
       setActionLoading(null);
     }
@@ -651,6 +698,20 @@ export const FollowUpQueue: React.FC = () => {
           </button>
 
           <button
+            onClick={() => setConfirmAction({ type: isFollowUpPaused ? 'resume' : 'pause' })}
+            disabled={actionLoading !== null}
+            className={`px-3.5 py-2 rounded-xl transition shadow-xs flex items-center space-x-1.5 text-xs font-bold active:scale-95 ${
+              isFollowUpPaused
+                ? 'bg-danger hover:bg-danger-hover text-on-solid ring-2 ring-danger-line/60'
+                : 'bg-surface hover:bg-fill-1 border border-divider text-ink'
+            }`}
+            title={isFollowUpPaused ? 'Pengiriman follow-up dijeda manual' : 'Jeda pengiriman follow-up (mis. provider WhatsApp gangguan)'}
+          >
+            {isFollowUpPaused ? <Play size={14} className="text-on-solid" /> : <Pause size={14} className="text-ink-3" />}
+            <span>{isFollowUpPaused ? 'Follow-Up: DIJEDA' : 'Jeda Follow-Up'}</span>
+          </button>
+
+          <button
             onClick={() => setConfirmAction({ type: 'reschedule-overdue' })}
             disabled={actionLoading !== null || isHolidayActive}
             className="px-3.5 py-2 bg-warning hover:bg-warning-hover active:scale-95 text-on-solid rounded-xl transition shadow-xs flex items-center space-x-1.5 text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
@@ -681,6 +742,29 @@ export const FollowUpQueue: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Banner status delivery control: jeda manual / outage provider */}
+      {isFollowUpPaused && (
+        <div className="bg-danger-soft border border-danger-line rounded-2xl p-3.5 text-xs text-danger">
+          <p className="font-bold">
+            ⏸️ Pengiriman follow-up dijeda manual{deliveryControl?.pause?.reason ? `: ${deliveryControl.pause.reason}` : ''}.{' '}
+            {deliveryControl?.backlogCount ?? 0} item tertahan, perkiraan selesai {deliveryControl?.etaDays ?? 0} hari setelah diaktifkan kembali.
+          </p>
+        </div>
+      )}
+      {suspendedProviders.length > 0 && suspendedProviders.map((entry: any) => {
+        const since = entry.health?.suspendedAt
+          ? `${formatDateTime(String(entry.health.suspendedAt)).date} ${formatDateTime(String(entry.health.suspendedAt)).time}`
+          : '-';
+        return (
+          <div key={`suspended-${entry.name}`} className="bg-warning-soft border border-warning-line rounded-2xl p-3.5 text-xs text-warning">
+            <p className="font-bold">
+              ⚠️ Pengiriman ditahan otomatis: provider {entry.name} tidak merespons sejak {since}.{' '}
+              {deliveryControl?.backlogCount ?? 0} item tertahan, perkiraan selesai {deliveryControl?.etaDays ?? 0} hari setelah pulih. Sistem mencoba memulihkan otomatis.
+            </p>
+          </div>
+        );
+      })}
 
       {/* Safety Policy Notice */}
       <div className="bg-accent-soft border border-divider rounded-2xl p-3.5 flex items-start space-x-3 text-xs text-accent">
@@ -1232,6 +1316,10 @@ export const FollowUpQueue: React.FC = () => {
               ? 'Batalkan Follow-Up?'
               : confirmAction.type === 'queue'
               ? 'Jadwalkan Follow-Up?'
+              : confirmAction.type === 'pause'
+              ? 'Jeda Pengiriman Follow-Up?'
+              : confirmAction.type === 'resume'
+              ? 'Aktifkan Kembali Pengiriman Follow-Up?'
               : 'Setujui & Kirim Sekarang?'
           }
         >
@@ -1246,24 +1334,31 @@ export const FollowUpQueue: React.FC = () => {
                   ? 'Follow-up ini akan dibatalkan dan tidak akan dikirim ke customer.'
                   : confirmAction.type === 'queue'
                   ? 'Follow-up ini akan dimasukkan ke antrian (QUEUED) dan dikirim otomatis sesuai tanggal & jam yang sudah disetup.'
+                  : confirmAction.type === 'pause'
+                  ? 'Seluruh pengiriman follow-up akan ditahan. Antrean TIDAK dibatalkan dan tidak ada pesan yang dikirim selama dijeda.'
+                  : confirmAction.type === 'resume'
+                  ? 'Pengiriman follow-up akan dilanjutkan sesuai jadwal antrean.'
                   : 'Pesan follow-up akan langsung dikirim sekarang ke nomor WhatsApp customer.'}
               </p>
 
-              {(confirmAction.type === 'cancel' || confirmAction.type === 'bulk-cancel') && (
+              {(confirmAction.type === 'cancel' || confirmAction.type === 'bulk-cancel' || confirmAction.type === 'pause') && (
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-ink flex items-center gap-1.5">
                     <FileText size={12} className="text-accent" />
-                    <span>Alasan Pembatalan (opsional)</span>
+                    <span>{confirmAction.type === 'pause' ? 'Alasan Penjedaan (wajib)' : 'Alasan Pembatalan (opsional)'}</span>
                   </label>
                   <textarea
                     rows={2}
                     value={confirmReason}
                     onChange={(e) => setConfirmReason(e.target.value)}
-                    placeholder="Misal: Customer minta ditunda, nomor salah, dsb."
+                    maxLength={confirmAction.type === 'pause' ? 200 : undefined}
+                    placeholder={confirmAction.type === 'pause' ? 'Misal: provider WhatsApp gangguan, dsb.' : 'Misal: Customer minta ditunda, nomor salah, dsb.'}
                     className="w-full p-2.5 bg-surface border border-divider hover:border-accent focus:border-accent rounded-xl text-xs text-ink focus:outline-none shadow-xs transition resize-none"
                   />
                   <p className="text-[10px] text-ink-3 leading-tight">
-                    Jika dikosongkan, sistem memakai alasan default (pembatalan manual oleh Admin).
+                    {confirmAction.type === 'pause'
+                      ? 'Alasan wajib diisi (maksimal 200 karakter) dan tercatat di audit.'
+                      : 'Jika dikosongkan, sistem memakai alasan default (pembatalan manual oleh Admin).'}
                   </p>
                 </div>
               )}
@@ -1287,12 +1382,14 @@ export const FollowUpQueue: React.FC = () => {
                     else if (type === 'cancel' && id) handleCancel(id, reason);
                     else if (type === 'queue' && id) handleQueue(id);
                     else if (type === 'send' && id) handleSendNow(id);
+                    else if (type === 'pause') handleTogglePause(true, reason);
+                    else if (type === 'resume') handleTogglePause(false);
                   }}
-                  disabled={actionLoading !== null}
-                  className={`px-4 py-2 text-white rounded-xl text-xs font-bold transition shadow-xs active:scale-95 ${
+                  disabled={actionLoading !== null || (confirmAction.type === 'pause' && !confirmReason.trim())}
+                  className={`px-4 py-2 text-white rounded-xl text-xs font-bold transition shadow-xs active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
                     confirmAction.type === 'reschedule-overdue'
                       ? 'bg-warning hover:bg-warning-hover'
-                      : confirmAction.type === 'cancel' || confirmAction.type === 'bulk-cancel'
+                      : confirmAction.type === 'cancel' || confirmAction.type === 'bulk-cancel' || confirmAction.type === 'pause'
                       ? 'bg-danger hover:bg-danger-hover'
                       : confirmAction.type === 'bulk-queue' || confirmAction.type === 'queue'
                       ? 'bg-info hover:bg-info-hover'
@@ -1311,6 +1408,10 @@ export const FollowUpQueue: React.FC = () => {
                     ? 'Ya, Batalkan'
                     : confirmAction.type === 'queue'
                     ? 'Ya, Jadwalkan'
+                    : confirmAction.type === 'pause'
+                    ? 'Ya, Jeda'
+                    : confirmAction.type === 'resume'
+                    ? 'Ya, Aktifkan Kembali'
                     : 'Ya, Kirim'}
                 </button>
               </div>

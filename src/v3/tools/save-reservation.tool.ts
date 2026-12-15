@@ -7,6 +7,7 @@ import { treatmentCatalogService } from '../../services/treatment-catalog.servic
 import { evaluateReservationEligibility } from '../../services/clinical-eligibility.service';
 import { isValidChildName } from '../../utils/name-sanitizer';
 import { GoalTracker } from '../state/goal-tracker';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /** C.1 (audit #199): true bila alamat memuat detail presisi (bukan sekadar kota luas). */
 function hasPreciseLocationDetail(address: string): boolean {
@@ -281,7 +282,7 @@ export function resolveTreatmentCategory(
         || catalog.find((s) => s.name.toLowerCase().includes(q) || q.includes(s.name.toLowerCase()));
       if (hit?.category) matchedCategories.add(hit.category);
     }
-  } catch (_) {}
+  } catch (_) { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
   const hasMomCat = matchedCategories.has('MOMS') || [...matchedCategories].some((c) => c.includes('MOMS'));
   const hasBabyCat = matchedCategories.has('BABY');
   const hasKidsCat = matchedCategories.has('KIDS');
@@ -320,7 +321,7 @@ export function calcBookedSubtotal(
         subtotalNormal += hit.originalPrice;
       }
     }
-  } catch (_) {}
+  } catch (_) { /* safe-catch-ok: pure in-memory parse/matching fallback */ }
   return { subtotalPromo, subtotalNormal, matched };
 }
 
@@ -393,7 +394,7 @@ export async function executeSaveReservation(input: SaveReservationInput): Promi
             || [loc?.kelurahan, loc?.kecamatan, loc?.kota].filter(Boolean).join(', ')
             || '';
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('save_reservation.goal_tracker', _); }
     }
     // C.1: lokasi presisi bila ada kelurahan/kecamatan/kota terstruktur di sesi.
     const structuredPrecise = Boolean(
@@ -442,7 +443,7 @@ export async function executeSaveReservation(input: SaveReservationInput): Promi
           messageContent: `Percakapan ${conversationId} mencoba booking dengan lokasi hanya "${effectiveAddress}" (belum ada kelurahan/kecamatan presisi). Mohon follow-up.`,
           metadata: { conversationId, address: effectiveAddress },
         });
-      } catch { /* notifikasi best-effort — jangan menggagalkan arah balasan */ }
+      } catch (_scErr3) { logBestEffortError('save_reservation.best_effort', _scErr3); }
       return {
         success: false,
         committed: false,

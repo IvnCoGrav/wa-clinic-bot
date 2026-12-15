@@ -1,9 +1,12 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { prisma } from '../db/client';
+import { runWithTrackingCodeRetryContext } from '../db/prisma-log-bridge';
+import { incrementLogMetric } from '../utils/log-sink';
 import { safeCompare } from '../utils/auth';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import crypto from 'crypto';
 import { trustLandingUrlForCapi } from '../utils/landing-url';
+import { logBestEffortError } from '../utils/safe-catch';
 
 // In-Memory map untuk melacak hasil tracking klik saat database offline (Unit Test / Dev fallback)
 export const memoryAdClicks = new Map<string, any>();
@@ -59,7 +62,7 @@ async function getLandingHostIndex(): Promise<{
           byHost.set(h, t.id);
           domainById.set(String(t.id), d);
         }
-      } catch {}
+      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
     }
     cachedLandingHosts = { at: now, hosts, byHost, domainById };
   }
@@ -252,20 +255,27 @@ export async function generateTrackingCode(
   },
   db: typeof prisma = prisma
 ): Promise<{ trackingCode: string; record: any }> {
+  let totalRetries = 0;
   for (const length of RETRY_LENGTHS) {
     for (let attempt = 0; attempt < MAX_ATTEMPTS_PER_LENGTH; attempt++) {
       const trackingCode = _randomCode(length);
       try {
-        const record = await db.adClick.create({
-          data: {
-            trackingCode,
-            ...data,
-            expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-          },
-        });
+        const record = await runWithTrackingCodeRetryContext(() =>
+          db.adClick.create({
+            data: {
+              trackingCode,
+              ...data,
+              expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            },
+          })
+        );
+        if (totalRetries > 0 || length > RETRY_LENGTHS[0]) {
+          console.info(`[TRACKING] retry=${totalRetries} resolvedLen=${length} tenant=${data.tenant_id}`);
+        }
         return { trackingCode, record };
       } catch (error: any) {
         if (error?.code === 'P2002') {
+          totalRetries += 1;
           // Unique constraint violation → coba kode lain di panjang yang sama
           continue;
         }
@@ -275,7 +285,22 @@ export async function generateTrackingCode(
     }
     // 5 percobaan gagal di length ini → eskalasi ke length berikutnya
   }
-  throw new Error(`[Tracking] Keyspace exhausted: semua ${RETRY_LENGTHS.join('/')} karakter collision setelah ${MAX_ATTEMPTS_PER_LENGTH} percobaan masing-masing.`);
+  const exhaustedMsg = `[Tracking] Keyspace exhausted: semua ${RETRY_LENGTHS.join('/')} karakter collision setelah ${MAX_ATTEMPTS_PER_LENGTH} percobaan masing-masing.`;
+  console.error(exhaustedMsg, { tenantId: data.tenant_id, totalRetries });
+  import('../services/alert.service')
+    .then(({ alertService, AlertType, AlertSeverity }) =>
+      alertService.notifyAlert({
+        type: AlertType.AD_FUNNEL_ANOMALY,
+        severity: AlertSeverity.CRITICAL,
+        tenantId: data.tenant_id,
+        message: exhaustedMsg,
+        metadata: { totalRetries },
+      })
+    )
+    .catch(() => {
+      // safe-catch-ok: alert service best-effort saat keyspace exhausted
+    });
+  throw new Error(exhaustedMsg);
 }
 export async function trackingRoutes(fastify: FastifyInstance) {
   /**
@@ -400,7 +425,9 @@ export async function trackingRoutes(fastify: FastifyInstance) {
           return reply.status(503).send({ error: 'Service temporarily unavailable: tracking code keyspace exhausted.' });
         }
 
-        // DB offline → fallback ke in-memory
+        // DB offline → fallback ke in-memory (wajib dicatat + naikkan counter)
+        incrementLogMetric('trackingFallback');
+        console.error('[TRACKING FALLBACK]', error?.message || error);
         const trackingCode = _randomCode(12);
         const clickRecord = {
           id: `cuid_${Date.now()}_${Math.random().toString(36).substring(7)}`,
@@ -527,8 +554,8 @@ export async function trackingRoutes(fastify: FastifyInstance) {
             customData: {
               traffic_source: viewData.fbclid ? 'paid' : 'organic',
             },
-          }).catch(() => {});
-        } catch (_) {}
+          }).catch((_scErr3) => logBestEffortError('tracking.capi', _scErr3));
+        } catch (_) { logBestEffortError('tracking.capi', _); }
       }
 
       return reply.status(200).send({ success: true });

@@ -11,6 +11,7 @@ import { staffOwnershipService } from './staff-ownership.service';
 import type { LiveChatConversationItem, AdminReplyResult } from './live-chat.types';
 import { serializeLiveChatConversation } from './live-chat.serializer';
 import { isValidReplyToForProvider } from '../utils/whatsapp-message-id';
+import { logBestEffortError } from '../utils/safe-catch';
 
 /**
  * Kontrak DTO LiveChat dipindah ke `live-chat.types.ts`; re-export menjaga
@@ -177,7 +178,7 @@ export class LiveChatService {
             });
           }
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('live_chat.message_findMany', _); }
     }
 
     // Batch fetch unread counts
@@ -241,7 +242,7 @@ export class LiveChatService {
           },
         });
         if (hydrated) cust = hydrated;
-      } catch {}
+      } catch (_scErr2) { logBestEffortError('live_chat.customer_findUnique', _scErr2); }
     }
     const lastMessages = await messageService.getRecentMessages(conversationId, 3, tenantId);
     const unreadMap = await messageService.getUnreadCountsBatch([conversationId], tenantId);
@@ -474,10 +475,10 @@ export class LiveChatService {
               isSharelocSend,
               isDispatchMediaSend,
             },
-          }).catch(() => {});
+          }).catch((_scErr2) => logBestEffortError('live_chat.audit_log', _scErr2));
         }
       }
-    } catch (_) {}
+    } catch (_) { logBestEffortError('live_chat.reservation_findFirst', _); }
 
     const gateway = await resolveGatewayForTenant(tenantId);
 
@@ -607,7 +608,7 @@ export class LiveChatService {
 
     // Tandai pesan terbaca (sendSeen / centang biru) saat admin mengirim balasan
     if (typeof gateway.markAsRead === 'function') {
-      await gateway.markAsRead(customer.phone).catch(() => {});
+      await gateway.markAsRead(customer.phone).catch((_scErr1) => logBestEffortError('live_chat.wa_markAsRead', _scErr1));
     }
 
     // Smart Caption Splitter: WhatsApp membatasi caption gambar maks 1024 karakter
@@ -740,7 +741,7 @@ export class LiveChatService {
     try {
       await messageService.markConversationMessagesAsRead(conversationId, tenantId);
       await conversationService.setManualUnread(conversationId, tenantId, false);
-    } catch (_) {}
+    } catch (_) { logBestEffortError('live_chat.best_effort', _); }
 
     // Pulse alert (Fase 4): PADAMKAN status frustrasi HANYA bila balasan nyata
     // (sender_type=ADMIN) benar-benar terkirim ke WhatsApp. Catatan internal /notes
@@ -766,15 +767,15 @@ export class LiveChatService {
             tenantId,
             payload: buildConversationUpdatedPayload(cleared),
           });
-        } catch (_) {}
-      } catch (_) {}
+        } catch (_) { logBestEffortError('live_chat.livechat_hub', _); }
+      } catch (_) { logBestEffortError('live_chat.conversation_updateMany', _); }
     }
 
     // Background enrichment jika pesan admin mengandung jarak / ongkir / info lokasi
     try {
       const { humanBackgroundEnrichmentService } = await import('./human-background-enrichment.service');
       humanBackgroundEnrichmentService.enrichFromAdminOutboundAsync(content, customer.id, tenantId);
-    } catch (_) {}
+    } catch (_) { logBestEffortError('live_chat.best_effort', _); }
 
     // Auto-capture reservasi & alamat jika pesan admin adalah rincian invoice/reservasi
     try {
@@ -808,7 +809,7 @@ export class LiveChatService {
               address: parsed.address.trim(),
               kecamatan: parsed.kec?.trim() || undefined,
               kota: parsed.kota?.trim() || undefined,
-            }, tenantId).catch(() => {});
+            }, tenantId).catch((_scErr2) => logBestEffortError('live_chat.customer_updateCustomer', _scErr2));
           }
         }
       }

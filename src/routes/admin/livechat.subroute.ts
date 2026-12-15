@@ -13,6 +13,9 @@ import { ConversationState } from '@prisma/client';
 import { encodeMessageCursor } from '../../utils/message-cursor';
 import { resolveSessionTenantId } from './route-helpers';
 import { registerLiveChatEventsRoute } from './livechat-events.route';
+import { registerLiveChatPinRoutes } from './livechat-pin.route';
+import { logRouteError } from '../shared/route-error-logger';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 /**
  * AUDIT FASE 2 (T-01): verifikasi kebenaran status baca SEBELUM menyiarkan
@@ -181,6 +184,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           .status(200)
           .send(payload);
       } catch (err: any) {
+        logRouteError(request, err, 'admin.livechat');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -209,6 +213,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         .status(200)
         .send({ success: true, count });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat.unread-count');
       return reply.status(500).send({ success: false, error: err.message || 'Gagal menghitung unread count' });
     }
   });
@@ -224,6 +229,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
       const alerts = await staffDepartureWatchdogService.listTodayDelayAlerts(tenantId);
       return reply.status(200).send({ success: true, data: alerts });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat.delay-alerts');
       return reply.status(500).send({
         success: false,
         error: `Gagal memuat delay alerts: ${err?.message || err}`,
@@ -400,6 +406,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         }
         return reply.status(200).send({ success: true, data: item });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.livechat');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -437,9 +444,10 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
             tenantId,
             payload: { conversationId: id, sharelocRequestedAt: nowIso },
           })
-          .catch(() => {});
+          .catch((_scErr3) => logBestEffortError('livechat.livechat_hub', _scErr3));
         return reply.status(200).send({ success: true, data: { sharelocRequestedAt: nowIso } });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.livechat');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -489,6 +497,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           pinnedMessage: pinnedMessage || null,
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.livechat');
         return reply.status(500).send({ success: false, error: err.message });
       }
     }
@@ -642,7 +651,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           const wahaClient = await getWahaClientForTenant(tenantId);
           await wahaClient.startTyping(phone).catch((err: any) => console.warn('[TYPING ERROR] startTyping failed:', err.message));
         } else if (typeof gateway.sendTypingIndicator === 'function') {
-          await gateway.sendTypingIndicator(phone, undefined, 4000).catch(() => {});
+          await gateway.sendTypingIndicator(phone, undefined, 4000).catch((_scErr3) => logBestEffortError('livechat.wa_sendTypingIndicator', _scErr3));
         }
       } else {
         // Hentikan status typing
@@ -897,6 +906,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         data: pinnedMessage,
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat');
       return reply.status(500).send({ success: false, error: err.message });
     }
   };
@@ -995,7 +1005,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           tenantId,
           payload: buildConversationUpdatedPayload(updated),
         })
-        .catch(() => {});
+        .catch((_scErr3) => logBestEffortError('livechat.livechat_hub', _scErr3));
 
       return reply.status(200).send({
         success: true,
@@ -1123,7 +1133,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           tenantId,
           payload: buildConversationUpdatedPayload(updated),
         })
-        .catch(() => {});
+        .catch((_scErr3) => logBestEffortError('livechat.livechat_hub', _scErr3));
 
       return reply.status(200).send({
         success: true,
@@ -1131,6 +1141,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         data: updated,
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat.takeover');
       return reply.status(500).send({ success: false, error: err.message || 'Gagal mengambil alih percakapan.' });
     }
   };
@@ -1171,6 +1182,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.livechat.refresh-avatar');
         return reply.status(500).send({ success: false, error: err.message || 'Gagal merefresh foto profil' });
       }
     }
@@ -1203,6 +1215,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           data: { draftText },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.livechat.ai-draft');
         return reply.status(500).send({ success: false, error: err.message || 'Gagal menggenerasi draf balasan AI' });
       }
     }
@@ -1238,7 +1251,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
             allRead: true,
           },
         });
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('livechat.livechat_hub', _scErr4); }
 
       return reply.status(200).send({
         success: true,
@@ -1246,6 +1259,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         message: 'Semua percakapan berhasil ditandai telah dibaca.',
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat.mark-all-read');
       return reply.status(500).send({ success: false, error: err.message || 'Gagal menandai semua telah dibaca' });
     }
   });
@@ -1288,10 +1302,11 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
             ...(conv ? buildConversationUpdatedPayload(conv) : {}),
           },
         });
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('livechat.livechat_hub', _scErr4); }
 
       return reply.status(200).send({ success: true, message: 'Percakapan ditandai telah dibaca.' });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat.mark-read');
       return reply.status(500).send({ success: false, error: err.message || 'Gagal menandai telah dibaca' });
     }
   };
@@ -1337,10 +1352,11 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
             ...(conv ? buildConversationUpdatedPayload(conv) : {}),
           },
         });
-      } catch {}
+      } catch (_scErr4) { logBestEffortError('livechat.livechat_hub', _scErr4); }
 
       return reply.status(200).send({ success: true, message: 'Percakapan ditandai belum dibaca.' });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat.mark-unread');
       return reply.status(500).send({ success: false, error: err.message || 'Gagal menandai belum dibaca' });
     }
   };
@@ -1348,49 +1364,8 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
   fastify.patch('/api/admin/live-chat/conversations/:id/unread', markConversationUnreadHandler);
   fastify.patch('/api/admin/conversations/:id/unread', markConversationUnreadHandler);
 
-  /**
-   * PATCH /api/admin/live-chat/conversations/:id/pin
-   * Alias backward-compat: PATCH /api/admin/conversations/:id/pin
-   * Menyematkan / melepas sematan percakapan (Pin/Unpin).
-   */
-  const togglePinConversationHandler = async (
-    request: FastifyRequest<{
-      Params: { id: string };
-      Body: { isPinned?: boolean };
-    }>,
-    reply: FastifyReply
-  ) => {
-    const { id } = request.params;
-    const { isPinned } = request.body || {};
-    const tenantId = resolveSessionTenantId(request);
-    try {
-      const updated = await conversationService.togglePinConversation(id, tenantId, isPinned);
-      if (!updated) {
-        return reply.status(404).send({ success: false, error: 'Percakapan tidak ditemukan.' });
-      }
-
-      // Broadcast update via LiveChatHub
-      try {
-        const hub = getLiveChatHub();
-        await hub.publish({
-          type: 'conversation.updated',
-          tenantId,
-          payload: buildConversationUpdatedPayload(updated),
-        });
-      } catch {}
-
-      return reply.status(200).send({
-        success: true,
-        isPinned: updated.is_pinned,
-        message: updated.is_pinned ? 'Percakapan berhasil disematkan.' : 'Sematan percakapan dilepas.',
-      });
-    } catch (err: any) {
-      return reply.status(500).send({ success: false, error: err.message || 'Gagal mengubah status sematan' });
-    }
-  };
-
-  fastify.patch('/api/admin/live-chat/conversations/:id/pin', togglePinConversationHandler);
-  fastify.patch('/api/admin/conversations/:id/pin', togglePinConversationHandler);
+  // Pin/Unpin percakapan — dipisah ke `livechat-pin.route.ts` (batas 1500 baris).
+  registerLiveChatPinRoutes(fastify);
 
   /**
    * PATCH /api/admin/live-chat/conversations/:id/dismiss-frustration
@@ -1413,6 +1388,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           message: 'Peringatan SLA berhasil dipadamkan.',
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.livechat.ack-sla');
         return reply.status(500).send({ success: false, error: err.message || 'Gagal memadamkan peringatan SLA' });
       }
     }

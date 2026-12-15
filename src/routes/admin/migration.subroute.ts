@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { logRouteError } from '../shared/route-error-logger';
 import { auditService } from '../../services/audit.service';
 import { knowledgeBaseService } from '../../services/knowledge.service';
 import { migrationService } from '../../services/migration.service';
@@ -15,6 +16,7 @@ import {
   updateLegacyStagingStatus,
 } from '../../services/migration-staging.service';
 import { resolveSessionTenantId } from './route-helpers';
+import { logBestEffortError } from '../../utils/safe-catch';
 
 export async function migrationAdminRoutes(fastify: FastifyInstance) {
   /**
@@ -180,6 +182,7 @@ export async function migrationAdminRoutes(fastify: FastifyInstance) {
         message: `Berhasil menyetujui ${approvedCount} kontak yang memiliki form reservasi pembelian.`,
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.migration');
       return reply.status(500).send({ success: false, error: err.message });
     }
   });
@@ -273,6 +276,7 @@ export async function migrationAdminRoutes(fastify: FastifyInstance) {
           .status(200)
           .send({ success: true, message: `Status legacy staging berhasil diperbarui menjadi ${status}.`, data: item });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.migration');
         return reply.status(500).send({ error: err.message });
       }
     }
@@ -519,14 +523,14 @@ export async function migrationAdminRoutes(fastify: FastifyInstance) {
               'Database percakapan lokal masih kosong. Silakan jalankan "Sync Riwayat WhatsApp" di menu Live Chat Monitor terlebih dahulu.',
           });
         }
-      } catch (_) {}
+      } catch (_) { logBestEffortError('migration.best_effort', _); }
 
       const { LegacyHarvestingService } = await import('../../services/legacy-harvesting.service');
 
       if (clearPreviousPending) {
         try {
           await clearPendingFaqStaging(resolveSessionTenantId(request));
-        } catch (e: any) {}
+        } catch (e: any) { logBestEffortError('migration.best_effort', e); }
       }
 
       LegacyHarvestingService.runHarvestingJob(resolveSessionTenantId(request), { maxChats, maxMessagesPerChat }).catch((err) =>
@@ -555,6 +559,7 @@ export async function migrationAdminRoutes(fastify: FastifyInstance) {
         data: { medicalCleared, generalCleared },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.migration');
       return reply.status(500).send({ error: err.message });
     }
   });
@@ -572,6 +577,7 @@ export async function migrationAdminRoutes(fastify: FastifyInstance) {
         data: { medicalDeleted, generalDeleted },
       });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.migration');
       return reply.status(500).send({ error: err.message });
     }
   });
@@ -589,7 +595,7 @@ export async function migrationAdminRoutes(fastify: FastifyInstance) {
     let localConversationCount = 0;
     try {
       localConversationCount = await countTenantConversations(resolveSessionTenantId(request));
-    } catch (_) {}
+    } catch (_) { logBestEffortError('migration.best_effort', _); }
 
     return reply.status(200).send({
       success: true,

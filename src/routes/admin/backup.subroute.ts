@@ -11,6 +11,7 @@ import {
   BACKUP_STORAGE_DIR,
 } from '../../utils/backup-file';
 import { resolveSessionTenantId } from './route-helpers';
+import { logRouteError } from '../shared/route-error-logger';
 
 export async function backupAdminRoutes(fastify: FastifyInstance) {
   /**
@@ -28,6 +29,7 @@ export async function backupAdminRoutes(fastify: FastifyInstance) {
           data: { backups },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.backup');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -77,6 +79,7 @@ export async function backupAdminRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.backup');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -151,6 +154,7 @@ export async function backupAdminRoutes(fastify: FastifyInstance) {
           data: { driveFile },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.backup');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -226,6 +230,7 @@ export async function backupAdminRoutes(fastify: FastifyInstance) {
           },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.backup');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }
@@ -272,6 +277,7 @@ export async function backupAdminRoutes(fastify: FastifyInstance) {
           data: { tablesRestored: result.tablesRestored },
         });
       } catch (err: any) {
+        logRouteError(request, err, 'admin.backup');
         return reply.status(500).send({ success: false, error: err?.message });
       }
     }

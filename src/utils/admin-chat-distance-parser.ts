@@ -206,7 +206,7 @@ export function parseAdminChatLocation(text: string): string | null {
         return areaOrig;
       }
     }
-  } catch (_) {}
+  } catch (_) { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
 
   return null;
 }

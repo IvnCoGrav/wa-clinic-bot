@@ -6,6 +6,8 @@ import {
   TemplateParam,
 } from './gateway.types';
 import { isReplyIdFormatError } from '../../utils/whatsapp-message-id';
+import { logBestEffortError } from '../../utils/safe-catch';
+import { classifySendFailure } from './send-failure';
 
 export class WahaGatewayDriver implements WhatsAppGateway {
   readonly providerType = 'WAHA' as const;
@@ -61,12 +63,32 @@ export class WahaGatewayDriver implements WhatsAppGateway {
           (replyTo) => this.client.sendTextDetailed!(chatId, text, replyTo),
           options?.replyToMessageId
         );
+        if (res.success) {
+          return {
+            success: true,
+            messageId: res.messageId,
+            provider: 'WAHA',
+            replyToDropped: res.replyToDropped,
+          };
+        }
+        const failure = classifySendFailure({
+          provider: 'WAHA',
+          code: 'WAHA_SEND_TEXT',
+          message: res.error || 'sendText failed',
+          httpStatus: (res as any)?.status,
+        });
         return {
-          success: res.success,
+          success: false,
           messageId: res.messageId,
           provider: 'WAHA',
           replyToDropped: res.replyToDropped,
-          error: res.success ? undefined : { code: 'WAHA_SEND_TEXT', message: res.error || 'sendText failed' },
+          error: {
+            code: failure.code,
+            message: failure.message,
+            isRateLimit: failure.kind === 'RATE_LIMIT',
+            httpStatus: failure.httpStatus,
+            kind: failure.kind,
+          },
         };
       }
       const ok = options?.replyToMessageId
@@ -74,10 +96,22 @@ export class WahaGatewayDriver implements WhatsAppGateway {
         : await this.client.sendText(chatId, text);
       return { success: ok, provider: 'WAHA' };
     } catch (err: any) {
+      const failure = classifySendFailure({
+        provider: 'WAHA',
+        code: err?.code || 'WAHA_SEND_TEXT',
+        message: err?.message || 'sendText failed',
+        httpStatus: err?.response?.status,
+      });
       return {
         success: false,
         provider: 'WAHA',
-        error: { code: 'WAHA_SEND_TEXT', message: err?.message || 'sendText failed' },
+        error: {
+          code: failure.code,
+          message: failure.message,
+          isRateLimit: failure.kind === 'RATE_LIMIT',
+          httpStatus: failure.httpStatus,
+          kind: failure.kind,
+        },
       };
     }
   }
@@ -210,7 +244,7 @@ export class WahaGatewayDriver implements WhatsAppGateway {
       await this.sleep(delay);
       await this.client.stopTyping(chatId);
     } catch {
-      try { await this.client.stopTyping(chatId); } catch { /* best-effort */ }
+      try { await this.client.stopTyping(chatId); } catch (_scErr3) { logBestEffortError('waha.driver.wa_stopTyping', _scErr3); }
     }
   }
 
@@ -221,7 +255,7 @@ export class WahaGatewayDriver implements WhatsAppGateway {
 
     try {
       await this.client.sendSeen(chatId, messageId);
-    } catch { /* best-effort */ }
+    } catch (_scErr2) { logBestEffortError('waha.driver.wa_sendSeen', _scErr2); }
   }
 
   async getProfilePicture(phone: string): Promise<string | null> {

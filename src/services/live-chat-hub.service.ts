@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 import { EventEmitter } from 'events';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
+import { logBestEffortError } from '../utils/safe-catch';
 dotenv.config();
 
 export type LiveChatHubEventType =
@@ -131,7 +132,7 @@ export class LiveChatHubService {
             }
             this.localBus.emit(channel, event);
           } catch (err) {
-            // Abaikan payload yang tidak valid
+            logBestEffortError('live_chat_hub.best_effort', err);
           }
         });
 
@@ -207,7 +208,7 @@ export class LiveChatHubService {
       try {
         await this.ensureSubscribed(channel);
       } catch (err) {
-        // Fallback: tetap jalan via EventEmitter lokal saja
+        logBestEffortError('live_chat_hub.best_effort', err);
       }
     }
 
@@ -244,7 +245,7 @@ export class LiveChatHubService {
         await this.redisSubscriber.disconnect();
       }
     } catch (err) {
-      // Abaikan error disconnect pada force-offline
+      // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
     }
     this.redisEnabled = false;
     console.warn('⚠️ [LIVECHAT HUB TEST] Redis connection has been forced offline.');
@@ -259,7 +260,7 @@ export class LiveChatHubService {
         await this.redisSubscriber.quit();
       }
     } catch (err) {
-      // Abaikan error saat quit
+      // safe-catch-ok: best-effort resource/handle/stream cleanup or lock continuation
     }
     this.redisEnabled = false;
     console.log('[LIVECHAT HUB] Redis connections closed.');

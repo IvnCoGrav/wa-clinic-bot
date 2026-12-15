@@ -3,6 +3,7 @@ import { followUpService } from '../../src/services/follow-up.service';
 import { resolveGatewayForTenant, resetGateway, createTestGateway } from '../../src/integrations/whatsapp/factory';
 import { prisma } from '../../src/db/client';
 import { WabaGatewayDriver } from '../../src/integrations/whatsapp/waba.driver';
+import { CANCEL_REASON } from '../../src/services/follow-up.service';
 
 vi.mock('../../src/db/client', () => ({
   prisma: {
@@ -138,7 +139,7 @@ describe('Follow-Up WABA Branch (Fase 4)', () => {
     expect(sendTemplate).not.toHaveBeenCalled();
   });
 
-  it('marks FAILED when HSM send fails', async () => {
+  it('marks SKIPPED (RECIPIENT_INVALID) when HSM send fails with 131026', async () => {
     const sendTemplate = vi.fn().mockResolvedValue({ success: false, provider: 'WABA', error: { code: '131026', message: 'outside window' } });
     createTestGateway(makeWabaGateway(sendTemplate), 'tenant_waba');
 
@@ -147,12 +148,14 @@ describe('Follow-Up WABA Branch (Fase 4)', () => {
       template_name: 'kala_followup_no_purchase_1', category: 'MARKETING',
       language_code: 'id', status: 'APPROVED', is_active: true,
     } as any);
-    vi.mocked(prisma.followUp.update).mockResolvedValueOnce({} as any);
+    vi.mocked(prisma.followUp.update).mockResolvedValue({} as any);
 
     const ok = await followUpService.executeFollowUp(makeFollowUp(), 'tenant_waba');
     expect(ok).toBe(false);
     const updateArg = vi.mocked(prisma.followUp.update).mock.calls[0][0] as any;
-    expect(updateArg.data.status).toBe('FAILED');
+    expect(updateArg.data.status).toBe('SKIPPED');
+    expect(updateArg.data.cancel_reason).toBe(CANCEL_REASON.RECIPIENT_INVALID);
+    expect(updateArg.data.last_error_class).toBe('RECIPIENT_INVALID');
   });
 
   it('UTILITY-category template sends without opt-in requirement', async () => {

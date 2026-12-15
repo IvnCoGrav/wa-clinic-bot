@@ -14,6 +14,7 @@ import {
   type ScorecardWeights,
 } from '../domain/staff-scorecard';
 import { staffRetentionService } from './staff-retention.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export interface StaffScorecardPolicyModel {
   id?: string;
@@ -493,8 +494,8 @@ export class StaffScorecardService {
             Number(row?._count?._all ?? 0)
           );
         }
-      } catch {
-        // Pembanding bulan lalu bersifat pelengkap.
+      } catch (_scErr3) {
+        logBestEffortError('staff_scorecard.reservation_groupBy', _scErr3);
       }
 
       return { byStaff, previousVisitsByStaff };

@@ -2,6 +2,7 @@ import { ACTIVE_HOLD_WINDOW_MS } from '../domain/reservation-status';
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { followUpService } from './follow-up.service';
+import { logBestEffortError } from '../utils/safe-catch';
 
 export class CronService {
   /**
@@ -104,7 +105,7 @@ export class CronService {
       await prisma.adminNotificationLog.deleteMany({
         where: { idempotency_key: this.morningJobsClaimKey(tenantId, dateStr) },
       });
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('cron.adminNotificationLog_deleteMany', _scErr2); }
   }
 
 
@@ -540,9 +541,9 @@ export class CronService {
             });
             for (const row of expiredRows) {
               const { followUpService } = await import('./follow-up.service');
-              await followUpService.onReservationCancelled(row.id, tenantId).catch(() => {});
+              await followUpService.onReservationCancelled(row.id, tenantId).catch((_scErr3) => logBestEffortError('cron.followup', _scErr3));
               const { customerService } = await import('./customer.service');
-              await customerService.recalculateCustomerLtv(row.customer_id, tenantId).catch(() => {});
+              await customerService.recalculateCustomerLtv(row.customer_id, tenantId).catch((_scErr3) => logBestEffortError('cron.customer_recalculateCustomerLtv', _scErr3));
             }
             expiredCount += expiredRows.length;
           }
@@ -638,7 +639,7 @@ export class CronService {
               tenantId: trip.tenantId,
               payload: { reservationId: trip.reservationId, staffId: trip.staffId, reason: 'schedule_expired' },
             })
-            .catch(() => {});
+            .catch((_scErr3) => logBestEffortError('cron.livechat_hub', _scErr3));
         } catch (e: any) {
           console.warn(`[Cron Service] Trip auto-close skip ${trip.reservationId}:`, e?.message);
         }
@@ -792,7 +793,7 @@ export class CronService {
       await prisma.adminNotificationLog.deleteMany({
         where: { idempotency_key: this.weeklyBackupClaimKey(tenantId, dateStr) },
       });
-    } catch {}
+    } catch (_scErr2) { logBestEffortError('cron.adminNotificationLog_deleteMany', _scErr2); }
   }
 
   /**
@@ -805,8 +806,8 @@ export class CronService {
     try {
       const rows = await prisma.tenant.findMany({ select: { id: true } });
       if (rows.length > 0) tenants = rows.map((r: any) => r.id);
-    } catch {
-      // DB offline → satu tenant default; backup tetap dicoba.
+    } catch (_scErr2) {
+      logBestEffortError('cron.tenant_findMany', _scErr2);
     }
 
     let allSucceeded = true;

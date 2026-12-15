@@ -260,7 +260,7 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
         scrollWheelZoom: true,
       });
       map.on('zoomend', () => {
-        try { setCurrentZoom(map.getZoom()); } catch {}
+        try { setCurrentZoom(map.getZoom()); } catch { /* safe-catch-ok: Leaflet zoom saat unmount */ }
       });
       setCurrentZoom(map.getZoom());
 
@@ -299,7 +299,9 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
         if (!disposed && map) {
           try {
             map.invalidateSize();
-          } catch {}
+          } catch {
+            // safe-catch-ok: Leaflet invalidateSize after async mount may hit destroyed container
+          }
         }
       }, 150);
 
@@ -314,7 +316,9 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
       if (toRemove) {
         try {
           toRemove.remove();
-        } catch {}
+        } catch {
+          // safe-catch-ok: Leaflet map cleanup during unmount when DOM node already detached
+        }
       }
       if (mapRef.current === toRemove) {
         mapRef.current = null;
@@ -337,7 +341,7 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
       if (mapRef.current) {
         try {
           mapRef.current.invalidateSize();
-        } catch {}
+        } catch { /* safe-catch-ok: Leaflet resize saat container unmount */ }
       }
     });
     ro.observe(container);
@@ -383,7 +387,9 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
       if (boundaryLayerRef.current && map.hasLayer(boundaryLayerRef.current)) {
         try {
           map.removeLayer(boundaryLayerRef.current);
-        } catch {}
+        } catch {
+          // safe-catch-ok: Leaflet boundary layer may already be removed on map teardown
+        }
       }
       if (!tileLayerRef.current) {
         const basemap = basemapRef.current;
@@ -504,7 +510,9 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
         map.setMinZoom(8);
         map.setMaxBounds(SURABAYA_RAYA_BOUNDS);
       }
-    } catch {}
+    } catch {
+      // safe-catch-ok: Leaflet map bounds update before container ready
+    }
   }, [mapReady, showAllCities]);
 
   // Render Titik Pelanggan
@@ -619,7 +627,9 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
     if (basecampLayerRef.current) {
       try {
         map.removeLayer(basecampLayerRef.current);
-      } catch {}
+      } catch {
+        // safe-catch-ok: Leaflet basecamp layer already detached
+      }
       basecampLayerRef.current = null;
     }
 
@@ -683,7 +693,9 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
         onSelectCustomerRef.current?.(id);
         try {
           map.closePopup();
-        } catch {}
+        } catch {
+          // safe-catch-ok: Leaflet popup already closed
+        }
       }
     };
     container.addEventListener('click', handlePopupClick);
@@ -924,7 +936,7 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
                 onClick={() => {
                   const m = mapRef.current;
                   if (!m || !clinic) return;
-                  try { m.flyTo([clinic.lat, clinic.lng], 13, { duration: 0.6 }); } catch {}
+                  try { m.flyTo([clinic.lat, clinic.lng], 13, { duration: 0.6 }); } catch { /* safe-catch-ok: Leaflet flyTo interrupted during unmount */ }
                 }}
                 className="px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:bg-fill-1 border-b border-divider flex items-center gap-1.5"
                 title="Fokus ke Basecamp Klinik"
@@ -939,7 +951,9 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
                   try {
                     const b = c.getBounds();
                     if (b && b.isValid && b.isValid()) m.fitBounds(b, { padding: [40, 40], maxZoom: 14 });
-                  } catch {}
+                  } catch {
+                    // safe-catch-ok: Leaflet fitBounds with empty or unmounted layer
+                  }
                 }}
                 className="px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:bg-fill-1 flex items-center gap-1.5"
                 title="Pas-kan semua titik terlihat"
@@ -950,7 +964,7 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
             <div className="flex bg-surface rounded-xl shadow-md border border-divider overflow-hidden">
               <button
                 type="button"
-                onClick={() => { try { mapRef.current?.zoomIn(); } catch {} }}
+                onClick={() => { try { mapRef.current?.zoomIn(); } catch { /* safe-catch-ok: Leaflet zoomIn during transition */ } }}
                 className="px-3 py-1.5 text-sm font-bold text-ink hover:bg-fill-1 border-r border-divider"
                 title="Zoom in"
               >
@@ -958,7 +972,7 @@ export const CustomerMapTab: React.FC<CustomerMapTabProps> = ({ onSelectCustomer
               </button>
               <button
                 type="button"
-                onClick={() => { try { mapRef.current?.zoomOut(); } catch {} }}
+                onClick={() => { try { mapRef.current?.zoomOut(); } catch { /* safe-catch-ok: Leaflet zoomOut during transition */ } }}
                 className="px-3 py-1.5 text-sm font-bold text-ink hover:bg-fill-1"
                 title="Zoom out"
               >
