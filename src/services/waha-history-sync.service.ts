@@ -225,10 +225,27 @@ export class WahaHistorySyncService {
           if (c.id) contactMap.set(c.id, contactName);
         }
 
-        const chats = await client.getChats();
+        // WAHA default limit=20 → WAJIB paginasi agar seluruh chat terbaca.
+        const chats = await client.getAllChats({
+          pageSize: 200,
+          shouldContinue: () => this.syncRunTokens.get(tenantId) === runToken,
+          onPage: (collected) => {
+            if (this.syncRunTokens.get(tenantId) !== runToken) return;
+            initialProgress.totalChats = collected;
+            this.publishProgress(tenantId, initialProgress);
+          },
+        });
         const totalChats = chats.length;
         initialProgress.totalChats = totalChats;
         this.publishProgress(tenantId, initialProgress);
+
+        // Dibatalkan saat masih mengambil daftar chat → tutup rapi, jangan lanjut.
+        if (this.syncRunTokens.get(tenantId) !== runToken) {
+          initialProgress.status = 'cancelled';
+          initialProgress.isSyncing = false;
+          this.publishProgress(tenantId, initialProgress);
+          return;
+        }
 
         let offset = 0;
         const batchSize = 10; // Batch per 10 chat agar responsif & tidak membebani memori
@@ -479,7 +496,9 @@ export class WahaHistorySyncService {
         if (c.id) contactMap.set(c.id, contactName);
       }
 
-      const chats = await client.getChats();
+      // Paginasi penuh: batch offset/limit tetap dipotong di bawah, tetapi
+      // daftar sumbernya tidak lagi dibatasi 20 chat oleh WAHA.
+      const chats = await client.getAllChats({ pageSize: 200 });
       const totalChats = chats.length;
       const batch = chats.slice(offset, offset + limit);
 

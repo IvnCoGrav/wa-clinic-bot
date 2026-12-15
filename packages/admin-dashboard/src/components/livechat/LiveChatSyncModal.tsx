@@ -47,8 +47,9 @@ export const LiveChatSyncModal: React.FC<LiveChatSyncModalProps> = ({
         <div className="p-3 bg-surface-2 border border-divider rounded-xl space-y-1">
           <p className="font-bold text-ink">Apa yang dilakukan?</p>
           <p className="leading-relaxed text-[11px]">
-            Sistem akan menarik dan menyelaraskan seluruh percakapan dari server WhatsApp (WAHA)
-            langsung ke database bot secara otomatis tanpa mengganggu chat yang sedang aktif.
+            Sistem akan menarik seluruh daftar chat yang tersedia di server WhatsApp (WAHA),
+            lalu menyelaraskan riwayatnya ke database bot di latar belakang tanpa mengganggu
+            chat yang sedang aktif. Jumlah chat mengikuti penyimpanan WAHA di server.
           </p>
         </div>
 
@@ -59,7 +60,7 @@ export const LiveChatSyncModal: React.FC<LiveChatSyncModalProps> = ({
               <span><strong>Daftar Kontak & Customer:</strong> Deteksi nomor baru dan update nama pelanggan.</span>
             </li>
             <li className="flex items-start space-x-2">
-              <span><strong>Riwayat Percakapan:</strong> Pesan teks, lampiran media (foto/gambar), dan status kirim/baca.</span>
+              <span><strong>Riwayat Percakapan:</strong> Hingga 100 pesan terakhir per chat (teks, lampiran media, dan status kirim/baca). Riwayat lebih lama mengikuti retensi server WAHA.</span>
             </li>
             <li className="flex items-start space-x-2">
               <span><strong>Foto Profil WhatsApp:</strong> Cache foto profil customer untuk notifikasi mobile & avatar.</span>

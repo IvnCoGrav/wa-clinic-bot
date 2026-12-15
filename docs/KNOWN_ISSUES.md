@@ -3,6 +3,16 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 387. [WAHA/LiveChat] Sinkronisasi hanya membaca 20 chat (default limit WAHA) (2026-12-14, RESOLVED IN SOURCE — MENUNGGU DEPLOY)
+
+- **Status:** **RESOLVED IN SOURCE — MENUNGGU DEPLOY HOTFIX TERISOLASI.** Deploy ke branch live `deploy/2026-11-13-merged` hanya dengan commit paginasi (bukan seluruh branch lokal yang ±39 commit di depan live); rollback aman karena tidak ada migrasi skema dan WAHA tidak disentuh.
+- **Gejala:** Banner Live Chat selalu `Sinkronisasi Background Berjalan: 6 / 20 chat (0 pesan baru)` meski WhatsApp asli berisi 1.052 chat.
+- **Bukti (read-only produksi 2026-12-14):** `GET /api/default/chats` tanpa `limit` → 20; dengan `limit=500&offset=0/500/1000` → 500 + 500 + 52 = **1.052 chat** (1.050 pribadi `@s.whatsapp.net` valid + 1 newsletter + 1 broadcast). Kontrak OpenAPI WAHA: `limit` default **20**.
+- **Akar masalah:** `WahaClient.getChats()` memanggil `GET /api/{session}/chats` tanpa `limit`/`offset`, lalu `startBackgroundFullSync` dan `syncChats` hanya memotong daftar 20 itu di memori. Bot hanya melihat 1,9% chat yang tersedia; `0 pesan baru` adalah konsekuensi karena 20 chat yang sama dibaca berulang.
+- **Perbaikan (source):** `src/integrations/waha/chat-pagination.ts` (`collectAllChats`: paginasi sekuensial, dedupe `id`, guard `added===0`, `maxChats` 5.000, `shouldContinue`, `onPage`), `WahaClient.getChats({limit,offset})` selalu mengirim `limit`/`offset`/`sortBy=conversationTimestamp`/`sortOrder=desc` (normalisasi NaN aman), `WahaClient.getAllChats({pageSize})` (via `collectAllChatsStrict`): kegagalan jaringan di tengah paginasi dilempar sehingga status `failed`, bukan `completed` senyap, dan cap `maxChats` tercapai memberi warning log; background sync memakai `getAllChats` dengan progres `totalChats` bertahap dan membatalkan loop bila token run berubah saat fetch; `syncChats`, `migration.service`, dan `cli/scrape-all` dimigrasikan. Registry `whatsapp.chat_pagination`. Test `tests/unit/waha-chat-pagination.test.ts` (13) + `waha-history-sync.test.ts` (6, termasuk gagal di tengah → failed). Plan: `docs/plans/WAHA_SYNC_PAGINATION_2026-12-14.md`.
+- **Sisa limitasi (terpisah):** (a) store WAHA server `WAHA_NOWEB_STORE_FULLSYNC=false` → riwayat ±3 bulan; menaikkan ke `true` butuh restart WAHA + 2-step verification (plan Fase 8, ditunda atas keputusan). (b) `messagesPerChat` tetap 100 (100 pesan terakhir/chat); menaikkan butuh persetujuan terpisah.
+- **Verifikasi live yang diharapkan setelah deploy:** `GET /api/admin/live-chat/sync-status` mengembalikan `totalChats` > 1.000, `status: completed`; `SELECT COUNT(*) FROM customers WHERE phone='0'` = 0; drift `last_message_at` = 0.
+
 ## 386. [AG] [Kalender] Jam Operasional Grid Harian Masih Hardcode 08–17 (2026-12-12, DITUNDA)
 
 - **Status:** **DITUNDA (Fase 5 plan unifikasi).** Blok jam "operasional" pada `DayScheduleGrid.tsx` masih memakai kondisi hardcode `hour >= 8 && hour <= 17 && hour !== 12` (dua tempat), bukan jam operasional tenant seperti sidebar LiveChat (sudah dari `tenant-settings`).

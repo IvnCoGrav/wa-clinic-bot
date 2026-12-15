@@ -15,6 +15,7 @@ import {
   tryWahaMessageEndpoint,
   type WahaMessageCandidateOptions,
 } from './message-candidates';
+import { collectAllChatsStrict, normalizeChatPage, type WahaAllChatsOptions, type WahaChatPageOptions } from './chat-pagination';
 dotenv.config();
 
 export interface WahaChat {
@@ -114,7 +115,7 @@ export interface IWahaClient {
   getSession(session?: string): Promise<any | null>;
   deleteSession(session?: string): Promise<boolean>;
   createSession(session?: string, config?: any): Promise<string>;
-  getChats(): Promise<WahaChat[]>;
+  getChats(options?: WahaChatPageOptions): Promise<WahaChat[]>;
   getMessages(chatId: string, limit?: number): Promise<WahaMessage[]>;
   getContact(phone: string): Promise<WahaContact | null>;
   getProfilePicture?(phone: string, session?: string): Promise<string | null>;
@@ -143,6 +144,8 @@ export class WahaClient implements IWahaClient {
   // sama bisa saling menimpa (lost update); kunci per targetChatId memastikan operasi
   // mutasi untuk chat yang sama dijalankan sekuensial.
   private labelLocks = new Map<string, Promise<void>>();
+
+  private lastChatsPageError: unknown = null; // error halaman terakhir → strict collector
 
   constructor(options?: { session?: string; tenantId?: string }) {
     this.baseUrl = (process.env.WAHA_BASE_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -999,30 +1002,40 @@ export class WahaClient implements IWahaClient {
     const res = await this.getChatLabelsOrNull(chatId);
     return res || [];
   }
-
-
   /**
-   * Mengambil daftar chat dari WAHA (GET /api/chats)
+   * Mengambil SATU halaman daftar chat dari WAHA (GET /api/{session}/chats).
+   * Tanpa `limit` WAHA hanya mengembalikan 20 chat pertama — selalu kirim limit/offset.
    */
-  public async getChats(): Promise<WahaChat[]> {
-    if (this.shouldMock) {
-      return this.mockChats;
-    }
-
+  public async getChats(options: WahaChatPageOptions = {}): Promise<WahaChat[]> {
+    const { limit, offset } = normalizeChatPage(options);
+    if (this.shouldMock) return this.mockChats.slice(offset, offset + limit);
     const fetchTimeout = Math.max(this.timeoutMs, 25000);
     try {
       const response = await axios.get(
         `${this.baseUrl}/api/${this.session}/chats`,
         {
           headers: this.headers,
+          params: {
+            limit,
+            offset,
+            sortBy: 'conversationTimestamp',
+            sortOrder: 'desc',
+          },
           timeout: fetchTimeout,
         }
       );
-      return response.data?.value || response.data || [];
+      const payload = response.data?.value ?? response.data;
+      return Array.isArray(payload) ? payload : [];
     } catch (error: any) {
+      this.lastChatsPageError = error;
       console.warn('[WAHA API WARN] getChats failed/timed out:', error?.response?.data || error.message);
       return [];
     }
+  }
+
+  /** Seluruh chat via paginasi — WAHA default hanya 20/halaman. Insiden 2026-12-14. */
+  public async getAllChats(options: WahaAllChatsOptions = {}): Promise<WahaChat[]> {
+    return collectAllChatsStrict((o) => this.getChats(o), () => this.lastChatsPageError, (e) => { this.lastChatsPageError = e; }, options);
   }
 
   /**
