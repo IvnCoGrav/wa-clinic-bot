@@ -5,8 +5,9 @@
 > Dilarang menyerap seluruh file sejarah 1,1 MB ke context window LLM.
 > Regenerate ulang index setiap entri baru: `node scripts/make-changelog-index.mjs --write`.
 
-Total entri terindeks: 732
+Total entri terindeks: 733
 
+- 2026-12-14 | Fix [AG]: Sinkronisasi Riwayat WhatsApp Hanya Membaca 20 Chat (Default Limit WAHA)
 - 2026-12-12 | Refactor [AG]: Unifikasi Jadwal Harian LiveChat - Satu Mesin Layout, Satu Hook Data, Satu
 - 2026-12-12 | Fix [AG]: Kartu Jadwal - Nama Bidan di Pojok Kanan Atas; Composer LiveChat Responsif Konta
 - 2026-12-12 | Feat [AG]: Panel Jadwal Harian Bidan - Lebar Geser, Jam Ringkas, Kartu Padat, Filter Bidan

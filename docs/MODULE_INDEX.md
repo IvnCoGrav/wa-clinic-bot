@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **61 modul**.
+Total kapabilitas terdaftar: **62 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -71,6 +71,7 @@ Total kapabilitas terdaftar: **61 modul**.
 | `treatment.catalog_value` | **Resolusi nilai treatment dari katalog**<br>Mencari harga treatment (promo/original) dari katalog tenant dengan pencocokan alias, bundle, multi-item, dan fallback kategori — tanpa DB langsung. | [`src/services/treatment-value.service.ts`](../src/services/treatment-value.service.ts) | `resolveTreatmentValue` | [`capi-value-no-hardcode.test.ts`](../tests/unit/capi-value-no-hardcode.test.ts) |
 | `ui.day_schedule_layout` | **Mesin layout jadwal harian kanonis (cluster, lane, menit ke piksel)**<br>Satu-satunya mesin penyusun event jadwal harian: clustering tumpang-tindih, pembagian lane side-by-side, konversi menit ke piksel, geser tanggal WIB, filter bidan, dan pilihan label kartu per varian - dipakai sidebar LiveChat, modal jadwal, dan halaman Reservations. Dilarang menulis ulang clustering/lane di komponen. | [`packages/admin-dashboard/src/utils/staffTimeline.ts`](../packages/admin-dashboard/src/utils/staffTimeline.ts) | `buildDayGridEvents`, `toDayGridRect`, `buildStaffFilterOptions`, `shiftDateKey`, `filterEventsByStaff`, `selectCardLabels` | [`staff-timeline-slots.test.ts`](../tests/unit/staff-timeline-slots.test.ts) |
 | `ui.panel_resize` | **Geometri resize panel samping kanonis**<br>Batas minimum/maksimum lebar panel kanan, pembatasan terhadap viewport, dan konversi gerak drag ke lebar panel - murni tanpa DOM. | [`packages/admin-dashboard/src/utils/panelResize.ts`](../packages/admin-dashboard/src/utils/panelResize.ts) | `RIGHT_SIDEBAR_DEFAULT_WIDTH`, `RIGHT_SIDEBAR_MIN_WIDTH`, `RIGHT_SIDEBAR_MAX_WIDTH`, `clampRightSidebarWidth`, `widthFromDrag` | [`panel-resize.test.ts`](../tests/unit/panel-resize.test.ts) |
+| `whatsapp.chat_pagination` | **Paginasi daftar chat WAHA**<br>Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats. | [`src/integrations/waha/chat-pagination.ts`](../src/integrations/waha/chat-pagination.ts) | `collectAllChats` | [`waha-chat-pagination.test.ts`](../tests/unit/waha-chat-pagination.test.ts) |
 | `whatsapp.message_id` | **Validasi & klasifikasi format WhatsApp Message ID**<br>Leaf util murni tanpa I/O untuk validasi format message ID reply_to per provider (WAHA serialized vs WABA wamid) dan deteksi error format ID untuk fallback fail-open. | [`src/utils/whatsapp-message-id.ts`](../src/utils/whatsapp-message-id.ts) | `isValidReplyToForProvider`, `isReplyIdFormatError` | [`whatsapp-message-id.test.ts`](../tests/unit/whatsapp-message-id.test.ts) |
 
 ## 2. Rincian Modul & Aturan Guardrail
@@ -614,6 +615,15 @@ Total kapabilitas terdaftar: **61 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `clampRightSidebarWidth`, `widthFromDrag`
 - **File yang Diizinkan:** `packages/admin-dashboard/src/utils/panelResize.ts`
 - **File Test:** [`tests/unit/panel-resize.test.ts`](../tests/unit/panel-resize.test.ts)
+
+### `whatsapp.chat_pagination` — Paginasi daftar chat WAHA
+
+- **Deskripsi:** Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats.
+- **File Kanonis:** [`src/integrations/waha/chat-pagination.ts`](../src/integrations/waha/chat-pagination.ts)
+- **Ekspor Kanonis:** `collectAllChats`
+- **Simbol Terlarang di Luar Kanonis:** 
+- **File yang Diizinkan:** `src/integrations/waha/chat-pagination.ts`
+- **File Test:** [`tests/unit/waha-chat-pagination.test.ts`](../tests/unit/waha-chat-pagination.test.ts)
 
 ### `whatsapp.message_id` — Validasi & klasifikasi format WhatsApp Message ID
 

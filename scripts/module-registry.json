@@ -780,6 +780,20 @@
       "test": "tests/unit/whatsapp-message-id.test.ts"
     },
     {
+      "id": "whatsapp.chat_pagination",
+      "title": "Paginasi daftar chat WAHA",
+      "description": "Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats.",
+      "canonical": "src/integrations/waha/chat-pagination.ts",
+      "exports": [
+        "collectAllChats"
+      ],
+      "forbiddenDeclarations": [],
+      "allowedFiles": [
+        "src/integrations/waha/chat-pagination.ts"
+      ],
+      "test": "tests/unit/waha-chat-pagination.test.ts"
+    },
+    {
       "id": "analytics.daily_baseline",
       "title": "Perhitungan kurva baseline multi-bulan & profil kepadatan harian (domain murni)",
       "description": "Perhitungan statistik baseline multi-bulan (weekday atau kalender moving average), komparasi bulan lalu, dan profil distribusi hari-sepekan (Senin–Minggu) serta per-tanggal (1–31) untuk analitik tren tanpa I/O.",

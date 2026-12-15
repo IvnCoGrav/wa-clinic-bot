@@ -9,6 +9,16 @@ tidak disalahartikan sebagai bug dari perubahan terbaru.
 - **Dampak:** bila tenant mengubah jam operasional di settings, pewarnaan blok jam di halaman Reservations & modal tidak ikut berubah (hanya warna latar & label "+ Tambah Jadwal"/"Non-ops"; jadwal tetap bisa dibuat di semua jam).
 - **Rencana tindak lanjut:** Fase 5 di `docs/plans/UNIFIKASI_JADWAL_HARIAN_2026-12-12.md` — terima `operationalHours` sebagai prop `DayScheduleGrid` + util `isOperationalHour` + test; butuh persetujuan visual terpisah karena mengubah halaman Reservations.
 
+## 389. [WAHA/LiveChat] Sinkronisasi hanya membaca 20 chat (default limit WAHA) (2026-12-14, RESOLVED — DEPLOYED 2026-12-15)
+
+- **Status:** **RESOLVED — DEPLOYED 2026-12-15** via cherry-pick hotfix commit `b8e79164` ke branch live `feat/financial-mtd-forecast`. Rollback aman: tidak ada migrasi skema, WAHA tidak disentuh.
+- **Gejala:** Banner Live Chat selalu `Sinkronisasi Background Berjalan: 6 / 20 chat (0 pesan baru)` meski WhatsApp asli berisi 1.052 chat.
+- **Bukti (read-only produksi):** `GET /api/default/chats` tanpa `limit` -> 20; dengan `limit=500&offset=0/500/1000` -> 500 + 500 + 52 = **1.052 chat**. Kontrak OpenAPI WAHA: `limit` default **20**.
+- **Akar masalah:** `WahaClient.getChats()` memanggil `GET /api/{session}/chats` tanpa `limit`/`offset`, lalu `startBackgroundFullSync` dan `syncChats` hanya memotong daftar 20 itu di memori.
+- **Perbaikan (source):** `src/integrations/waha/chat-pagination.ts` (`collectAllChats` + `collectAllChatsStrict`: paginasi sekuensial, dedupe `id`, guard `added===0`, `maxChats` 5.000, `shouldContinue`, `onPage`, error jaringan dilempar -> status `failed`), `WahaClient.getChats({limit,offset})` selalu mengirim `limit`/`offset`/`sortBy=conversationTimestamp`/`sortOrder=desc`, `WahaClient.getAllChats({pageSize})`; background sync, `syncChats`, `migration.service`, `cli/scrape-all` memakai paginasi penuh. Registry `whatsapp.chat_pagination`. Test `waha-chat-pagination` (13) + `waha-history-sync` (6).
+- **Sisa limitasi (terpisah):** (a) `WAHA_NOWEB_STORE_FULLSYNC=false` -> riwayat +-3 bulan; (b) `messagesPerChat` tetap 100.
+- **Verifikasi live:** `GET /api/admin/live-chat/sync-status` mengembalikan `totalChats` > 1.000; `customers.phone='0'` = 0; drift `last_message_at` = 0.
+
 ## 387. [AG] [LiveChat Timeline] Penyederhanaan Tampilan Kartu Jadwal Harian (2026-12-12, BY DESIGN)
 
 - **Status:** **DISENGAJA.** Kartu Jadwal Harian Bidan di sidebar kanan Live Chat sengaja diringkas agar muat di panel sempit: hanya jam rentang, nama singkat gelar (`B.`/`P.`), terapis, dan `kecamatan, kota-singkat`.

@@ -14,7 +14,7 @@ import { DEFAULT_TENANT_ID } from '../config/tenant';
  */
 async function main() {
   console.log('\x1b[36m[SCRAPE] Fetching chat list from WAHA...\x1b[0m');
-  const chats = await wahaClient.getChats();
+  const chats = await wahaClient.getAllChats({ pageSize: 200 });
   console.log(`\x1b[32m[SCRAPE] Retrieved ${chats.length} chats.\x1b[0m`);
 
   for (const chat of chats) {
