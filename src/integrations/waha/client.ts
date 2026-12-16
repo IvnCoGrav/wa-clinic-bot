@@ -24,6 +24,12 @@ export interface WahaChat {
   unreadCount?: number;
 }
 
+export interface WahaPinRow { id: string; pinnedKnown: boolean; pinned: number | null; }
+export type WahaPinReadResult = { ok: true; rows: WahaPinRow[] } | { ok: false; rows: []; error: string };
+export type WahaLidLookupResult =
+  | { ok: true; lid: string | null; pn: string | null }
+  | { ok: false; error: string };
+
 export interface WahaContact {
   id: string;
   name?: string;
@@ -1072,6 +1078,82 @@ export class WahaClient implements IWahaClient {
     } catch (error: any) {
       console.warn('[WAHA API WARN] getChats failed/timed out:', error?.response?.data || error.message);
       return [];
+    }
+  }
+
+  /**
+   * Baca status pin WAHA secara targeted untuk daftar chat id tertentu
+   * (POST /api/{session}/chats/overview dengan merge:false).
+   * Mengembalikan HANYA field minimal {id, pinnedKnown, pinned} — payload
+   * mentah _chat (token/identity key) tidak pernah disimpan atau di-log.
+   */
+  public async getChatPinsByIds(chatIds: string[]): Promise<WahaPinReadResult> {
+    const unique = Array.from(new Set(chatIds.map((s) => String(s || '').trim()).filter(Boolean)));
+    const parsedMax = parseInt(process.env.PIN_SYNC_MAX_TARGET_IDS || '8', 10);
+    const maxIds = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 8;
+    if (unique.length === 0) return { ok: false, rows: [], error: 'Tidak ada chat id target.' };
+    if (unique.length > maxIds) return { ok: false, rows: [], error: `Target chat melebihi batas (${maxIds}).` };
+    if (this.shouldMock) {
+      const rows: WahaPinRow[] = unique.map((id) => {
+        const known = this.mockPinnedChats.has(id) || this.mockPinnedChats.has(`${id.replace(/@.*$/, '')}@c.us`);
+        return { id, pinnedKnown: known, pinned: known ? Date.now() : null };
+      });
+      return { ok: true, rows };
+    }
+    try {
+      const response = await axios.post(
+        `${this.baseUrl}/api/${this.session}/chats/overview`,
+        { pagination: { limit: unique.length, offset: 0, merge: false }, filter: { ids: unique } },
+        { headers: this.headers, timeout: Math.max(this.timeoutMs, 15000) }
+      );
+      const raw = Array.isArray(response.data) ? response.data : (response.data?.value || []);
+      const rows: WahaPinRow[] = raw
+        .map((summary: any) => {
+          const chat = summary?._chat || {};
+          const id = typeof chat.id === 'string' ? chat.id : '';
+          const hasKey = Object.prototype.hasOwnProperty.call(chat, 'pinned') && chat.pinned !== undefined;
+          const num = hasKey && chat.pinned !== null ? Number(chat.pinned) : null;
+          return { id, pinnedKnown: hasKey, pinned: hasKey && num !== null && Number.isFinite(num) ? num : null };
+        })
+        .filter((r: WahaPinRow) => Boolean(r.id));
+      return { ok: true, rows };
+    } catch (error: any) {
+      console.warn('[WAHA API WARN] getChatPinsByIds gagal:', error?.response?.status || error?.code || 'error');
+      return { ok: false, rows: [], error: 'Status pin WAHA tidak dapat dibaca.' };
+    }
+  }
+
+  public async getLidLookupForPhone(phoneDigits: string): Promise<WahaLidLookupResult> {
+    const digits = String(phoneDigits || '').replace(/\D/g, '');
+    if (!digits) return { ok: false, error: 'Nomor tidak valid.' };
+    if (this.shouldMock) return { ok: true, lid: null, pn: `${digits}@c.us` };
+    try {
+      const response = await axios.get(`${this.baseUrl}/api/${this.session}/lids/pn/${encodeURIComponent(digits)}`, {
+        headers: this.headers, timeout: Math.max(this.timeoutMs, 10000),
+      });
+      const lid = typeof response.data?.lid === 'string' && response.data.lid.includes('@lid') ? response.data.lid.trim() : null;
+      const pn = typeof response.data?.pn === 'string' ? response.data.pn.trim() : null;
+      return { ok: true, lid, pn };
+    } catch (error: any) {
+      console.warn('[WAHA API WARN] getLidLookupForPhone gagal:', error?.response?.status || error?.code || 'error');
+      return { ok: false, error: 'Pemetaan LID WAHA tidak dapat dibaca.' };
+    }
+  }
+
+  public async getLidLookupForLid(lid: string): Promise<WahaLidLookupResult> {
+    const raw = String(lid || '').trim();
+    if (!raw.includes('@lid')) return { ok: false, error: 'LID tidak valid.' };
+    if (this.shouldMock) return { ok: true, lid: raw, pn: null };
+    try {
+      const response = await axios.get(`${this.baseUrl}/api/${this.session}/lids/${encodeURIComponent(raw)}`, {
+        headers: this.headers, timeout: Math.max(this.timeoutMs, 10000),
+      });
+      const outLid = typeof response.data?.lid === 'string' ? response.data.lid.trim() : raw;
+      const pn = typeof response.data?.pn === 'string' ? response.data.pn.trim() : null;
+      return { ok: true, lid: outLid.includes('@lid') ? outLid : raw, pn };
+    } catch (error: any) {
+      console.warn('[WAHA API WARN] getLidLookupForLid gagal:', error?.response?.status || error?.code || 'error');
+      return { ok: false, error: 'Pemetaan LID WAHA tidak dapat dibaca.' };
     }
   }
 

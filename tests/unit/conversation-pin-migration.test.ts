@@ -34,10 +34,16 @@ const migration = fs.existsSync(migrationPath) ? fs.readFileSync(migrationPath, 
 // environment yang sudah jalan).
 // Diperbarui Phase 8 (#388): migrasi outage follow-up (Phase 2) terlewat
 // didaftarkan di tripwire ini; assertion DDL-nya ditambahkan di describe bawah.
-const LATEST_MIGRATION_DIR_NAME = '20261214131912_add_followup_provider_outage_control';
-const latestMigrationPath = path.join(root, 'prisma/migrations', LATEST_MIGRATION_DIR_NAME, 'migration.sql');
+const OUTAGE_MIGRATION_DIR_NAME = '20261214131912_add_followup_provider_outage_control';
+const latestMigrationPath = path.join(root, 'prisma/migrations', OUTAGE_MIGRATION_DIR_NAME, 'migration.sql');
 const latestMigration = fs.existsSync(latestMigrationPath)
   ? fs.readFileSync(latestMigrationPath, 'utf8')
+  : '';
+// Diperbarui Fase 1 pin-reverse-sync (2026-12-15): migrasi CAS pin_state_changed_at.
+const LATEST_MIGRATION_DIR_NAME = '20261215120000_add_conversation_pin_state_changed_at';
+const pinStateChangedMigrationPath = path.join(root, 'prisma/migrations', LATEST_MIGRATION_DIR_NAME, 'migration.sql');
+const pinStateChangedMigration = fs.existsSync(pinStateChangedMigrationPath)
+  ? fs.readFileSync(pinStateChangedMigrationPath, 'utf8')
   : '';
 
 const PIN_SYNC_MIGRATION_DIR_NAME = '20261214110000_add_tenant_sync_pin_whatsapp';
@@ -114,7 +120,7 @@ describe('Migrasi flag sinkronisasi pin WhatsApp (tenant, #387)', () => {
 
 describe('Migrasi kontrol outage follow-up (#388, Phase 2)', () => {
   it('menambah kolom retry follow_ups', () => {
-    expect(latestMigration, `migrasi belum ada: ${LATEST_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(latestMigration, `migrasi belum ada: ${OUTAGE_MIGRATION_DIR_NAME}`).not.toBe('');
     for (const col of ['attempts', 'last_attempt_at', 'last_error_class', 'last_error_code', 'next_retry_at']) {
       expect(latestMigration, `migrasi kehilangan kolom follow_ups ${col}`).toMatch(new RegExp(`ADD COLUMN\\s+"${col}"`, 'i'));
     }
@@ -130,5 +136,15 @@ describe('Migrasi kontrol outage follow-up (#388, Phase 2)', () => {
       /CREATE UNIQUE INDEX "whatsapp_provider_health_tenant_id_provider_key"\s+ON "whatsapp_provider_health"\("tenant_id", "provider"\)/i
     );
     expect(schema).toMatch(/model WhatsappProviderHealth \{[\s\S]*?last_alerted_at\s+DateTime\?/);
+  });
+});
+
+describe('Migrasi pin_state_changed_at percakapan (pin-reverse-sync Fase 1)', () => {
+  it('menambah kolom pin_state_changed_at secara idempoten dan terdaftar di schema', () => {
+    expect(pinStateChangedMigration, `migrasi belum ada: ${LATEST_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(pinStateChangedMigration).toMatch(
+      /ALTER TABLE "conversations" ADD COLUMN IF NOT EXISTS "pin_state_changed_at" TIMESTAMP\(3\)/i
+    );
+    expect(conversationModel).toMatch(/\bpin_state_changed_at\s+DateTime\?/);
   });
 });

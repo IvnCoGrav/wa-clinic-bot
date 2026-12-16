@@ -3,6 +3,7 @@ import { buildApp } from '../../src/app';
 import { customerService } from '../../src/services/customer.service';
 import { conversationService } from '../../src/services/conversation.service';
 import { whatsappProviderService } from '../../src/services/whatsapp-provider.service';
+import { pinSyncService } from '../../src/services/pin-sync.service';
 import { getLiveChatHub } from '../../src/services/live-chat-hub.service';
 import { FastifyInstance } from 'fastify';
 import { DEFAULT_TENANT_ID } from '../../src/config/tenant';
@@ -48,6 +49,9 @@ describe('PATCH pin percakapan — pelaporan wahaSync yang jujur', () => {
     // (mis. livechat-pin-degraded yang mengassert TIDAK ada broadcast).
     // Dipasang di beforeEach (bukan beforeAll) karena afterEach memulihkan mock.
     vi.spyOn(getLiveChatHub() as any, 'publish').mockResolvedValue(undefined);
+    // Fase 4: pre-check dimock deterministik agar 4 kasus lama fokus ke
+    // blok sync existing (disabled = lanjut ke sync seperti perilaku lama).
+    vi.spyOn(pinSyncService, 'precheckPinAction').mockResolvedValue({ status: 'disabled' });
 
     let lastPinned = true;
     vi.spyOn(conversationService, 'togglePinConversation').mockImplementation(
@@ -113,6 +117,26 @@ describe('PATCH pin percakapan — pelaporan wahaSync yang jujur', () => {
     expect(body.success).toBe(true);
     expect(body.wahaSync).toBe('failed');
     expect(body.wahaSyncError).toContain('koneksi WAHA putus');
+  });
+
+  it('ADVERSARIAL Fase 4: precheck already → sync WAHA TIDAK dipanggil, 200 sudah sesuai', async () => {
+    vi.spyOn(pinSyncService, 'precheckPinAction').mockResolvedValue({
+      status: 'already',
+      waIsPinned: false,
+      source: 'lid',
+    });
+    const syncSpy = vi
+      .spyOn(whatsappProviderService, 'syncPinToWhatsAppForConversation')
+      .mockResolvedValue({ status: 'ok' });
+
+    const res = await pinViaApi(false);
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.wahaSync).toBe('already');
+    expect(body.wahaAlreadySynced).toBe(true);
+    expect(body.status).toBe('already_unpinned');
+    expect(body.isPinned).toBe(false);
+    expect(syncSpy).not.toHaveBeenCalled();
   });
 
   it('flag tenant OFF → wahaSync:"disabled" tanpa field error', async () => {

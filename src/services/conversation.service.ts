@@ -159,11 +159,13 @@ export class ConversationService {
     }
     const current = await this.getConversationById(conversationId, tenantId);
     const now = isPinned ? new Date() : null;
+    const changedAt = new Date();
 
     try {
       const updated = await this.updateConversationScoped(conversationId, tenantId, {
         is_pinned: isPinned,
         pinned_at: now,
+        pin_state_changed_at: changedAt,
       });
       if (!updated) return null;
       setMemoryConversation(conversationId, updated);
@@ -174,6 +176,7 @@ export class ConversationService {
       if (current) {
         current.is_pinned = isPinned;
         current.pinned_at = now;
+        current.pin_state_changed_at = changedAt;
         setMemoryConversation(conversationId, current);
         return current;
       }
@@ -202,6 +205,58 @@ export class ConversationService {
       return { reachable: true, exists: true, isPinned: row.is_pinned === true };
     } catch {
       return { reachable: false, exists: false, isPinned: false };
+    }
+  }
+
+  /**
+   * Terapkan status pin eksternal (sumber WhatsApp) dengan CAS tenant-scoped.
+   *
+   * Penulis hanya berhasil bila baris DB masih persis pada `expected`
+   * (is_pinned + pinned_at + pin_state_changed_at hasil baca sebelumnya);
+   * bila aksi user menyela di antaranya, updateMany menghasilkan count 0 dan
+   * pemanggil menerima 'conflict' — data user TIDAK ditimpa. Kegagalan DB
+   * fail-closed sebagai 'error' (mengikuti pola getPinStatus), bukan fallback
+   * memori: memori hanya diselaraskan SETELAH DB terkonfirmasi ter-update.
+   * Tidak pernah melempar ke pemanggil.
+   */
+  public async applyExternalPinState(
+    conversationId: string,
+    tenantId: string,
+    target: { isPinned: boolean; pinnedAt: Date | null },
+    expected: { isPinned: boolean; pinnedAt: Date | null; pinStateChangedAt: Date | null }
+  ): Promise<{ outcome: 'updated' | 'conflict' | 'not_found' | 'error'; conversation?: any }> {
+    const now = new Date();
+    try {
+      const res = await prisma.conversation.updateMany({
+        where: {
+          id: conversationId,
+          tenant_id: tenantId,
+          is_pinned: expected.isPinned,
+          pinned_at: expected.pinnedAt,
+          pin_state_changed_at: expected.pinStateChangedAt,
+        },
+        data: {
+          is_pinned: target.isPinned,
+          pinned_at: target.isPinned ? target.pinnedAt : null,
+          pin_state_changed_at: now,
+        },
+      });
+      if (res.count === 0) {
+        const exists = await prisma.conversation.findFirst({
+          where: { id: conversationId, tenant_id: tenantId },
+          select: { id: true },
+        });
+        return { outcome: exists ? 'conflict' : 'not_found' };
+      }
+      const updated = await prisma.conversation.findFirst({
+        where: { id: conversationId, tenant_id: tenantId },
+      });
+      if (!updated) return { outcome: 'not_found' };
+      setMemoryConversation(conversationId, updated);
+      return { outcome: 'updated', conversation: updated };
+    } catch (error) {
+      console.warn('[Conversation Service] applyExternalPinState DB error:', (error as Error)?.message);
+      return { outcome: 'error' };
     }
   }
 

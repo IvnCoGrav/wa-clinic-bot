@@ -5,6 +5,7 @@ import { resolveSessionTenantId } from './route-helpers';
 import { logRouteError } from '../shared/route-error-logger';
 import { logBestEffortError } from '../../utils/safe-catch';
 import { whatsappProviderService } from '../../services/whatsapp-provider.service';
+import { pinSyncService, type PinPrecheckResult } from '../../services/pin-sync.service';
 
 /**
  * livechat-pin.route.ts — Semat/lepas sematan percakapan (Pin/Unpin).
@@ -42,6 +43,17 @@ export function registerLiveChatPinRoutes(fastify: FastifyInstance): void {
         success: false,
         error: 'Body wajib memuat isPinned (boolean).',
       });
+    }
+
+    // Pre-check read-only (Fase 4): baca status pin WA satu percakapan.
+    // Bila WA sudah sesuai target, write WAHA dilewati (branch 'already'
+    // di bawah). Gagal baca tidak memblokir: fallback aksi normal.
+    let precheck: PinPrecheckResult = { status: 'unknown' };
+    try {
+      precheck = await pinSyncService.precheckPinAction(tenantId, id, isPinned);
+    } catch (precheckErr) {
+      logBestEffortError('livechat.pin_precheck', precheckErr);
+      precheck = { status: 'unavailable' };
     }
 
     try {
@@ -88,6 +100,24 @@ export function registerLiveChatPinRoutes(fastify: FastifyInstance): void {
         });
       } catch (_scErr4) { logBestEffortError('livechat.livechat_hub', _scErr4); }
 
+      // Pre-check 'already': WhatsApp sudah sesuai target — jangan kirim
+      // write pin/unpin lagi. State lokal + SSE di atas sudah diselaraskan.
+      if (precheck.status === 'already') {
+        return reply.status(200).send({
+          success: true,
+          isPinned: updated.is_pinned,
+          wahaSync: 'already',
+          wahaAlreadySynced: true,
+          status: isPinned ? 'already_pinned' : 'already_unpinned',
+          message: isPinned
+            ? 'Percakapan sudah disematkan di WhatsApp.'
+            : 'Percakapan sudah tidak disematkan di WhatsApp.',
+        });
+      }
+      if (precheck.status === 'unknown' || precheck.status === 'unavailable') {
+        console.warn(`[PIN PRECHECK] tenant=${tenantId} conv=${id} status=${precheck.status} -> fallback aksi normal`);
+      }
+
       // Sinkronisasi pin ke WhatsApp (App State) — hanya bila flag tenant aktif.
       // Kegagalan sinkron TIDAK membatalkan pin internal; dilaporkan jujur
       // sebagai `wahaSync` agar UI tidak mengklaim WhatsApp sudah berubah.
@@ -118,4 +148,24 @@ export function registerLiveChatPinRoutes(fastify: FastifyInstance): void {
 
   fastify.patch('/api/admin/live-chat/conversations/:id/pin', togglePinConversationHandler);
   fastify.patch('/api/admin/conversations/:id/pin', togglePinConversationHandler);
+
+  // Refresh status pin satu percakapan dari WhatsApp (request-driven,
+  // targeted — DIPICU dashboard saat percakapan dibuka / tab terlihat /
+  // SSE reconnect; TIDAK ADA cron/polling). Tenant dari sesi (helper
+  // existing); route terdaftar di dalam adminRoutes sehingga preHandler
+  // auth + RBAC scope admin berlaku sama seperti route pin PATCH.
+  fastify.post('/api/admin/live-chat/conversations/:id/pin/refresh', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const tenantId = resolveSessionTenantId(request);
+    try {
+      const result = await pinSyncService.refreshConversationPin(tenantId, id);
+      if (result.status === 'not_found') {
+        return reply.status(404).send({ success: false, error: 'Percakapan tidak ditemukan.' });
+      }
+      return reply.status(200).send({ success: true, ...result });
+    } catch (err: any) {
+      logRouteError(request, err, 'admin.livechat.pin_refresh');
+      return reply.status(500).send({ success: false, error: err?.message || 'Gagal menyegarkan status sematan.' });
+    }
+  });
 }

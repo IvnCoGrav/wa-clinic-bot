@@ -1169,6 +1169,50 @@
         "src/routes/admin/follow-up.subroute.ts"
       ],
       "test": "tests/unit/whatsapp-provider-health.test.ts"
+    },
+    {
+      "id": "whatsapp.pin_state_domain",
+      "title": "Normalisasi status pin WhatsApp (domain pin-state)",
+      "description": "Normalisasi nilai pinned WAHA (timestamp ms/detik, null/0 = lepas, kunci absen/negatif/NaN = tidak diketahui), konstruksi JID target PN/LID dari nomor customer, dan resolusi baris otoritatif dengan prioritas LID lalu PN. Murni tanpa I/O.",
+      "canonical": "src/domain/pin-state.ts",
+      "exports": [
+        "NormalizedWahaPin",
+        "normalizeWahaPinnedValue",
+        "buildPinTargetJids",
+        "resolveAuthoritativePinRow"
+      ],
+      "forbiddenDeclarations": [
+        "NormalizedWahaPin",
+        "normalizeWahaPinnedValue",
+        "buildPinTargetJids",
+        "resolveAuthoritativePinRow"
+      ],
+      "allowedFiles": [
+        "src/domain/pin-state.ts"
+      ],
+      "test": "tests/unit/pin-state.test.ts"
+    },
+    {
+      "id": "whatsapp.pin_sync_service",
+      "title": "Sinkronisasi status pin WhatsApp targeted per percakapan",
+      "description": "Refresh & pre-check status pin satu percakapan dari WAHA secara targeted per tenant (getWahaClientForTenant, single-flight read, cache LID TTL): flag OFF/provider WABA = disabled tanpa panggilan WAHA; refresh menerapkan hasil lewat CAS conversationService.applyExternalPinState + grace lalu SSE conversation.updated; pre-check read-only tanpa grace/tulis/SSE. Tanpa scan daftar chat dan tanpa cron/polling.",
+      "canonical": "src/services/pin-sync.service.ts",
+      "exports": [
+        "PinSyncService",
+        "PinRefreshResult",
+        "PinPrecheckResult",
+        "pinSyncService"
+      ],
+      "forbiddenDeclarations": [
+        "PinSyncService",
+        "PinRefreshResult",
+        "PinPrecheckResult",
+        "pinSyncService"
+      ],
+      "allowedFiles": [
+        "src/services/pin-sync.service.ts"
+      ],
+      "test": "tests/unit/conversation-pin-refresh.test.ts"
     }
   ]
 }

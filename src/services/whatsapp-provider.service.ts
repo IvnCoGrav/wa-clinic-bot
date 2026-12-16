@@ -1,6 +1,6 @@
 import { prisma } from '../db/client';
 import { wahaClient } from '../integrations/waha/client';
-import { resolveGatewayForTenant } from '../integrations/whatsapp/factory';
+import { resolveGatewayForTenant, getWahaClientForTenant } from '../integrations/whatsapp/factory';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { buildWahaWebhookHeaders } from '../config/waha-webhook-auth';
 import { logBestEffortError } from '../utils/safe-catch';
@@ -439,9 +439,12 @@ export class WhatsappProviderService {
     try {
       const tenant = await prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { sync_pin_to_whatsapp: true },
+        select: { sync_pin_to_whatsapp: true, whatsapp_provider: true },
       });
       if (!tenant?.sync_pin_to_whatsapp) {
+        return { status: 'disabled' };
+      }
+      if ((tenant as any)?.whatsapp_provider === 'WABA') {
         return { status: 'disabled' };
       }
 
@@ -455,7 +458,8 @@ export class WhatsappProviderService {
       }
 
       const chatId = phone.includes('@') ? phone : `${phone}@s.whatsapp.net`;
-      const ok = await wahaClient.pinChat(chatId, pin);
+      const client = await getWahaClientForTenant(tenantId);
+      const ok = client.pinChat ? await client.pinChat(chatId, pin) : false;
       if (!ok) {
         return { status: 'failed', error: 'WAHA menolak sinkronisasi pin (sesi tidak aktif atau endpoint tidak tersedia).' };
       }

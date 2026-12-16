@@ -3,6 +3,7 @@ import { buildApp } from '../../src/app';
 import { customerService } from '../../src/services/customer.service';
 import { conversationService } from '../../src/services/conversation.service';
 import { getLiveChatHub } from '../../src/services/live-chat-hub.service';
+import { pinSyncService } from '../../src/services/pin-sync.service';
 import { prisma } from '../../src/db/client';
 import { FastifyInstance } from 'fastify';
 import { DEFAULT_TENANT_ID } from '../../src/config/tenant';
@@ -35,6 +36,9 @@ describe('Live Chat pin percakapan — kontrak deterministik & anti status palsu
   beforeEach(() => {
     // Jangan biarkan riwayat panggilan test sebelumnya bocor antar-kasus.
     vi.clearAllMocks();
+    // Fase 4: pre-check dimock 'unavailable' agar fokus kontrak lama
+    // (degraded/400/404/503) tidak bergantung pada bacaan WAHA/DB.
+    vi.spyOn(pinSyncService, 'precheckPinAction').mockResolvedValue({ status: 'unavailable' });
     // Default setiap test: DB offline (paritas perilaku setup test global).
     vi.mocked(prisma.conversation.findUnique).mockRejectedValue(new Error('Database offline'));
     vi.mocked(prisma.conversation.findFirst).mockRejectedValue(new Error('Database offline'));

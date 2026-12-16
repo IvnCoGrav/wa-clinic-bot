@@ -204,6 +204,7 @@ model Conversation {
   last_customer_message_at    DateTime?
   is_pinned                   Boolean            @default(false)
   pinned_at                   DateTime?
+  pin_state_changed_at        DateTime?
   is_manual_unread            Boolean            @default(false)
   // Pulse alert kekecewaan pasien (Fase 4). Sumber sinyal = STATE/SLA (detik sejak
   // inbound terakhir tanpa balasan ADMIN nyata), BUKAN pencocokan kata kunci.
