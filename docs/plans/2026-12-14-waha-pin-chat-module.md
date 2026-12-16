@@ -12,13 +12,15 @@
 > | 0 Build baseline | SELESAI (alternatif) | `yarn install` penuh gagal: disk C: ±2 GB (`No space left on device`). Diganti build **overlay** di atas image resmi |
 > | 1 Patch 3 file | SELESAI | `waha-pin\overlay-2026.7.2` (JS) + `waha-2026.7.2\src`, `waha-2026.11.1\src` (TS) |
 > | 2 Build + swap | SELESAI | `waha-pin:2026.7.2-test2` berjalan; volume `waha_sessions` sama; backup volume tersedia |
-> | 3 Uji pin | **TERBUKTI SEBAGIAN** | `POST /pin` → **201**; unpin gagal `service-unavailable` → dipatch ke `OP.REMOVE` (**belum terverifikasi**) |
+> | 3 Uji pin | **REOPENED — insiden `device_removed`; kembali ke protokol SET standar** | `POST /pin` → **201**; unpin gagal `service-unavailable` saat gangguan Meta-wide → dipatch ke `OP.REMOVE` (**TERBUKTI SALAH** 2026-12-15: rangkaian pin/unpin memakai patch diikuti `401 device_removed` 00:24:29 UTC sesi `FAILED`). Jangan ulangi patch `OP.REMOVE`; perbaikan di `plans/2026-12-15-waha-pin-protocol-fix.md` (repo: `docs/plans/` bila disalin) |
 > | 4 Naik 2026.11.1 | SOURCE SIAP, build ditunda | disk |
 > | 5 Integrasi aplikasi | SELESAI | flag tenant, client, seam, route `wahaSync`, UI toggle, 22 tes, docs |
 >
 > **Blocker verifikasi:** gangguan Meta-wide 14 Des 2026 mulai 04:09–04:13 UTC (Facebook, Messenger, WhatsApp).
 > HP resmi juga tidak bisa kirim/terima. Uji pin/unpin harus diulang setelah Meta pulih — panduan:
 > `C:\Users\User\Documents\waha-pin\SWITCH-WAHA.md`
+>
+> **Perbaikan protokol (2026-12-15):** lihat [`plans/2026-12-15-waha-pin-protocol-fix.md`](../../plans/2026-12-15-waha-pin-protocol-fix.md) — Fase 3 di-reopen, patch `OP.REMOVE` dilarang, kembali ke `OP.SET` standar.
 
 - **Tanggal:** 2026-12-14
 - **Status:** PLAN FINAL — belum ada eksekusi kode. Menunggu persetujuan.

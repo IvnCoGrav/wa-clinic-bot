@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **59 modul**.
+Total kapabilitas terdaftar: **61 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -69,6 +69,8 @@ Total kapabilitas terdaftar: **59 modul**.
 | `time.wib` | **Waktu Indonesia Barat (WIB)**<br>Operasi waktu dan tanggal berbasis WIB (UTC+7), offset milidetik, konversi UTC, dan batasan hari WIB. | [`src/utils/wib-time.ts`](../src/utils/wib-time.ts) | `WIB_OFFSET_MS`, `getWibNow`, `wibDayBoundsUtc`, `formatWibTime`, `wibDayRangeToUtc`, `formatWibDateYYYYMMDD`, `getWibDayName` | [`wib-time-consolidation.test.ts`](../tests/unit/wib-time-consolidation.test.ts) |
 | `treatment.catalog_value` | **Resolusi nilai treatment dari katalog**<br>Mencari harga treatment (promo/original) dari katalog tenant dengan pencocokan alias, bundle, multi-item, dan fallback kategori — tanpa DB langsung. | [`src/services/treatment-value.service.ts`](../src/services/treatment-value.service.ts) | `resolveTreatmentValue` | [`capi-value-no-hardcode.test.ts`](../tests/unit/capi-value-no-hardcode.test.ts) |
 | `whatsapp.message_id` | **Validasi & klasifikasi format WhatsApp Message ID**<br>Leaf util murni tanpa I/O untuk validasi format message ID reply_to per provider (WAHA serialized vs WABA wamid) dan deteksi error format ID untuk fallback fail-open. | [`src/utils/whatsapp-message-id.ts`](../src/utils/whatsapp-message-id.ts) | `isValidReplyToForProvider`, `isReplyIdFormatError` | [`whatsapp-message-id.test.ts`](../tests/unit/whatsapp-message-id.test.ts) |
+| `whatsapp.pin_state_domain` | **Normalisasi status pin WhatsApp (domain pin-state)**<br>Normalisasi nilai pinned WAHA (timestamp ms/detik, null/0 = lepas, kunci absen/negatif/NaN = tidak diketahui), konstruksi JID target PN/LID dari nomor customer, dan resolusi baris otoritatif dengan prioritas LID lalu PN. Murni tanpa I/O. | [`src/domain/pin-state.ts`](../src/domain/pin-state.ts) | `NormalizedWahaPin`, `normalizeWahaPinnedValue`, `buildPinTargetJids`, `resolveAuthoritativePinRow` | [`pin-state.test.ts`](../tests/unit/pin-state.test.ts) |
+| `whatsapp.pin_sync_service` | **Sinkronisasi status pin WhatsApp targeted per percakapan**<br>Refresh & pre-check status pin satu percakapan dari WAHA secara targeted per tenant (getWahaClientForTenant, single-flight read, cache LID TTL): flag OFF/provider WABA = disabled tanpa panggilan WAHA; refresh menerapkan hasil lewat CAS conversationService.applyExternalPinState + grace lalu SSE conversation.updated; pre-check read-only tanpa grace/tulis/SSE. Tanpa scan daftar chat dan tanpa cron/polling. | [`src/services/pin-sync.service.ts`](../src/services/pin-sync.service.ts) | `PinSyncService`, `PinRefreshResult`, `PinPrecheckResult`, `pinSyncService` | [`conversation-pin-refresh.test.ts`](../tests/unit/conversation-pin-refresh.test.ts) |
 | `whatsapp.send_failure` | **Klasifikasi kegagalan kirim WhatsApp kanonis**<br>Klasifier murni kegagalan kirim WAHA/WABA menjadi PROVIDER_DOWN/RATE_LIMIT/RECIPIENT_INVALID/CONTENT_REJECTED/CUTOFF/UNKNOWN dengan httpStatus & retryable — satu seam agar driver tidak membuang status HTTP dan worker follow-up dapat membedakan gangguan provider dari kesalahan item. | [`src/integrations/whatsapp/send-failure.ts`](../src/integrations/whatsapp/send-failure.ts) | `classifySendFailure`, `SendFailureKind`, `NormalizedSendFailure` | [`whatsapp-send-failure-classifier.test.ts`](../tests/unit/whatsapp-send-failure-classifier.test.ts) |
 
 ## 2. Rincian Modul & Aturan Guardrail
@@ -594,6 +596,24 @@ Total kapabilitas terdaftar: **59 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `isValidReplyToForProvider`, `isReplyIdFormatError`
 - **File yang Diizinkan:** `src/utils/whatsapp-message-id.ts`
 - **File Test:** [`tests/unit/whatsapp-message-id.test.ts`](../tests/unit/whatsapp-message-id.test.ts)
+
+### `whatsapp.pin_state_domain` — Normalisasi status pin WhatsApp (domain pin-state)
+
+- **Deskripsi:** Normalisasi nilai pinned WAHA (timestamp ms/detik, null/0 = lepas, kunci absen/negatif/NaN = tidak diketahui), konstruksi JID target PN/LID dari nomor customer, dan resolusi baris otoritatif dengan prioritas LID lalu PN. Murni tanpa I/O.
+- **File Kanonis:** [`src/domain/pin-state.ts`](../src/domain/pin-state.ts)
+- **Ekspor Kanonis:** `NormalizedWahaPin`, `normalizeWahaPinnedValue`, `buildPinTargetJids`, `resolveAuthoritativePinRow`
+- **Simbol Terlarang di Luar Kanonis:** `NormalizedWahaPin`, `normalizeWahaPinnedValue`, `buildPinTargetJids`, `resolveAuthoritativePinRow`
+- **File yang Diizinkan:** `src/domain/pin-state.ts`
+- **File Test:** [`tests/unit/pin-state.test.ts`](../tests/unit/pin-state.test.ts)
+
+### `whatsapp.pin_sync_service` — Sinkronisasi status pin WhatsApp targeted per percakapan
+
+- **Deskripsi:** Refresh & pre-check status pin satu percakapan dari WAHA secara targeted per tenant (getWahaClientForTenant, single-flight read, cache LID TTL): flag OFF/provider WABA = disabled tanpa panggilan WAHA; refresh menerapkan hasil lewat CAS conversationService.applyExternalPinState + grace lalu SSE conversation.updated; pre-check read-only tanpa grace/tulis/SSE. Tanpa scan daftar chat dan tanpa cron/polling.
+- **File Kanonis:** [`src/services/pin-sync.service.ts`](../src/services/pin-sync.service.ts)
+- **Ekspor Kanonis:** `PinSyncService`, `PinRefreshResult`, `PinPrecheckResult`, `pinSyncService`
+- **Simbol Terlarang di Luar Kanonis:** `PinSyncService`, `PinRefreshResult`, `PinPrecheckResult`, `pinSyncService`
+- **File yang Diizinkan:** `src/services/pin-sync.service.ts`
+- **File Test:** [`tests/unit/conversation-pin-refresh.test.ts`](../tests/unit/conversation-pin-refresh.test.ts)
 
 ### `whatsapp.send_failure` — Klasifikasi kegagalan kirim WhatsApp kanonis
 
