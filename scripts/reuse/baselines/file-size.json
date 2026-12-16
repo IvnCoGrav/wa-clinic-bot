@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFromCommit": "13f5339d",
+  "generatedFromCommit": "7543182f",
   "maxLines": 1500,
   "files": [
     {
@@ -17,7 +17,7 @@
     },
     {
       "file": "src/integrations/waha/client.ts",
-      "lines": 1804
+      "lines": 1886
     },
     {
       "file": "src/services/copilot/copilot-tools.ts",

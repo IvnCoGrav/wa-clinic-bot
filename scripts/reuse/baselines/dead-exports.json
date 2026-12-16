@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFromCommit": "13f5339d",
+  "generatedFromCommit": "7543182f",
   "deadExports": [
     {
       "type": "DEAD_EXPORT",
@@ -798,7 +798,7 @@
       "name": "WAHA_STATUS_WITHOUT_QR",
       "kind": "variable",
       "file": "src/services/whatsapp-provider.service.ts",
-      "line": 42
+      "line": 43
     },
     {
       "type": "DEAD_EXPORT",

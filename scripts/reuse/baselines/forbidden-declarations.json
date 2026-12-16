@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFromCommit": "13f5339d",
+  "generatedFromCommit": "7543182f",
   "violations": [
     {
       "type": "FORBIDDEN_DECLARATION",

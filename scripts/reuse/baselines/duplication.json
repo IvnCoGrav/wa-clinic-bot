@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedFromCommit": "13f5339d",
+  "generatedFromCommit": "7543182f",
   "groups": [],
   "structuralGroups": [
     {
@@ -41,32 +41,32 @@
       "files": [
         {
           "file": "src/integrations/whatsapp/waba.driver.ts",
-          "line": 52,
+          "line": 53,
           "name": "sendReactionMessage"
         },
         {
           "file": "src/integrations/whatsapp/waba.driver.ts",
-          "line": 106,
+          "line": 123,
           "name": "sendTextMessage"
         },
         {
           "file": "src/integrations/whatsapp/waba.driver.ts",
-          "line": 146,
+          "line": 179,
           "name": "sendTemplateMessage"
         },
         {
           "file": "src/integrations/whatsapp/waba.driver.ts",
-          "line": 197,
+          "line": 245,
           "name": "sendImageMessage"
         },
         {
           "file": "src/integrations/whatsapp/waha.driver.ts",
-          "line": 118,
+          "line": 151,
           "name": "sendReactionMessage"
         },
         {
           "file": "src/integrations/whatsapp/waha.driver.ts",
-          "line": 162,
+          "line": 195,
           "name": "sendImageMessage"
         }
       ]
