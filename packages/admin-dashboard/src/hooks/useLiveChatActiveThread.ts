@@ -29,6 +29,7 @@ export interface UseLiveChatActiveThreadParams {
   customerDetailData: any;
   setCustomerDetailData: (data: any) => void;
   refreshChatItem: (convId: string) => Promise<any>;
+  refreshPinState?: (conversationId: string) => Promise<void> | void;
   replyTextRef: React.MutableRefObject<string>;
   setHasReplyText: (hasText: boolean) => void;
   toast: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -50,6 +51,7 @@ export function useLiveChatActiveThread({
   customerDetailData,
   setCustomerDetailData,
   refreshChatItem,
+  refreshPinState,
   replyTextRef,
   setHasReplyText,
   toast,
@@ -61,6 +63,7 @@ export function useLiveChatActiveThread({
   const [threadLoadError, setThreadLoadError] = useState<string | null>(null);
   const activeThreadRequestIdRef = useRef(0);
   const loadedThreadConvIdRef = useRef<string | null>(null);
+  const pinRefreshDoneForIdRef = useRef<string | null>(null);
 
   const [hasMoreOlderMessages, setHasMoreOlderMessages] = useState(false);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
@@ -643,6 +646,12 @@ export function useLiveChatActiveThread({
       setMessages([]);
       setThreadLoadError(null);
       loadThread(selectedId);
+      // Refresh target status pin WA sekali per perubahan percakapan
+      // terpilih (best-effort; guard ref menahan rerun effect).
+      if (refreshPinState && pinRefreshDoneForIdRef.current !== selectedId) {
+        pinRefreshDoneForIdRef.current = selectedId;
+        void refreshPinState(selectedId);
+      }
       if (!chatsRef.current.some((c) => c.conversationId === selectedId)) {
         apiRequest(`/api/admin/live-chat/conversations/${selectedId}`)
           .then((res) => {
@@ -659,11 +668,12 @@ export function useLiveChatActiveThread({
       }
     } else {
       loadedThreadConvIdRef.current = null;
+      pinRefreshDoneForIdRef.current = null;
       setMessages([]);
       setThreadLoadError(null);
       setIsThreadLoading(false);
     }
-  }, [selectedId, loadThread, chatsRef, setChats, replyTextRef, setHasReplyText]);
+  }, [selectedId, loadThread, chatsRef, setChats, replyTextRef, setHasReplyText, refreshPinState]);
 
   return {
     messages,

@@ -534,8 +534,8 @@ export const Settings: React.FC = () => {
     const isConfirm = await confirm({
       title: newVal ? 'Sinkronkan Pin ke WhatsApp?' : 'Matikan Sinkronisasi Pin?',
       message: newVal
-        ? 'Pin percakapan di dashboard akan ikut disematkan di aplikasi WhatsApp (App State). Mutasi App State pernah memicu logout perangkat (device_removed) — aktifkan hanya untuk nomor yang siap di-scan ulang QR bila terjadi masalah.'
-        : 'Pin percakapan kembali hanya berlaku di dashboard. Pin yang sudah terpasang di WhatsApp tidak diubah.',
+        ? 'Pin percakapan di dashboard akan ikut disematkan di aplikasi WhatsApp (App State), dan perubahan pin dari HP akan muncul/diselaraskan di dashboard saat percakapan dibuka atau saat aksi pin/unpin dicek. Mutasi App State pernah memicu logout perangkat (device_removed) — aktifkan hanya untuk nomor yang siap di-scan ulang QR bila terjadi masalah.'
+        : 'Pin percakapan kembali hanya berlaku di dashboard dan perubahan pin dari HP tidak diselaraskan. Pin yang sudah terpasang di WhatsApp tidak diubah.',
       confirmText: newVal ? 'Ya, Aktifkan' : 'Ya, Matikan',
       danger: newVal,
     });

@@ -250,8 +250,8 @@ export const WhatsAppProviderPanel: React.FC<Props> = ({
                 </h4>
                 <p className="text-[11px] text-ink-3 leading-relaxed">
                   {syncPinToWhatsApp
-                    ? 'Pin di dashboard ikut disematkan di aplikasi WhatsApp (App State). Risiko: mutasi App State pernah memicu logout perangkat — hanya untuk nomor yang siap di-scan ulang bila bermasalah.'
-                    : 'Pin hanya berlaku di dashboard (database internal). Aktifkan hanya bila Anda menerima risiko App State WhatsApp.'}
+                    ? 'Pin di dashboard ikut disematkan di WhatsApp (App State); perubahan pin dari HP muncul/diselaraskan saat percakapan dibuka atau saat aksi pin/unpin dicek. Risiko: mutasi App State pernah memicu logout perangkat — hanya untuk nomor yang siap di-scan ulang bila bermasalah.'
+                    : 'Pin hanya berlaku di dashboard (database internal); perubahan pin dari HP tidak diselaraskan. Aktifkan hanya bila Anda menerima risiko App State WhatsApp.'}
                 </p>
               </div>
               <div className="flex items-center gap-3 flex-shrink-0">

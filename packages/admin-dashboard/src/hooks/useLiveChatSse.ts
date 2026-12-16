@@ -18,6 +18,7 @@ export interface UseLiveChatSseParams {
   loadChats: (reset?: boolean) => Promise<void>;
   refreshTotalUnread: (immediate?: boolean) => void;
   loadThread: (convId: string, focusId?: string) => Promise<void>;
+  refreshPinState?: (conversationId: string) => Promise<void> | void;
   setChatBotActive: React.Dispatch<React.SetStateAction<boolean>>;
   setChats: React.Dispatch<React.SetStateAction<LiveChatItem[]>>;
   chatsRef: React.MutableRefObject<LiveChatItem[]>;
@@ -53,6 +54,7 @@ export function useLiveChatSse({
   loadChats,
   refreshTotalUnread,
   loadThread,
+  refreshPinState,
   setChatBotActive,
   setChats,
   chatsRef,
@@ -93,6 +95,7 @@ export function useLiveChatSse({
           refreshTotalUnread(true);
           if (selectedIdRef.current) {
             loadThread(selectedIdRef.current);
+            refreshPinState?.(selectedIdRef.current);
           }
         }
       },
@@ -645,6 +648,7 @@ export function useLiveChatSse({
           refreshTotalUnread();
           if (selectedIdRef.current) {
             void loadThread(selectedIdRef.current);
+            refreshPinState?.(selectedIdRef.current);
           }
         } else {
           loadChats(true);

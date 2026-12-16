@@ -260,11 +260,49 @@ export function useLiveChatThreads({
         chatsRef.current = sorted;
         return sorted;
       });
+      if ((res as any)?.wahaSync === 'already' || (res as any)?.wahaAlreadySynced) {
+        toast(
+          (res as any)?.message ||
+            (newPinned
+              ? 'Percakapan sudah disematkan di WhatsApp.'
+              : 'Percakapan sudah tidak disematkan di WhatsApp.'),
+          'info'
+        );
+        return;
+      }
       toast(newPinned ? 'Percakapan disematkan di atas.' : 'Sematan percakapan dilepas.', 'success');
     } catch (err: any) {
       toast(`Gagal mengubah status sematan: ${err.message}`, 'error');
     }
   }, [refreshChatItem, sortChats, toast]);
+
+  // Best-effort targeted: minta server menyegarkan status pin SATU
+  // percakapan dari WhatsApp. Senyap bila gagal/flag OFF — daftar lama
+  // tetap tampil dan penyegaran berikutnya datang dari SSE/pilihan chat.
+  const refreshPinState = useCallback(async (conversationId: string) => {
+    if (!conversationId) return;
+    try {
+      const res: any = await apiRequest(
+        `/api/admin/live-chat/conversations/${conversationId}/pin/refresh`,
+        { method: 'POST' }
+      );
+      if ((res?.status === 'updated' || res?.status === 'unchanged') && typeof res?.isPinned === 'boolean') {
+        const nextPinnedAt = typeof res?.pinnedAt === 'string' || res?.pinnedAt === null ? res.pinnedAt : null;
+        setChats((prev) => {
+          const updated = prev.map((c) =>
+            c.conversationId === conversationId
+              ? { ...c, isPinned: res.isPinned, pinnedAt: nextPinnedAt }
+              : c
+          );
+          const sorted = sortChats(updated);
+          chatsRef.current = sorted;
+          return sorted;
+        });
+      }
+    } catch {
+      // safe-catch-ok: penyegaran pin adalah pelengkap; kegagalan tidak mengganggu chat.
+    }
+  }, [sortChats]);
 
   const handleToggleReadStatus = useCallback(async (chat: LiveChatItem) => {
     const isCurrentlyUnread = (chat.unreadCount || 0) > 0 || chat.isManualUnread;
@@ -460,6 +498,7 @@ export function useLiveChatThreads({
     refreshTotalUnread,
     handleSyncHistory,
     handleTogglePin,
+    refreshPinState,
     handleToggleReadStatus,
     handleDismissFrustration,
     handleMarkAllAsRead,
