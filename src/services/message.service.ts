@@ -472,36 +472,21 @@ export class MessageService {
     // PLAN 8 FASE 5c: tulis via Repository seam (fail-closed di produksi).
     // DB error → THROW (pemanggil/queue menangani via retry), BUKAN objek fiktif.
     const repo = (await import('../repositories/message.repository')).getMessageRepository();
-    const [savedMsg] = await Promise.all([
-      repo.create({
-        tenant_id: data.tenantId,
-        conversation_id: data.conversationId,
-        direction: data.direction,
-        content: data.content,
-        wa_message_id: data.waMessageId || null,
-        payload_raw: data.payloadRaw ? JSON.parse(JSON.stringify(data.payloadRaw)) : undefined,
-        sender_type: data.senderType ?? (data.direction === 'INBOUND' || (data.direction as any) === Direction.INBOUND ? 'CUSTOMER' : 'BOT'),
-        sender_name: data.senderName ?? undefined,
-        delivery_status: data.deliveryStatus ?? undefined,
-        meta_error_code: data.metaErrorCode ?? undefined,
-        meta_error_desc: data.metaErrorDesc ?? undefined,
-        created_at: data.createdAt || undefined,
-        read_at: effectiveReadAt ?? undefined,
-      }),
-      prisma.conversation?.update
-        ? prisma.conversation
-            .update({
-              where: { id: data.conversationId },
-              data: {
-                last_message_at: effectiveMsgDate,
-                updated_at: new Date(),
-              },
-            })
-            ?.catch?.((convErr: any) => {
-              console.warn('[MESSAGE LOG CONV UPDATE WARN]', convErr.message);
-            })
-        : Promise.resolve(),
-    ]);
+    const savedMsg = await repo.create({
+      tenant_id: data.tenantId,
+      conversation_id: data.conversationId,
+      direction: data.direction,
+      content: data.content,
+      wa_message_id: data.waMessageId || null,
+      payload_raw: data.payloadRaw ? JSON.parse(JSON.stringify(data.payloadRaw)) : undefined,
+      sender_type: data.senderType ?? (data.direction === 'INBOUND' || (data.direction as any) === Direction.INBOUND ? 'CUSTOMER' : 'BOT'),
+      sender_name: data.senderName ?? undefined,
+      delivery_status: data.deliveryStatus ?? undefined,
+      meta_error_code: data.metaErrorCode ?? undefined,
+      meta_error_desc: data.metaErrorDesc ?? undefined,
+      created_at: effectiveMsgDate,
+      read_at: effectiveReadAt ?? undefined,
+    });
     saved = savedMsg;
     if (!saved) {
       throw new Error('Prisma create returned null/undefined (DB offline)');
@@ -511,6 +496,59 @@ export class MessageService {
     if (memoryMessages.length > MAX_MEMORY_MESSAGES) {
       memoryMessages.splice(0, memoryMessages.length - MAX_MEMORY_MESSAGES);
     }
+
+    // Update conversations.last_message_at secara MONOTONIK (jangan mundurkan bila sudah ada pesan
+    // lebih baru, namun tetap koreksi bila ini satu-satunya/pesan terbaru pada percakapan baru).
+    if (prisma.conversation?.updateMany) {
+      await prisma.conversation
+        .updateMany({
+          where: {
+            id: data.conversationId,
+            tenant_id: data.tenantId,
+            OR: [
+              { last_message_at: { lt: effectiveMsgDate } },
+              {
+                messages: {
+                  none: {
+                    id: { not: saved.id },
+                    created_at: { gt: effectiveMsgDate },
+                  },
+                },
+              },
+            ],
+          },
+          data: {
+            last_message_at: effectiveMsgDate,
+            updated_at: new Date(),
+          },
+        })
+        ?.catch?.((convErr: any) => {
+          console.warn('[MESSAGE LOG CONV UPDATE WARN]', convErr.message);
+        });
+    }
+    try {
+      const { conversationService } = await import('./conversation.service');
+      const memConv = conversationService
+        .getMemoryConversations()
+        .find((c) => c.id === data.conversationId && (!data.tenantId || c.tenant_id === data.tenantId));
+      if (memConv) {
+        const hasNewerInMem = memoryMessages.some(
+          (m) =>
+            m.conversation_id === data.conversationId &&
+            m.tenant_id === data.tenantId &&
+            m.id !== saved.id &&
+            new Date(m.created_at).getTime() > effectiveMsgDate.getTime()
+        );
+        const convMsgsCount = memoryMessages.filter(
+          (m) => m.conversation_id === data.conversationId && m.tenant_id === data.tenantId
+        ).length;
+        const existingTs = memConv.last_message_at ? new Date(memConv.last_message_at).getTime() : 0;
+        if (!hasNewerInMem && (!existingTs || existingTs < effectiveMsgDate.getTime() || convMsgsCount <= 1)) {
+          memConv.last_message_at = effectiveMsgDate;
+          memConv.updated_at = new Date();
+        }
+      }
+    } catch (_) {}
 
     // Efek samping pasca-simpan (dulu blok finally): resolusi sandbox, MQL,
     // reschedule follow-up, publish livechat, web push. Semua best-effort dengan
@@ -590,7 +628,8 @@ export class MessageService {
             senderName: data.senderName || resolvedCustomer?.name || null,
             messageId: saved?.id || null,
             waMessageId: data.waMessageId || null,
-            createdAt: saved?.created_at || new Date(),
+            createdAt: saved?.created_at || effectiveMsgDate,
+            readAt: saved?.read_at ?? effectiveReadAt ?? null,
             media: extractMediaFromPayload(data.payloadRaw),
             location: extractLocationFromPayload(data.payloadRaw),
             contact: data.payloadRaw?.contact || undefined,
@@ -934,7 +973,7 @@ export class MessageService {
     tenantId: string,
     revokedBy: string = 'ADMIN'
   ): Promise<boolean> {
-    const revokedContent = '🚫 Pesan ini telah ditarik';
+    // [AG] Pertahankan teks asli pesan (jangan ditimpa) agar tetap terbaca di bubble abu-abu LiveChat
     const now = new Date();
     const nowIso = now.toISOString();
     let conversationId: string | null = null;
@@ -956,6 +995,7 @@ export class MessageService {
     // ID kanonik untuk SSE (lihat updateMessageContent): frontend match via id internal.
     let resolvedMessageId = messageId;
     let resolvedWaMessageId: string | null = null;
+    let preservedContent: string | undefined;
 
     try {
       const msg = await prisma.message.findFirst({
@@ -968,17 +1008,25 @@ export class MessageService {
         resolvedMessageId = msg.id;
         resolvedWaMessageId = msg.wa_message_id ?? null;
         wasPinned = !!(msg.payload_raw as any)?.is_pinned;
+        const prevPayload =
+          typeof msg.payload_raw === 'object' && msg.payload_raw ? (msg.payload_raw as any) : {};
+        preservedContent =
+          (msg.content === '🚫 Pesan ini telah dihapus' || msg.content === '🚫 Pesan ini telah ditarik') &&
+          typeof prevPayload.original_content === 'string'
+            ? prevPayload.original_content
+            : msg.content;
         const updatedPayload = {
-          ...(typeof msg.payload_raw === 'object' && msg.payload_raw ? (msg.payload_raw as any) : {}),
+          ...prevPayload,
           is_revoked: true,
           revoked_at: nowIso,
+          revoked_by: revokedBy,
           is_pinned: false,
         };
         delete updatedPayload.pinned_by;
         delete updatedPayload.pinned_at;
 
         await updateScopedMessage(msg.id, tenantId, {
-          content: revokedContent,
+          content: preservedContent,
           is_revoked: true,
           revoked_at: now,
           revoked_by: revokedBy,
@@ -1013,16 +1061,22 @@ export class MessageService {
       if (inMem) {
         found = true;
         if (inMem.payload_raw?.is_pinned) wasPinned = true;
-        inMem.content = revokedContent;
-        inMem.is_revoked = true;
-        inMem.revoked_at = now;
-        inMem.revoked_by = revokedBy;
+        preservedContent =
+          (inMem.content === '🚫 Pesan ini telah dihapus' || inMem.content === '🚫 Pesan ini telah ditarik') &&
+          typeof inMem.payload_raw?.original_content === 'string'
+            ? inMem.payload_raw.original_content
+            : inMem.content;
         inMem.payload_raw = {
           ...inMem.payload_raw,
           is_revoked: true,
           revoked_at: nowIso,
+          revoked_by: revokedBy,
           is_pinned: false,
         };
+        inMem.content = preservedContent;
+        inMem.is_revoked = true;
+        inMem.revoked_at = now;
+        inMem.revoked_by = revokedBy;
         delete inMem.payload_raw.pinned_by;
         delete inMem.payload_raw.pinned_at;
         conversationId = inMem.conversation_id;
@@ -1067,8 +1121,9 @@ export class MessageService {
           conversationId,
           messageId: resolvedMessageId,
           waMessageId: resolvedWaMessageId,
-          content: revokedContent,
+          ...(preservedContent !== undefined ? { content: preservedContent } : {}),
           isRevoked: true,
+          revokedBy,
           isMessagePinned: false,
         },
       });

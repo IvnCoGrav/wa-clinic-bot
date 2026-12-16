@@ -842,7 +842,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       {/* Main Content Area */}
       <div
         style={{ height: isLiveChat ? 'var(--vvh, 100dvh)' : undefined, maxHeight: isLiveChat ? 'var(--vvh, 100dvh)' : undefined }}
-        className={`flex-1 ${desktopCollapsed ? 'md:pl-20' : 'md:pl-64'} transition-[padding-left] duration-300 flex flex-col ${isLiveChat ? 'h-[100dvh] max-h-[100dvh] overflow-hidden min-h-0' : 'min-h-screen'}`}
+        className={`flex-1 min-w-0 ${desktopCollapsed ? 'md:pl-20' : 'md:pl-64'} transition-[padding-left] duration-300 flex flex-col ${isLiveChat ? 'h-[100dvh] max-h-[100dvh] overflow-hidden min-h-0' : 'min-h-screen'}`}
       >
         
         {/* Top Header — iPhone safe-area: notch/Dynamic Island.

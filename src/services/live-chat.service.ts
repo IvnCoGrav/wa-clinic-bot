@@ -69,7 +69,7 @@ export class LiveChatService {
     mode: 'all' | 'real' | 'sandbox' = 'all',
     search?: string,
     label?: string,
-    filter: 'all' | 'unread' | 'reservation' = 'all',
+    filter: 'all' | 'unread' | 'reservation' | 'staff' = 'all',
     staffId?: string
   ): Promise<{ items: LiveChatConversationItem[]; hasMore: boolean; total: number }> {
     const { items: conversations, hasMore, total } = await conversationService.listConversations(tenantId, take, offset, mode, search, label as any, filter, staffId);
@@ -130,14 +130,14 @@ export class LiveChatService {
       const rows = await prisma.$queryRaw<any[]>`
         WITH ranked AS (
           SELECT id, tenant_id, conversation_id, direction, content, sender_type, sender_name, payload_raw, delivery_status, is_revoked, created_at,
-                 ROW_NUMBER() OVER(PARTITION BY conversation_id ORDER BY created_at DESC) as rn
+                 ROW_NUMBER() OVER(PARTITION BY conversation_id ORDER BY created_at DESC, id DESC) as rn
           FROM messages
           WHERE conversation_id = ANY(${conversationIds}::text[]) AND tenant_id = ${tenantId}
         )
         SELECT id, tenant_id, conversation_id, direction, content, sender_type, sender_name, payload_raw, delivery_status, is_revoked, created_at
         FROM ranked
         WHERE rn <= 3
-        ORDER BY created_at ASC;
+        ORDER BY created_at ASC, id ASC;
       `;
       for (const m of rows) {
         const arr = lastMessagesByConv.get(m.conversation_id) || [];
@@ -771,50 +771,54 @@ export class LiveChatService {
       } catch (_) { logBestEffortError('live_chat.conversation_updateMany', _); }
     }
 
-    // Background enrichment jika pesan admin mengandung jarak / ongkir / info lokasi
-    try {
-      const { humanBackgroundEnrichmentService } = await import('./human-background-enrichment.service');
-      humanBackgroundEnrichmentService.enrichFromAdminOutboundAsync(content, customer.id, tenantId);
-    } catch (_) { logBestEffortError('live_chat.best_effort', _); }
+    const isInternalStaffCustomer = Boolean((customer as any)?.is_internal_staff);
 
-    // Auto-capture reservasi & alamat jika pesan admin adalah rincian invoice/reservasi
-    try {
-      const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');
-      if (isReservationFormMessage(content, { tenantId })) {
-        const parseResult = parseReservationText(content);
-        if (parseResult.success && parseResult.reservation) {
-          const parsed = parseResult.reservation;
-          const { upsertReservationForm } = await import('./reservation-lifecycle.service');
-          await upsertReservationForm({
-            tenantId,
-            customerId: customer.id,
-            chatId: `${customer.phone}@c.us`,
-            treatmentCategory: parsed.treatmentCategory,
-            treatmentDetail: parsed.treatmentDetail,
-            bookingDate: parsed.bookingDate,
-            rawText: content,
-            purchaseValue: parsed.payment?.totalPrice || parsed.payment?.treatmentPrice || undefined,
-            babies: parsed.babies || [],
-            customerName: parsed.name,
-            kecamatan: parsed.kec,
-            kota: parsed.kota,
-            kelurahan: undefined,
-            address: parsed.address?.trim() || undefined,
-            source: 'ADMIN_OUTBOUND_AUTO_CAPTURE',
-          }).catch((err) => console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE UPSERT WARN]', err?.message || err));
+    // Background enrichment jika pesan admin mengandung jarak / ongkir / info lokasi (skip staf internal)
+    if (!isInternalStaffCustomer) {
+      try {
+        const { humanBackgroundEnrichmentService } = await import('./human-background-enrichment.service');
+        humanBackgroundEnrichmentService.enrichFromAdminOutboundAsync(content, customer.id, tenantId);
+      } catch (_) { logBestEffortError('live_chat.best_effort', _); }
 
-          if (parsed.address?.trim()) {
-            const { customerService } = await import('./customer.service');
-            await customerService.updateCustomer(customer.id, {
-              address: parsed.address.trim(),
-              kecamatan: parsed.kec?.trim() || undefined,
-              kota: parsed.kota?.trim() || undefined,
-            }, tenantId).catch((_scErr2) => logBestEffortError('live_chat.customer_updateCustomer', _scErr2));
+      // Auto-capture reservasi & alamat jika pesan admin adalah rincian invoice/reservasi
+      try {
+        const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');
+        if (isReservationFormMessage(content, { tenantId })) {
+          const parseResult = parseReservationText(content);
+          if (parseResult.success && parseResult.reservation) {
+            const parsed = parseResult.reservation;
+            const { upsertReservationForm } = await import('./reservation-lifecycle.service');
+            await upsertReservationForm({
+              tenantId,
+              customerId: customer.id,
+              chatId: `${customer.phone}@c.us`,
+              treatmentCategory: parsed.treatmentCategory,
+              treatmentDetail: parsed.treatmentDetail,
+              bookingDate: parsed.bookingDate,
+              rawText: content,
+              purchaseValue: parsed.payment?.totalPrice || parsed.payment?.treatmentPrice || undefined,
+              babies: parsed.babies || [],
+              customerName: parsed.name,
+              kecamatan: parsed.kec,
+              kota: parsed.kota,
+              kelurahan: undefined,
+              address: parsed.address?.trim() || undefined,
+              source: 'ADMIN_OUTBOUND_AUTO_CAPTURE',
+            }).catch((err) => console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE UPSERT WARN]', err?.message || err));
+
+            if (parsed.address?.trim()) {
+              const { customerService } = await import('./customer.service');
+              await customerService.updateCustomer(customer.id, {
+                address: parsed.address.trim(),
+                kecamatan: parsed.kec?.trim() || undefined,
+                kota: parsed.kota?.trim() || undefined,
+              }, tenantId).catch((_scErr2) => logBestEffortError('live_chat.customer_updateCustomer', _scErr2));
+            }
           }
         }
+      } catch (adminCaptureErr: any) {
+        console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE ERROR]', adminCaptureErr?.message || adminCaptureErr);
       }
-    } catch (adminCaptureErr: any) {
-      console.warn('[LIVE CHAT OUTBOUND AUTO-CAPTURE ERROR]', adminCaptureErr?.message || adminCaptureErr);
     }
 
     // Auto-escalation: balasan admin menandakan percakapan ditangani manusia.
@@ -834,7 +838,8 @@ export class LiveChatService {
     }
 
     // CAPI InitiateCheckout: jika pesan admin adalah form reservasi (teks mengandung
-    // format_checkout tenant), anggap user memulai checkout → fire event (fire-and-forget).
+    // format_checkout tenant), anggap user memulai checkout → fire event (fire-and-forget; skip staf internal).
+    if (!isInternalStaffCustomer) {
     try {
       const { getTenantCapiFormats, fireCapiEvent } = await import('./capi.service');
       const formats = await getTenantCapiFormats(tenantId);
@@ -857,6 +862,7 @@ export class LiveChatService {
       }
     } catch (capiErr) {
       console.warn('[CAPI] InitiateCheckout (admin form) skipped:', (capiErr as Error).message);
+    }
     }
 
     // Fase 1.2: catat clientTempId SUKSES → retry berikutnya (timeout sinyal) mengembalikan
@@ -1018,24 +1024,18 @@ export class LiveChatService {
   }
 
   /**
-   * Menarik / menghapus pesan WhatsApp untuk semua orang (Revoke / Delete for Everyone).
-   * Hanya diizinkan untuk pesan OUTBOUND dan jika provider gateway mendukung revoke (WAHA).
+   * Menarik / menghapus pesan di LiveChat (dan di WhatsApp untuk semua orang bila outbound WAHA).
+   * [AG] Mendukung soft-delete lokal di LiveChat untuk pesan customer (INBOUND) maupun
+   * mode `localOnly` (catatan internal / non-WAHA / historis) tanpa hard-delete DB.
    */
   public async revokeMessage(params: {
     conversationId: string;
     messageId: string;
     tenantId: string;
     adminName?: string;
-  }): Promise<{ success: boolean; error?: string }> {
-    const { conversationId, messageId, tenantId, adminName = 'Admin' } = params;
-
-    const gateway = await resolveGatewayForTenant(tenantId);
-    if (!gateway.supportsRevoke) {
-      return {
-        success: false,
-        error: `Provider WhatsApp tenant (${gateway.providerType}) tidak mendukung fitur tarik pesan untuk semua orang (Delete for Everyone).`,
-      };
-    }
+    localOnly?: boolean;
+  }): Promise<{ success: boolean; scope?: 'whatsapp' | 'local'; error?: string }> {
+    const { conversationId, messageId, tenantId, adminName = 'Admin', localOnly = false } = params;
 
     const conversation = await conversationService.getConversationById(conversationId, tenantId);
     if (!conversation) {
@@ -1045,12 +1045,6 @@ export class LiveChatService {
     const customer = await customerService.getCustomerById(conversation.customer_id, tenantId);
     if (!customer?.phone) {
       return { success: false, error: 'Data nomor WhatsApp customer tidak ditemukan.' };
-    }
-
-    const { whatsappProviderService } = await import('./whatsapp-provider.service');
-    const isCutOff = await whatsappProviderService.isOutboundCutOff(tenantId);
-    if (isCutOff) {
-      return { success: false, error: 'Koneksi outbound WhatsApp sedang diputus oleh Administrator (Cut-Off Darurat aktif).' };
     }
 
     // Cari pesan di DB / memory — dual-ID (internal UUID ATAU wa_message_id),
@@ -1079,34 +1073,52 @@ export class LiveChatService {
       return { success: false, error: 'Pesan tidak ditemukan.' };
     }
 
-    if (String(msg.sender_type || '').toUpperCase() === 'INTERNAL_NOTE') {
-      return { success: false, error: 'Catatan internal tidak dapat ditarik ke WhatsApp.' };
-    }
+    const isInbound = msg.direction === Direction.INBOUND || msg.direction === 'INBOUND';
+    const isInternalNote = String(msg.sender_type || '').toUpperCase() === 'INTERNAL_NOTE';
+    const effectiveLocalOnly = Boolean(localOnly || isInbound);
 
-    if (msg.direction !== Direction.OUTBOUND && msg.direction !== 'OUTBOUND') {
-      return { success: false, error: 'Hanya pesan keluar (outbound) yang dapat ditarik.' };
-    }
-
-    // Panggil gateway deleteMessage untuk chat non-sandbox (CD-06: sandbox bypass WAHA; V-03: wajib wa_message_id)
-    if (!customer.is_sandbox_test) {
-      if (!msg.wa_message_id) {
+    if (!effectiveLocalOnly) {
+      const gateway = await resolveGatewayForTenant(tenantId);
+      if (!gateway.supportsRevoke) {
         return {
           success: false,
-          error: 'Pesan historis ini tidak memiliki ID WhatsApp sehingga tidak dapat ditarik.',
+          error: `Provider WhatsApp tenant (${gateway.providerType}) tidak mendukung fitur tarik pesan untuk semua orang (Delete for Everyone).`,
         };
       }
-      const deleteResult = await gateway.deleteMessage(customer.phone, msg.wa_message_id, true);
-      if (!deleteResult.success) {
-        const rawError = deleteResult.error || '';
-        const friendlyError = rawError.includes('404')
-          ? 'Pesan tidak ditemukan di server WhatsApp (kemungkinan sudah ditarik atau sesi WhatsApp telah ter-reset).'
-          : rawError || 'Gagal menarik pesan dari WhatsApp.';
-        return { success: false, error: friendlyError };
+
+      const { whatsappProviderService } = await import('./whatsapp-provider.service');
+      const isCutOff = await whatsappProviderService.isOutboundCutOff(tenantId);
+      if (isCutOff) {
+        return { success: false, error: 'Koneksi outbound WhatsApp sedang diputus oleh Administrator (Cut-Off Darurat aktif).' };
+      }
+
+      if (isInternalNote) {
+        return { success: false, error: 'Catatan internal tidak dapat ditarik ke WhatsApp.' };
+      }
+
+      // Panggil gateway deleteMessage untuk chat non-sandbox (CD-06: sandbox bypass WAHA; V-03: wajib wa_message_id)
+      if (!customer.is_sandbox_test) {
+        if (!msg.wa_message_id) {
+          return {
+            success: false,
+            error: 'Pesan historis ini tidak memiliki ID WhatsApp sehingga tidak dapat ditarik.',
+          };
+        }
+        const deleteResult = await gateway.deleteMessage(customer.phone, msg.wa_message_id, true);
+        if (!deleteResult.success) {
+          const rawError = deleteResult.error || '';
+          const friendlyError = rawError.includes('404')
+            ? 'Pesan tidak ditemukan di server WhatsApp (kemungkinan sudah ditarik atau sesi WhatsApp telah ter-reset).'
+            : rawError || 'Gagal menarik pesan dari WhatsApp.';
+          return { success: false, error: friendlyError };
+        }
       }
     }
 
     // Update pesan di DB (dual-write kolom + payload_raw) & broadcast SSE
     await messageService.markMessageDeleted(msg.id, tenantId, 'ADMIN');
+
+    const scope: 'whatsapp' | 'local' = effectiveLocalOnly ? 'local' : 'whatsapp';
 
     // Audit log
     const { auditService } = await import('./audit.service');
@@ -1120,11 +1132,12 @@ export class LiveChatService {
         messageId: msg.id,
         waMessageId: msg.wa_message_id,
         customerPhone: customer.phone,
+        scope,
       },
       tenantId,
     });
 
-    return { success: true };
+    return { success: true, scope };
   }
 
   /**

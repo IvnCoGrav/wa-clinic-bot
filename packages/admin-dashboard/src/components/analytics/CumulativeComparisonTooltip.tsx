@@ -41,7 +41,7 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
 
   const formatVal = (v: number | null | undefined): string => {
     if (v == null) return '-';
-    return isRevenue ? formatRupiah(v) : `${Math.round(v * 10) / 10} Treatment`;
+    return isRevenue ? formatRupiah(v) : `${Math.round(v * 10) / 10} reservasi`;
   };
 
   const momPct =
@@ -52,6 +52,17 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
     current != null && avg != null && avg > 0
       ? Math.round(((current - avg) / avg) * 100)
       : null;
+  // A10: proyeksi juga harus bisa dibandingkan dengan bulan lalu. Badge MoM
+  // sebelumnya hilang tepat di titik proyeksi karena `current` bernilai null.
+  const forecastMomPct =
+    forecast != null && prev != null && prev > 0
+      ? Math.round(((forecast - prev) / prev) * 100)
+      : null;
+  const projectedEnd = forecastSummary
+    ? isRevenue
+      ? forecastSummary.projectedEndRevenue
+      : forecastSummary.projectedEndBookings
+    : null;
 
   return (
     <div className="bg-surface p-3.5 rounded-2xl shadow-xl border border-divider text-xs space-y-2 min-w-60 max-w-80">
@@ -74,6 +85,18 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
               {momPct >= 0 ? `+${momPct}%` : `${momPct}%`} MoM
             </span>
           )}
+          {item.isForecast && forecastMomPct !== null && (
+            <span
+              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                forecastMomPct >= 0
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
+                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
+              }`}
+              title="Proyeksi akumulasi vs akumulasi tanggal yang sama bulan lalu"
+            >
+              {forecastMomPct >= 0 ? `+${forecastMomPct}%` : `${forecastMomPct}%`} MoM (proyeksi)
+            </span>
+          )}
           {vsAvgPct !== null && (
             <span
               className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
@@ -89,32 +112,33 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
         </div>
       </div>
 
+      {item.isForecast && (
+        <div className="text-[11px] text-ink-2 flex items-center justify-between gap-2">
+          <span>Estimasi tutup bulan:</span>
+          <span className="font-bold text-accent">{formatVal(projectedEnd)}</span>
+        </div>
+      )}
+
       {/* 1. Realisasi atau Proyeksi */}
       {item.isForecast ? (
         <div className="space-y-1">
           <div className="flex items-center justify-between font-semibold">
-            <span className="flex items-center gap-1.5 text-accent">
-              <span className="w-2 h-0.5 border-t-2 border-dashed border-accent shrink-0" />
+            <span className="flex items-center gap-1.5 text-ink-2">
+              <span
+                className="w-2 h-0.5 border-t-2 border-dashed shrink-0"
+                style={{ borderColor: 'rgb(var(--c-d6))' }}
+              />
               <span>Proyeksi Akumulasi:</span>
             </span>
-            <span className="font-bold text-accent">
+            <span className="font-bold text-ink">
               {formatVal(forecast)}
             </span>
           </div>
 
           {scheduled > 0 && (
             <div className="pl-3.5 text-[11px] text-ink-3 flex items-center justify-between">
-              <span>Terjadwal hari ini:</span>
+              <span>Terjadwal pada tanggal ini:</span>
               <span className="font-semibold text-info">{formatVal(scheduled)}</span>
-            </div>
-          )}
-
-          {forecastSummary?.projectedEndRevenue != null && (
-            <div className="pl-3.5 pt-1 text-[11px] text-ink-3 border-t border-divider/60 flex items-center justify-between">
-              <span className="font-medium text-ink-2">Estimasi Tutup Bulan:</span>
-              <span className="font-bold text-accent">
-                {formatVal(isRevenue ? forecastSummary.projectedEndRevenue : forecastSummary.projectedEndBookings)}
-              </span>
             </div>
           )}
         </div>
@@ -142,7 +166,10 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
               </div>
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: 'rgb(var(--c-d7))' }}
+                  />
                   <span>Reservasi Repeat:</span>
                 </span>
                 <span className="font-medium text-accent">{formatVal(repeatVal)}</span>
@@ -197,6 +224,12 @@ export const CumulativeComparisonTooltip: React.FC<CumulativeComparisonTooltipPr
               {formatRupiah(item.targetPaceRevenue)}
             </span>
           </div>
+        </div>
+      )}
+
+      {forecastSummary && forecastSummary.method !== 'HISTORICAL' && forecastSummary.method !== 'NOT_APPLICABLE' && (
+        <div className="pt-1.5 border-t border-divider text-[10px] text-ink-3">
+          Data realisasi s/d Tgl {forecastSummary.asOfDay} · sisa {forecastSummary.daysRemaining} hari
         </div>
       )}
     </div>

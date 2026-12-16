@@ -104,6 +104,7 @@ export class FollowUpLifecycleService {
       if (
         customer &&
         (customer.is_sandbox_test ||
+          (customer as any).is_internal_staff ||
           customer.is_admin_labeled ||
           hasBypassLabel(customer) ||
           isDummyOrTestContact(customer.phone, customer.name))
@@ -349,6 +350,7 @@ export class FollowUpLifecycleService {
       if (
         customer &&
         (customer.is_sandbox_test ||
+          (customer as any).is_internal_staff ||
           customer.is_admin_labeled ||
           hasBypassLabel(customer) ||
           isDummyOrTestContact(customer.phone, customer.name))
@@ -493,6 +495,14 @@ export class FollowUpLifecycleService {
     } catch (err: any) {
       console.error('[FollowUp Lifecycle] Error cancelling follow-ups for reservation:', err.message);
     }
+
+    // [AG] Void klaim voucher loyalty secara append-only agar kuota kembali ke pool customer.
+    try {
+      const { loyaltyService } = await import('./loyalty.service');
+      await loyaltyService.voidLoyaltyForReservation(tenantId, reservationId, 'reservation_cancelled');
+    } catch (err: any) {
+      console.warn('[FollowUp Lifecycle] Error voiding loyalty for cancelled reservation:', err?.message || err);
+    }
   }
 
   /**
@@ -562,6 +572,7 @@ export class FollowUpLifecycleService {
       if (
         customer &&
         (customer.is_sandbox_test ||
+          (customer as any).is_internal_staff ||
           customer.is_admin_labeled ||
           hasBypassLabel(customer) ||
           isDummyOrTestContact(customer.phone, customer.name))
@@ -830,7 +841,7 @@ export class FollowUpLifecycleService {
       try {
         const customers = (await prisma.customer.findMany({
           where: { id: { in: orphaned } },
-          select: { id: true, phone: true, name: true, status: true, is_sandbox_test: true, is_admin_labeled: true },
+          select: { id: true, phone: true, name: true, status: true, is_sandbox_test: true, is_internal_staff: true, is_admin_labeled: true },
         })) as any[];
         let labelMap = new Map<string, any>();
         try {
@@ -843,7 +854,7 @@ export class FollowUpLifecycleService {
         filtered = [];
         for (const c of customers || []) {
           if (!c) continue;
-          if (c.status === 'blocked' || c.is_sandbox_test || c.is_admin_labeled) continue;
+          if (c.status === 'blocked' || c.is_sandbox_test || c.is_internal_staff || c.is_admin_labeled) continue;
           const withLabels = labelMap.get(c.id);
           if (withLabels && hasBypassLabel(withLabels)) continue;
           if (isDummyOrTestContact(c.phone, c.name)) continue;
@@ -1025,6 +1036,7 @@ export class FollowUpLifecycleService {
           customer: {
             status: 'active',
             is_sandbox_test: false,
+            is_internal_staff: false,
           },
         },
         include: {
@@ -1079,7 +1091,7 @@ export class FollowUpLifecycleService {
             status: 'SENT',
             sent_at: { lte: npThreshold },
             tenant_id: tenantId,
-            customer: { status: 'active', is_sandbox_test: false },
+            customer: { status: 'active', is_sandbox_test: false, is_internal_staff: false },
           },
           select: { id: true, customer_id: true, sent_at: true },
         })) as any[];
@@ -1123,7 +1135,7 @@ export class FollowUpLifecycleService {
             status: 'SENT',
             sent_at: { lte: winbackThreshold },
             tenant_id: tenantId,
-            customer: { status: 'active', is_sandbox_test: false },
+            customer: { status: 'active', is_sandbox_test: false, is_internal_staff: false },
           },
           select: { id: true, customer_id: true, sent_at: true, type: true },
         })) as any[];

@@ -291,6 +291,39 @@
       "reviewed": false
     },
     {
+      "name": "LoyaltyDiscountBanner",
+      "layer": "pattern",
+      "path": "src/components/loyalty/LoyaltyDiscountBanner.tsx",
+      "whenToUse": "[AG] Banner 1-klik terapkan diskon loyalty/ulang tahun pada modal buat/edit reservasi.",
+      "states": [
+        "default",
+        "applied"
+      ],
+      "reviewed": true
+    },
+    {
+      "name": "CustomerLoyaltyCard",
+      "layer": "pattern",
+      "path": "src/components/loyalty/CustomerLoyaltyCard.tsx",
+      "whenToUse": "[AG] Ringkasan kartu loyalty, salin link tracking, dan penyesuaian baseline kartu offline pada panel detail customer.",
+      "states": [
+        "default",
+        "editing"
+      ],
+      "reviewed": true
+    },
+    {
+      "name": "LoyaltySettingsPanel",
+      "layer": "pattern",
+      "path": "src/components/loyalty/LoyaltySettingsPanel.tsx",
+      "whenToUse": "[AG] Panel pengaturan Loyalty Program pada halaman Settings (toggle aktif/nonaktif, siklus, diskon ultah).",
+      "states": [
+        "default",
+        "loading"
+      ],
+      "reviewed": true
+    },
+    {
       "name": "ToggleSwitch",
       "layer": "pattern",
       "path": "src/components/common/ToggleSwitch.tsx",
@@ -317,6 +350,19 @@
       "whenToUse": "Pattern komponen bersama VoiceNotePlayer. Gunakan kembali sebelum membuat implementasi baru.",
       "states": [
         "default"
+      ],
+      "reviewed": false
+    },
+    {
+      "name": "DayEventCard",
+      "layer": "domain",
+      "path": "src/components/calendar/DayEventCard.tsx",
+      "whenToUse": "Kartu jadwal harian bersama: varian rail untuk panel kanan LiveChat dan varian grid untuk modal/kalender. Gunakan ini, jangan menulis markup kartu jadwal baru.",
+      "states": [
+        "default",
+        "pending",
+        "hold",
+        "selected"
       ],
       "reviewed": false
     },

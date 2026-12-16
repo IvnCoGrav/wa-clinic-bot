@@ -1213,6 +1213,117 @@
         "src/services/pin-sync.service.ts"
       ],
       "test": "tests/unit/conversation-pin-refresh.test.ts"
+    },
+    {
+      "id": "whatsapp.chat_pagination",
+      "title": "Paginasi daftar chat WAHA",
+      "description": "Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats.",
+      "canonical": "src/integrations/waha/chat-pagination.ts",
+      "exports": [
+        "collectAllChats"
+      ],
+      "forbiddenDeclarations": [],
+      "allowedFiles": [
+        "src/integrations/waha/chat-pagination.ts"
+      ],
+      "test": "tests/unit/waha-chat-pagination.test.ts"
+    },
+    {
+      "id": "ui.panel_resize",
+      "title": "Geometri resize panel samping kanonis",
+      "description": "Batas minimum/maksimum lebar panel kanan, pembatasan terhadap viewport, dan konversi gerak drag ke lebar panel - murni tanpa DOM.",
+      "canonical": "packages/admin-dashboard/src/utils/panelResize.ts",
+      "exports": [
+        "RIGHT_SIDEBAR_DEFAULT_WIDTH",
+        "RIGHT_SIDEBAR_MIN_WIDTH",
+        "RIGHT_SIDEBAR_MAX_WIDTH",
+        "clampRightSidebarWidth",
+        "widthFromDrag"
+      ],
+      "forbiddenDeclarations": [
+        "clampRightSidebarWidth",
+        "widthFromDrag"
+      ],
+      "allowedFiles": [
+        "packages/admin-dashboard/src/utils/panelResize.ts"
+      ],
+      "test": "tests/unit/panel-resize.test.ts"
+    },
+    {
+      "id": "ui.day_schedule_layout",
+      "title": "Mesin layout jadwal harian kanonis (cluster, lane, menit ke piksel)",
+      "description": "Satu-satunya mesin penyusun event jadwal harian: clustering tumpang-tindih, pembagian lane side-by-side, konversi menit ke piksel, geser tanggal WIB, filter bidan, dan pilihan label kartu per varian - dipakai sidebar LiveChat, modal jadwal, dan halaman Reservations. Dilarang menulis ulang clustering/lane di komponen.",
+      "canonical": "packages/admin-dashboard/src/utils/staffTimeline.ts",
+      "exports": [
+        "buildDayGridEvents",
+        "toDayGridRect",
+        "buildStaffFilterOptions",
+        "shiftDateKey",
+        "filterEventsByStaff",
+        "selectCardLabels"
+      ],
+      "forbiddenDeclarations": [
+        "buildDayGridEvents",
+        "toDayGridRect",
+        "shiftDateKey",
+        "filterEventsByStaff",
+        "selectCardLabels"
+      ],
+      "allowedFiles": [
+        "packages/admin-dashboard/src/utils/staffTimeline.ts"
+      ],
+      "test": "tests/unit/staff-timeline-slots.test.ts"
+    },
+    {
+      "id": "loyalty.calculator",
+      "title": "Kalkulator domain murni Loyalty Program",
+      "description": "Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment.",
+      "canonical": "src/domain/loyalty-calculator.ts",
+      "exports": [
+        "computeLoyaltyState",
+        "calculateLoyaltyDiscountAmount",
+        "normalizeLoyaltyPhone"
+      ],
+      "forbiddenDeclarations": [
+        "computeLoyaltyState",
+        "calculateLoyaltyDiscountAmount"
+      ],
+      "allowedFiles": [
+        "src/domain/loyalty-calculator.ts"
+      ],
+      "test": "tests/unit/loyalty-calculator.test.ts"
+    },
+    {
+      "id": "loyalty.service",
+      "title": "Service Layer & Ledger Loyalty Program",
+      "description": "Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty.",
+      "canonical": "src/services/loyalty.service.ts",
+      "exports": [
+        "loyaltyService"
+      ],
+      "forbiddenDeclarations": [],
+      "allowedFiles": [
+        "src/services/loyalty.service.ts"
+      ],
+      "test": "tests/unit/loyalty-service.test.ts"
+    },
+    {
+      "id": "loyalty.guidance",
+      "title": "Pemilih Panduan Artikel KalaWeb Berbasis Usia",
+      "description": "Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam.",
+      "canonical": "src/domain/loyalty-guidance.ts",
+      "exports": [
+        "computeChildAgeMonths",
+        "selectGuidanceArticles"
+      ],
+      "forbiddenDeclarations": [
+        "computeChildAgeMonths",
+        "selectGuidanceArticles"
+      ],
+      "allowedFiles": [
+        "src/domain/loyalty-guidance.ts"
+      ],
+      "test": "tests/unit/loyalty-guidance.test.ts"
     }
   ]
 }

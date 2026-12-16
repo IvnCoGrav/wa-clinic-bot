@@ -25,3 +25,14 @@ export function formatHourLabel(hour: number): string {
 export function formatHourLabelLong(hour: number): string {
   return `${formatHourLabel(hour)}:00`;
 }
+
+/**
+ * Label polos TANPA nol depan ("6", "9", "21") — untuk gutter panel
+ * LiveChat yang hanya selebar 24px. Format 24 jam tetap dipertahankan
+ * (13 tetap "13", bukan "1").
+ */
+export function formatHourLabelPlain(hour: number): string {
+  const value = Number(hour);
+  if (!Number.isFinite(value)) return '0';
+  return String(Math.trunc(value));
+}

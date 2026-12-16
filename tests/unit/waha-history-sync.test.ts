@@ -24,6 +24,19 @@ function msg(id: string, body: string, fromMe: boolean, timestamp: number) {
   return { id, body, fromMe, timestamp };
 }
 
+/**
+ * WAHA asli menghormati limit/offset; mock test WAJIB meniru itu — bukan
+ * mockResolvedValue statis yang mengembalikan daftar penuh tiap panggilan.
+ * Page length lebih kecil dari limit memberi sinyal "halaman terakhir".
+ */
+function mockChatsPaging(allChats: Array<{ id: string; name?: string }>) {
+  mockChats.mockImplementation(async (opts?: { limit?: number; offset?: number }) => {
+    const limit = opts?.limit ?? 20;
+    const offset = opts?.offset ?? 0;
+    return allChats.slice(offset, offset + limit);
+  });
+}
+
 describe('WahaHistorySyncService — backfill history WAHA', () => {
   beforeEach(() => {
     mockChats.mockReset();
@@ -33,7 +46,7 @@ describe('WahaHistorySyncService — backfill history WAHA', () => {
   });
 
   it('sync batch 50: upsert customer + conversation + messages, dedupe by wa_message_id', async () => {
-    mockChats.mockResolvedValue([
+    mockChatsPaging([
       chat('62812345678@c.us', 'Bunda Asli'),
       chat('628999999999@c.us', 'Bunda Dummy'), // sandbox → skip
       chat('62887654321@lid', 'Bunda Lid'),
@@ -73,7 +86,7 @@ describe('WahaHistorySyncService — backfill history WAHA', () => {
 
   it('batch offset: hanya memproses slice offset..offset+limit dan hasMore benar', async () => {
     const allChats = Array.from({ length: 120 }, (_, i) => chat(`6281000000${String(i).padStart(3, '0')}@c.us`, `C ${i}`));
-    mockChats.mockResolvedValue(allChats);
+    mockChatsPaging(allChats);
     mockMessages.mockResolvedValue([msg('m1', 'halo', false, 1700000000)]);
 
     const page1 = await wahaHistorySyncService.syncChats(50, 0, 100, DEFAULT_TENANT_ID);
@@ -95,7 +108,7 @@ describe('WahaHistorySyncService — backfill history WAHA', () => {
   });
 
   it('backfill nama customer dari pushname saat chat.name kosong (best-effort)', async () => {
-    mockChats.mockResolvedValue([chat('62855500001@c.us')]); // tanpa name
+    mockChatsPaging([chat('62855500001@c.us')]); // tanpa name
     mockMessages.mockResolvedValue([msg('wa9', 'Halo', false, 1700000000)]);
     mockGetContact.mockResolvedValue({ id: '62855500001@c.us', pushname: 'Bunda Rina' });
 
@@ -105,5 +118,57 @@ describe('WahaHistorySyncService — backfill history WAHA', () => {
 
     const cust = await customerService.getCustomerByPhone('62855500001', DEFAULT_TENANT_ID);
     expect(cust?.name).toBe('Bunda Rina');
+  });
+
+  it('background sync membaca SELURUH halaman (>20) dan totalChats benar — insiden 2026-12-14', async () => {
+    const tenant = 'test-bg-sync-pagination';
+    // 201 chat → 2 halaman (200 + 1) bila paginasi benar; 20 bila cacat limit.
+    const allChats = Array.from({ length: 201 }, (_, i) =>
+      chat(`6281${String(80000000 + i)}@c.us`, `C ${i}`)
+    );
+    mockChatsPaging(allChats);
+    mockMessages.mockResolvedValue([]); // tanpa pesan valid → semua skip, loop tetap cepat
+
+    await wahaHistorySyncService.startBackgroundFullSync(50, tenant);
+
+    let status = wahaHistorySyncService.getBackgroundSyncStatus(tenant);
+    const deadline = Date.now() + 10000;
+    while (status.isSyncing && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+      status = wahaHistorySyncService.getBackgroundSyncStatus(tenant);
+    }
+
+    expect(status.status).toBe('completed');
+    expect(status.totalChats).toBe(201);
+    expect(status.skippedChats).toBe(201);
+    expect(status.syncedChats).toBe(0);
+    expect(status.syncedMessages).toBe(0);
+  });
+
+  it('background sync gagal di tengah daftar chat → status failed, bukan completed palsu', async () => {
+    const tenant = 'test-bg-sync-fail';
+    const allChats = Array.from({ length: 450 }, (_, i) =>
+      chat(`6281${String(81000000 + i)}@c.us`, `C ${i}`)
+    );
+    mockChats.mockImplementation(async (opts?: { limit?: number; offset?: number }) => {
+      const limit = opts?.limit ?? 20;
+      const offset = opts?.offset ?? 0;
+      if (offset >= 200) throw new Error('WAHA down mid-page');
+      return allChats.slice(offset, offset + limit);
+    });
+    mockMessages.mockResolvedValue([]);
+
+    await wahaHistorySyncService.startBackgroundFullSync(50, tenant);
+
+    let status = wahaHistorySyncService.getBackgroundSyncStatus(tenant);
+    const deadline = Date.now() + 10000;
+    while (status.isSyncing && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+      status = wahaHistorySyncService.getBackgroundSyncStatus(tenant);
+    }
+
+    expect(status.status).toBe('failed');
+    expect(status.error).toContain('WAHA down mid-page');
+    expect(status.isSyncing).toBe(false);
   });
 });

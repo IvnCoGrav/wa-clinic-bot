@@ -387,6 +387,7 @@ export const Overview: React.FC = () => {
                   <XAxis dataKey="name" stroke="rgb(var(--c-ink-3))" fontSize={11} tickFormatter={(val) => `Tgl ${val}`} />
                   <YAxis
                     yAxisId="left"
+                    width={72}
                     stroke={metricType === 'revenue' ? 'rgb(var(--c-accent))' : 'rgb(var(--c-info))'}
                     fontSize={11}
                     tickFormatter={dailyKeys.axisTick}

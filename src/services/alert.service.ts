@@ -46,6 +46,8 @@ export enum AlertType {
   FOLLOWUP_PROVIDER_DOWN = 'FOLLOWUP_PROVIDER_DOWN',
   /** Provider WhatsApp pulih; antrean follow-up dijadwalkan ulang bertahap. */
   FOLLOWUP_PROVIDER_RECOVERED = 'FOLLOWUP_PROVIDER_RECOVERED',
+  /** Sesi WORKING & sistem aktif, tetapi tidak ada pesan masuk melewati ambang. */
+  WAHA_INBOUND_SILENCE = 'WAHA_INBOUND_SILENCE',
 }
 
 

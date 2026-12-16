@@ -529,7 +529,7 @@ export const queryUnscheduledProspects: CopilotTool = {
     const customers = await prisma.customer.findMany({
       where: {
         tenant_id: tenantId,
-        is_sandbox_test: false,
+        is_sandbox_test: false, is_internal_staff: false,
         reservations: { none: { status: { in: ACTIVE_RESERVATION_STATUSES } } },
       },
       select: {
@@ -842,7 +842,7 @@ export const getCustomerHistory: CopilotTool = {
       customers = one ? [one] : [];
     } else {
       customers = await prisma.customer.findMany({
-        where: { tenant_id: tenantId, is_sandbox_test: false, name: { contains: name, mode: 'insensitive' } },
+        where: { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, name: { contains: name, mode: 'insensitive' } },
         select,
         orderBy: { updated_at: 'desc' },
         take: 3,
@@ -1130,7 +1130,7 @@ export const explainConversationState: CopilotTool = {
       };
     }
 
-    const where: any = { tenant_id: tenantId, is_sandbox_test: false };
+    const where: any = { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false };
     if (phone) where.phone = { contains: phone };
     if (name) where.name = { contains: name, mode: 'insensitive' };
 
@@ -1288,7 +1288,7 @@ export const queryChatStats: CopilotTool = {
           tenant_id: tenantId,
           created_at: { gte: effectiveStartUtc, lte: endUtc },
           // Konsisten dengan tool lain: customer sandbox/test tidak boleh mengotori statistik.
-          conversation: { customer: { is_sandbox_test: false } },
+          conversation: { customer: { is_sandbox_test: false, is_internal_staff: false } },
         },
         select: {
           id: true,
@@ -1312,7 +1312,7 @@ export const queryChatStats: CopilotTool = {
         where: {
           tenant_id: tenantId,
           created_at: { gte: effectiveStartUtc, lte: endUtc },
-          customer: { is_sandbox_test: false },
+          customer: { is_sandbox_test: false, is_internal_staff: false },
         },
         select: {
           id: true,
@@ -1454,7 +1454,7 @@ export const queryRevenue: CopilotTool = {
     const where: any = {
       tenant_id: tenantId,
       // Konsisten dengan tool lain: reservasi customer sandbox/test tidak dihitung.
-      customer: { is_sandbox_test: false },
+      customer: { is_sandbox_test: false, is_internal_staff: false },
     };
 
     if (dFromStr) {
@@ -1669,7 +1669,7 @@ export const queryFollowups: CopilotTool = {
     const where: any = {
       tenant_id: tenantId,
       // Konsisten dengan tool lain: customer sandbox/test tidak masuk antrean nyata.
-      customer: { is_sandbox_test: false },
+      customer: { is_sandbox_test: false, is_internal_staff: false },
     };
 
     // Validasi enum: nilai mentah dari LLM TIDAK boleh langsung masuk Prisma.

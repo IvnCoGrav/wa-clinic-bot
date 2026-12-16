@@ -24,6 +24,7 @@ const RESERVED_SLUGS = new Set([
   'favicon.ico',
   'pricelist',
   'layanan',
+  'loyalty',
 ]);
 
 const ONLOAD_EVENTS = ['ViewContent', 'Search'];

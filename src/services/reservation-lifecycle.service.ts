@@ -380,6 +380,14 @@ export class ReservationLifecycleService {
       console.warn('[RESERVATION LIFECYCLE] onReservationCompleted createReservationFollowUps failed:', err?.message || err);
     }
 
+    // 1b. [AG] Konfirmasi klaim voucher loyalty PENDING -> CONFIRMED (idempoten)
+    try {
+      const { loyaltyService } = await import('./loyalty.service');
+      await loyaltyService.confirmLoyaltyForReservation(tenantId, reservationId);
+    } catch (err: any) {
+      console.warn('[RESERVATION LIFECYCLE] onReservationCompleted loyalty confirm failed:', err?.message || err);
+    }
+
     // 2. NEXT_TREATMENT (per-stage guard + WIB + SENT-aware ada di follow-up.service)
     // Anti-False Retention: jangan kirim repeat reminder jika reservasi ini bagian dari
     // paket berseri yang masih berjalan (sesi lain belum selesai).
@@ -673,6 +681,7 @@ export interface TryCaptureReservationResult {
 
 export async function tryCaptureReservationFormFromRaw(params: TryCaptureReservationParams): Promise<TryCaptureReservationResult> {
   const { tenantId, customerId, chatId, raw, history, source, customer } = params;
+  if (customer?.is_internal_staff) return { captured: false };
   if (!raw || !raw.trim()) return { captured: false };
 
   const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');

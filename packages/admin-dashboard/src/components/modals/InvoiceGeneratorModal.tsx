@@ -1,4 +1,5 @@
 import { Modal } from '../ui/Modal';
+import { buildLoyaltyTrackingUrl } from '../../utils/loyaltyUrl';
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   X,
@@ -337,6 +338,10 @@ export const InvoiceGeneratorModal: React.FC<InvoiceGeneratorModalProps> = ({
       'H-1 sebelum treatment akan kami reminder kembali bunda 🥰',
       'Terimakasih.  ☺️'
     );
+    const loyaltyUrl = buildLoyaltyTrackingUrl(phone);
+    if (loyaltyUrl) {
+      lines.push('', `Cek kartu loyalty & progress diskon Bunda di sini:\n${loyaltyUrl}`);
+    }
 
     return lines.join('\n');
   }, [

@@ -72,6 +72,8 @@ export const SearchKnowledgeFaqArgsSchema = z.object({
   limit: z.number().int().min(1).max(5).optional().default(3),
 });
 
+const GetLoyaltyStatusArgsSchema = z.object({});
+
 export function validateToolArgs(toolName: string, rawArgs: any): { success: true; data: any } | { success: false; error: string } {
   try {
     let parsed: any;
@@ -82,6 +84,7 @@ export function validateToolArgs(toolName: string, rawArgs: any): { success: tru
       case 'escalate_to_human': parsed = EscalateHumanArgsSchema.parse(rawArgs); break;
       case 'get_clinic_policy_faq': parsed = ClinicFaqArgsSchema.parse(rawArgs); break;
       case 'search_knowledge_faq': parsed = SearchKnowledgeFaqArgsSchema.parse(rawArgs); break;
+      case 'get_loyalty_status': parsed = GetLoyaltyStatusArgsSchema.parse(rawArgs); break;
       default: return { success: false, error: `Tool "${toolName}" tidak memiliki schema validasi.` };
     }
     return { success: true, data: parsed };

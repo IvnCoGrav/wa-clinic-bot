@@ -31,6 +31,7 @@ import { isBypassLabelName } from '../utils/customer-bypass';
 import {
   classifyStaleInbound,
   logInboundWithoutReply,
+  parseProviderTimestamp,
   resolveInboundBypass,
   resolveMaxInboundAgeSeconds,
 } from '../services/ingress/inbound-guard.service';
@@ -185,10 +186,11 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       }
 
       // --- EVENT MESSAGE REVOKE / DELETED (WAHA Revoke / Delete for Everyone) ---
+      // [AG] Tangkap juga event `message.any` bila membawa payload revoke/protocolMessage
       const isRevokeEvent =
         event.event === 'message.revoke' ||
         event.event === 'message.revoked' ||
-        (event.event === 'message' && (
+        ((event.event === 'message' || event.event === 'message.any') && (
           (event.payload as any)?.type === 'revoked' ||
           (event.payload as any)?.subType === 'revoke' ||
           (event.payload as any)?.message?.protocolMessage?.type === 0 ||
@@ -559,8 +561,10 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 }
               }
 
-              // 5. Admin Outbound Distance & Ongkir Capture Hook (0 LLM Cost)
-              if (adminReplyText.trim() && !isBotAutoReply) {
+              const isStaffOutbound = Boolean((customer as any)?.is_internal_staff) || await customerService.isStaffPhoneInTenant(phone, resolvedTenantId);
+
+              // 5. Admin Outbound Distance & Ongkir Capture Hook (0 LLM Cost) — skip staf internal
+              if (adminReplyText.trim() && !isBotAutoReply && !isStaffOutbound) {
                 try {
                   const { humanBackgroundEnrichmentService } = await import('../services/human-background-enrichment.service');
                   humanBackgroundEnrichmentService.enrichFromAdminOutboundAsync(adminReplyText, customer.id, resolvedTenantId);
@@ -570,14 +574,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               }
 
               // 5. Log outbound reply ke tabel Messages & broadcast SSE ke Live Chat Panel
-              let msgDate: Date | undefined = undefined;
-              if (payload.timestamp) {
-                const rawTs = Number(payload.timestamp);
-                if (!isNaN(rawTs) && rawTs > 0) {
-                  const ms = rawTs > 10000000000 ? rawTs : rawTs * 1000;
-                  msgDate = new Date(ms);
-                }
-              }
+              const msgDate = parseProviderTimestamp(payload.timestamp);
 
               const outboundPayloadRaw: Record<string, any> = outboundMedia
                 ? { ...payload, media: outboundMedia }
@@ -648,7 +645,8 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 })();
               }
 
-              // 5. Background Auto-Capture Reservasi dari Konfirmasi Admin
+              // 5. Background Auto-Capture Reservasi dari Konfirmasi Admin (skip staf internal)
+              if (!isStaffOutbound) {
               try {
                 const { isReservationFormMessage, parseReservationText } = await import('../utils/reservation-text-parser');
                 if (isReservationFormMessage(adminReplyText, { tenantId: resolvedTenantId })) {
@@ -681,8 +679,10 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               } catch (adminCaptureErr: any) {
                 console.warn('[ADMIN OUTBOUND AUTO-CAPTURE ERROR]', adminCaptureErr.message);
               }
+              }
 
-              // 6. CAPI Event Trigger dari Pesan Outbound WhatsApp HP (InitiateCheckout & Purchase)
+              // 6. CAPI Event Trigger dari Pesan Outbound WhatsApp HP (InitiateCheckout & Purchase) — skip staf internal
+              if (!isStaffOutbound) {
               try {
                 const { getTenantCapiFormats, fireCapiEvent } = await import('../services/capi.service');
                 const formats = await getTenantCapiFormats(resolvedTenantId);
@@ -720,6 +720,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 }
               } catch (capiErr: any) {
                 console.warn('[CAPI OUTBOUND ERROR]', capiErr.message);
+              }
               }
             }
           }
@@ -840,22 +841,25 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               caption: imageCaption || null,
             };
 
-            // Deteksi bukti bayar di background (fire-and-forget, tidak menahan webhook response)
-            import('../services/customer-payment-proof.service')
-              .then(({ attachFromInbound }) => {
-                void attachFromInbound({
-                  tenantId: resolvedTenantId,
-                  phone,
-                  contactName,
-                  mediaUrl: saved.hdUrl || saved.thumbUrl || '',
-                  buffer: buffer!,
-                  mimeType,
-                  waMessageId,
+            // Deteksi bukti bayar di background (fire-and-forget, tidak menahan webhook response; skip staf internal)
+            const isStaffSender = await customerService.isStaffPhoneInTenant(phone, resolvedTenantId);
+            if (!isStaffSender) {
+              import('../services/customer-payment-proof.service')
+                .then(({ attachFromInbound }) => {
+                  void attachFromInbound({
+                    tenantId: resolvedTenantId,
+                    phone,
+                    contactName,
+                    mediaUrl: saved.hdUrl || saved.thumbUrl || '',
+                    buffer: buffer!,
+                    mimeType,
+                    waMessageId,
+                  });
+                })
+                .catch((proofErr) => {
+                  console.warn('[PAYMENT PROOF HOOK] Background dispatch error:', proofErr?.message || proofErr);
                 });
-              })
-              .catch((proofErr) => {
-                console.warn('[PAYMENT PROOF HOOK] Background dispatch error:', proofErr?.message || proofErr);
-              });
+            }
           } else if (mediaUrlCandidate) {
             const rawUrl = String(mediaUrlCandidate);
             const urlPath = rawUrl.replace(/^https?:\/\/[^/]+/, '');
@@ -912,6 +916,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // Pesan lama tetap dicatat ke database (audit trail & Live Chat) dengan media jika ada,
       // tetapi dilewati dari bot auto-reply & API eksternal.
       // ING-10: keputusan basi dipusatkan di `inbound-guard.service` (seam bersama WABA).
+      const inboundMsgDate = parseProviderTimestamp(payload.timestamp);
       const maxAgeSeconds = resolveMaxInboundAgeSeconds();
       let staleDecision = classifyStaleInbound({
         timestamp: payload.timestamp,
@@ -958,7 +963,9 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             waMessageId,
             content: inboundContent,
             payloadRaw: mergeMediaIntoPayload(payload),
+            createdAt: inboundMsgDate,
             isHistorical: true,
+            preserveUnreadIfUnreplied: true,
             skipMqlEvaluation: true,
           });
           return reply.status(200).send({ status: 'IGNORED_STALE_MESSAGE' });
@@ -968,12 +975,18 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       const existingCustomer = await customerService.getCustomerByPhone(phone, resolvedTenantId);
       let labels: string[] | null = null;
 
+      const isInternalStaff =
+        Boolean((existingCustomer as any)?.is_internal_staff) ||
+        (await customerService.isStaffPhoneInTenant(phone, resolvedTenantId));
+
       // 1. Cek flag customer / relasi label di database (seam bersama ING-10)
-      let isBypassChat = await resolveInboundBypass({
-        customer: existingCustomer,
-        phone,
-        tenantId: resolvedTenantId,
-      });
+      let isBypassChat =
+        isInternalStaff ||
+        (await resolveInboundBypass({
+          customer: existingCustomer,
+          phone,
+          tenantId: resolvedTenantId,
+        }));
 
       // 2. Fallback jika customer baru atau belum tersinkronisasi labels_synced_at
       if (!isBypassChat && (!existingCustomer || existingCustomer.labels_synced_at === null)) {
@@ -998,7 +1011,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // global_bot_disabled di machine.ts dulu membuang GPS begitu saja) dan G2
       // (kegagalan tulis kini meninggalkan audit LOCATION_INGEST_FAILED persisten,
       // bukan console.warn yang hangus bersama log container saat recreate).
-      if (hasRealLocation) {
+      if (hasRealLocation && !isInternalStaff) {
         try {
           const { locationIngestService, buildPinIncomingMessage } = await import('../services/location-ingest.service');
           const ingestCustomer =
@@ -1114,19 +1127,21 @@ export async function webhookRoutes(fastify: FastifyInstance) {
         // nomor admin/test tetap tercatat ad click-nya). Gate HANYA `ctwaClid`:
         // pencocokan promo-code `[xx]` adalah tanggung jawab tunggal
         // matchAdClickAndFireContact (anti-duplikasi regex lintas jalur).
-        try {
-          const wahaReferral = extractWahaAdReferral(payload);
-          if (wahaReferral?.ctwaClid) {
-            await matchAdClickAndFireContact({
-              bodyText: inboundContent,
-              isNewCustomerRecord: false,
-              customer: adminCustomer,
-              tenantId: resolvedTenantId,
-              referral: wahaReferral,
-            });
+        if (!isInternalStaff && !(adminCustomer as any)?.is_internal_staff) {
+          try {
+            const wahaReferral = extractWahaAdReferral(payload);
+            if (wahaReferral?.ctwaClid) {
+              await matchAdClickAndFireContact({
+                bodyText: inboundContent,
+                isNewCustomerRecord: false,
+                customer: adminCustomer,
+                tenantId: resolvedTenantId,
+                referral: wahaReferral,
+              });
+            }
+          } catch (ctwaErr: any) {
+            console.warn('[BYPASS CTWA INGEST ERROR]', ctwaErr.message);
           }
-        } catch (ctwaErr: any) {
-          console.warn('[BYPASS CTWA INGEST ERROR]', ctwaErr.message);
         }
 
         await logInboundWithoutReply({
@@ -1138,6 +1153,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           content: inboundContent,
           waMessageId,
           payloadRaw: mergeMediaIntoPayload(payload),
+          createdAt: inboundMsgDate,
           skipMqlEvaluation: true,
         });
 
@@ -1174,6 +1190,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               content: inboundContent,
               waMessageId,
               payloadRaw: mergeMediaIntoPayload(payload),
+              createdAt: inboundMsgDate,
             });
             // Mandat Anti-Label WAHA: penandaan hold via DB internal (is_human_handling), zero WAHA label
             // Fire-and-forget scrape
@@ -1200,7 +1217,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // Flag is_new_customer sudah tercatat di kolom created_at (record baru < 5 detik)
 
       let conversation = await conversationService.getOrCreateConversation(customer.id, resolvedTenantId);
-      conversationService.updateLastCustomerMessageAt(conversation.id, resolvedTenantId).catch((_scErr3) => logBestEffortError('webhook.best_effort', _scErr3));
+      conversationService.updateLastCustomerMessageAt(conversation.id, resolvedTenantId, inboundMsgDate).catch((_scErr3) => logBestEffortError('webhook.best_effort', _scErr3));
 
       // --- GUARD CLAUSE: BLOCKED CUSTOMER (Tergolong di awal pemrosesan, setelah Idempotency Check) ---
       if (customer.status === 'blocked') {
@@ -1214,6 +1231,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
           content: inboundContent,
           waMessageId,
           payloadRaw: mergeMediaIntoPayload(payload),
+          createdAt: inboundMsgDate,
         });
         return reply.status(200).send({ status: 'BLOCKED' });
       }
@@ -1241,6 +1259,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
         content: inboundContent,
         waMessageId,
         payloadRaw: mergeMediaIntoPayload(payload),
+        createdAt: inboundMsgDate,
       });
       if (scopeGate.action === 'silence') {
         return reply.status(200).send({ status: scopeGate.status });
@@ -1295,6 +1314,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             '[PESAN]',
           waMessageId,
           payloadRaw: mergeMediaIntoPayload(payload),
+          createdAt: inboundMsgDate,
         });
 
       // --- PURCHASE EVENT DETECTION (sebelum state machine / HUMAN HANDLING guard,

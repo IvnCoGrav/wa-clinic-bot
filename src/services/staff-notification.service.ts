@@ -123,7 +123,7 @@ export class StaffNotificationService {
       const cust = reservation.customer;
 
       // Jangan kirim notifikasi penugasan jika reservasi berasal dari testing / sandbox
-      if (cust?.is_sandbox_test || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
+      if (cust?.is_sandbox_test || (cust as any)?.is_internal_staff || isDummyOrTestContact(cust?.phone, cust?.name, cust?.is_sandbox_test)) {
         return { sent: false, reason: 'Sandbox test reservation (notifikasi dinonaktifkan)' };
       }
 

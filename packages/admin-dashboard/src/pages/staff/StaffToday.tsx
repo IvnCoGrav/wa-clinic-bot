@@ -1893,7 +1893,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
         toast('Pesan berhasil ditarik dari WhatsApp!', 'success');
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === msg.id ? { ...m, content: '🚫 Pesan ini telah ditarik', is_revoked: true } : m
+            m.id === msg.id ? { ...m, is_revoked: true } : m
           )
         );
       } else {

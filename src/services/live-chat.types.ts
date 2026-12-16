@@ -29,6 +29,7 @@ export interface LiveChatConversationItem {
   mqlBubbleCount?: number;
   mqlTriggeredAt?: Date | null;
   isSandboxTest?: boolean;
+  isInternalStaff?: boolean;
   trafficSource?: 'meta' | 'legacy' | null;
   purchaseCount?: number;
   ltv?: number;

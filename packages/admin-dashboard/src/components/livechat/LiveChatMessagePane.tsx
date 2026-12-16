@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { formatWhatsAppIdentity } from '../../utils/whatsappIdentity';
 import {
   MessageSquare,
   AlertTriangle,
@@ -328,6 +329,12 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
               <div className="bg-surface border-0 lg:border border-divider rounded-none lg:rounded-2xl p-1 sm:p-2 md:p-2.5 pb-0 sm:pb-0 md:pb-0 h-full flex flex-col justify-between shadow-none lg:shadow-xs overflow-hidden min-h-0">
                 {/* Header Info: Clickable Card to view full customer detail modal */}
                 <div className="border-b border-divider pb-1 sm:pb-1.5 space-y-1 shrink-0">
+                  {selectedChat.isInternalStaff && (
+                    <div className="flex items-center space-x-2 px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-[10px] font-bold uppercase tracking-wider">
+                      <User size={11} />
+                      <span>Staf Internal — fitur pasien (AI, auto-reservasi, tracking) dinonaktifkan</span>
+                    </div>
+                  )}
                   {selectedChat.isSandboxTest && (
                     <div className="flex items-center space-x-2 px-2 py-0.5 rounded-lg bg-violet-soft border border-violet-line text-violet text-[10px] font-bold uppercase tracking-wider">
                       <FlaskConical size={11} />
@@ -366,7 +373,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                           </h3>
                           <div className="flex items-center space-x-1.5 mt-1 flex-wrap gap-y-1">
                             <p className="text-[11px] text-ink-2 font-mono leading-none">
-                              {selectedChat.customerPhone || 'Unknown'}
+                              {formatWhatsAppIdentity(selectedChat.customerPhone)}
                             </p>
 
                             <StaffOwnershipBadge ownership={selectedChat.staffOwnership} />
@@ -1162,9 +1169,14 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                       const senderTypeUpper = (msg.sender_type || '').toUpperCase();
                       const isAdmin = msg.direction === 'OUTBOUND' && (senderTypeUpper === 'ADMIN' || senderTypeUpper === 'HUMAN' || senderTypeUpper === 'STAFF');
                       const isInternalNote = senderTypeUpper === 'INTERNAL_NOTE';
-                      const isRevoked = msg.content === '🚫 Pesan ini telah ditarik' || (msg as any).is_revoked || (msg as any).payload_raw?.is_revoked;
+                      const isRevoked =
+                        msg.content === '🚫 Pesan ini telah dihapus' ||
+                        msg.content === '🚫 Pesan ini telah ditarik' ||
+                        (msg as any).is_revoked ||
+                        (msg as any).payload_raw?.is_revoked;
                       const isEdited = !!(msg as any).is_edited || !!(msg as any).payload_raw?.is_edited;
-                      const canRevoke = !isCustomer && !isRevoked && !isInternalNote && !!gatewayCapability?.supportsRevoke;
+                      // [AG] Izinkan hapus pesan di LiveChat untuk pesan customer maupun pesan sendiri/admin
+                      const canRevoke = !isRevoked;
                       const isWithin15Mins = msg.created_at ? (Date.now() - new Date(msg.created_at).getTime() <= 15 * 60 * 1000) : false;
                       const canEdit = !isCustomer && !isRevoked && !isInternalNote && isWithin15Mins && !msg.media && (gatewayCapability?.supportsEdit ?? true);
                       const hasMedia = !!msg.media;
@@ -1226,7 +1238,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                 isInternalNote
                                   ? 'bg-amber-50 dark:bg-amber-950/40 border border-dashed border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 rounded-tr-none'
                                   : isRevoked
-                                  ? 'bg-fill-1 text-ink-2 border border-divider'
+                                  ? `bg-slate-200/85 dark:bg-slate-800/85 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 ${isCustomer ? 'rounded-tl-none' : 'rounded-tr-none'}`
                                   : isMessageHidden
                                   ? isCustomer
                                     ? 'bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-tl-none'
@@ -1250,9 +1262,9 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                   <span>Catatan Internal: {msg.sender_name || 'Staf'}</span>
                                 </span>
                               )}
-                              {(!hasMediaOnly || (!isCustomer && !isAdmin)) && !isRevoked && !isInternalNote && (
+                              {(!hasMediaOnly || (!isCustomer && !isAdmin)) && !isInternalNote && (
                                 <span className={`block text-[10px] font-bold mb-0.5 flex items-center space-x-1 ${
-                                  isCustomer ? 'text-ink-2' : isAdmin ? 'text-accent' : 'text-accent'
+                                  isRevoked ? 'text-slate-500 dark:text-slate-400' : isCustomer ? 'text-ink-2' : isAdmin ? 'text-accent' : 'text-accent'
                                 }`}>
                                   {!isCustomer && !isAdmin && <Bot size={10} />}
                                   <span>{senderLabel(msg)}</span>
@@ -1260,7 +1272,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                               )}
 
                               {/* Quoted Message / WhatsApp Reply preview inside bubble */}
-                              {quotedMsg && !isRevoked && (
+                              {quotedMsg && (
                                 <LiveChatQuotedPreview
                                   quotedMsg={quotedMsg}
                                   customerName={selectedChat?.customerName}
@@ -1268,45 +1280,50 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                 />
                               )}
 
-                              {!isRevoked && (
-                                <>
-                                  <LiveChatMessageMedia
-                                    content={msg.content}
-                                    media={msg.media}
-                                    audioData={audioData}
-                                    docData={docData}
-                                    videoData={videoData}
-                                    contactData={contactData}
-                                    locData={locData}
-                                    hasMediaOnly={hasMediaOnly}
-                                    renderCaption={(text) => renderFormattedMessageContent(text, effectiveInChatQuery || searchQuery)}
-                                  />
+                              {(() => {
+                                // [AG] Pertahankan teks asli pesan walaupun sudah dihapus (termasuk fallback original_content historis)
+                                const effectiveContent =
+                                  isRevoked &&
+                                  (msg.content === '🚫 Pesan ini telah dihapus' || msg.content === '🚫 Pesan ini telah ditarik') &&
+                                  typeof (msg as any).payload_raw?.original_content === 'string'
+                                    ? (msg as any).payload_raw.original_content
+                                    : msg.content;
+                                const hasVisual = (hasMedia && !audioData && !docData && !videoData) || !!locData || !!audioData || !!docData || !!videoData || !!contactData;
+                                const displayText = resolveMessageDisplayText({ content: effectiveContent, media: msg.media });
+                                return (
+                                  <>
+                                    <LiveChatMessageMedia
+                                      content={effectiveContent}
+                                      media={msg.media}
+                                      audioData={audioData}
+                                      docData={docData}
+                                      videoData={videoData}
+                                      contactData={contactData}
+                                      locData={locData}
+                                      hasMediaOnly={hasMediaOnly}
+                                      renderCaption={(text) => renderFormattedMessageContent(text, effectiveInChatQuery || searchQuery)}
+                                    />
 
-                                  {/* 7. Text Content (Anti-Hollow Bubble: teks dirender TEPAT 1x via resolver terpusat) */}
-                                  {(() => {
-                                    const hasVisual = (hasMedia && !audioData && !docData && !videoData) || !!locData || !!audioData || !!docData || !!videoData || !!contactData;
-                                    const displayText = resolveMessageDisplayText({ content: msg.content, media: msg.media });
-                                    if (!displayText) {
-                                      if (hasVisual) return null;
-                                      return (
+                                    {/* 7. Text Content (Anti-Hollow Bubble: teks dirender TEPAT 1x via resolver terpusat) */}
+                                    {!displayText ? (
+                                      hasVisual ? null : (
                                         <p className="font-sans italic text-ink-2 py-0.5 text-[11px]">
                                           [Pesan tanpa teks]
                                         </p>
-                                      );
-                                    }
-                                    return (
+                                      )
+                                    ) : (
                                       <p className="font-sans whitespace-pre-wrap select-text cursor-text">
                                         {renderFormattedMessageContent(displayText, effectiveInChatQuery || searchQuery)}
                                       </p>
-                                    );
-                                  })()}
-                                </>
-                              )}
+                                    )}
+                                  </>
+                                );
+                              })()}
                               {isRevoked && (
-                                <p className="font-sans whitespace-pre-wrap italic text-ink-2 flex items-center space-x-1.5 py-0.5">
-                                  <Ban size={12} className="text-ink-3 shrink-0" />
-                                  <span>Pesan ini telah ditarik</span>
-                                </p>
+                                <div className="flex items-center gap-1 mt-1 pt-1 border-t border-slate-300/70 dark:border-slate-600/70 text-[10px] text-slate-500 dark:text-slate-400 italic select-none">
+                                  <Ban size={10} className="text-slate-500 dark:text-slate-400 shrink-0" />
+                                  <span>Pesan ini dihapus</span>
+                                </div>
                               )}
                               {isMessageHidden && !isRevoked && (
                                 <div className="flex items-center justify-between gap-1.5 mt-1 pt-1 border-t border-slate-300/60 dark:border-slate-600/60 text-[10px] text-slate-500 dark:text-slate-400 select-none">

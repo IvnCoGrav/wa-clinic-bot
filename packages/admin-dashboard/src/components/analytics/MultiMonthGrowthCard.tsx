@@ -13,6 +13,11 @@ import { Card } from '../ui/Card';
 import { apiRequest } from '../../services/api';
 import { formatRupiahRingkas, formatRupiah } from '../../utils/money';
 
+/** Desimal gaya Indonesia ("3,5" bukan "3.5") untuk angka non-rupiah. */
+function formatNaiveDecimal(value: number): string {
+  return String(value).replace('.', ',');
+}
+
 export interface MonthlyGrowthItem {
   year: number;
   month: number;
@@ -165,6 +170,7 @@ export const MultiMonthGrowthCard: React.FC<MultiMonthGrowthCardProps> = ({
                   tick={{ fontSize: 11, fill: '#64748b' }}
                 />
                 <YAxis
+                  width={76}
                   tickLine={false}
                   axisLine={{ stroke: '#cbd5e1' }}
                   tick={{ fontSize: 11, fill: '#64748b' }}
@@ -217,27 +223,30 @@ export const MultiMonthGrowthCard: React.FC<MultiMonthGrowthCardProps> = ({
                     );
                   }}
                 />
-                {/* Garis Horizontal Target Benchmark / Rata-rata Bulanan */}
-                {benchmarkVal > 0 && (
-                  <ReferenceLine
-                    y={benchmarkVal}
-                    stroke="#ea580c"
-                    strokeWidth={2}
-                    label={{
-                      value: `Rata-rata: ${benchmarkFormatted}`,
-                      position: 'top',
-                      fill: '#ea580c',
-                      fontSize: 10,
-                      fontWeight: 600,
-                    }}
-                  />
-                )}
                 {/* Batang Pertumbuhan Bulanan */}
                 <Bar
                   dataKey={isBookings ? 'bookings' : 'revenue'}
                   fill="rgb(var(--c-accent))"
                   radius={[4, 4, 0, 0]}
                 />
+                {/* Garis Horizontal Target Benchmark / Rata-rata Bulanan.
+                    Diletakkan setelah <Bar> agar label tidak tertutup batang. */}
+                {benchmarkVal > 0 && (
+                  <ReferenceLine
+                    y={benchmarkVal}
+                    stroke="#ea580c"
+                    strokeWidth={2}
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: `Rata-rata: ${benchmarkFormatted}`,
+                      position: 'insideTopLeft',
+                      dy: -2,
+                      fill: '#ea580c',
+                      fontSize: 10,
+                      fontWeight: 600,
+                    }}
+                  />
+                )}
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -259,7 +268,7 @@ export const MultiMonthGrowthCard: React.FC<MultiMonthGrowthCardProps> = ({
             <div className="p-2.5 rounded-xl bg-surface-2 border border-divider">
               <span className="text-[11px] text-ink-3 block">Rata-Rata per Hari</span>
               <span className="font-bold text-ink text-sm mt-0.5 block">
-                {data ? `${data.averageDailyBookings} Treatment` : '-'}
+                {data ? `${formatNaiveDecimal(data.averageDailyBookings)} Treatment` : '-'}
               </span>
             </div>
             <div className="p-2.5 rounded-xl bg-surface-2 border border-divider">
@@ -272,7 +281,7 @@ export const MultiMonthGrowthCard: React.FC<MultiMonthGrowthCardProps> = ({
                 }`}
               >
                 {totals.latestGrowth !== null
-                  ? `${totals.latestGrowth >= 0 ? '+' : ''}${totals.latestGrowth}% MoM`
+                  ? `${totals.latestGrowth >= 0 ? '+' : ''}${formatNaiveDecimal(totals.latestGrowth)}% MoM`
                   : '-'}
               </span>
             </div>

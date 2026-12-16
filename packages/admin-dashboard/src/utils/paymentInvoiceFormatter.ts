@@ -43,6 +43,8 @@ export interface GenerateInvoiceParams {
   };
   customer?: InvoiceCustomerData | null;
   discount?: number;
+  /** [AG] URL kartu loyalty tracking customer yang disisipkan manual ke invoice. */
+  loyaltyTrackingUrl?: string | null;
 }
 
 function formatThousand(num: number | null | undefined): string {
@@ -254,7 +256,7 @@ function resolveOngkir(reservation: GenerateInvoiceParams['reservation'], custom
  * - Form-driven caller SELALU kirim discount=0 (purchase_value sudah net). Jika ada promo ongkir terpisah, set discount > 0.
  */
 export function generateReservationInvoiceText(params: GenerateInvoiceParams): string {
-  const { reservation, customer, discount = 0 } = params;
+  const { reservation, customer, discount = 0, loyaltyTrackingUrl } = params;
 
   // 1. Hari dan Tanggal (WIB deterministic)
   const dateTimeStr = formatIndonesianDateTime(reservation.booking_date, reservation.raw_text);
@@ -350,6 +352,10 @@ export function generateReservationInvoiceText(params: GenerateInvoiceParams): s
   lines.push('');
   lines.push('H-1 sebelum treatment akan kami reminder kembali bunda 🥰');
   lines.push('Terimakasih.  ☺️');
+  if (loyaltyTrackingUrl && loyaltyTrackingUrl.trim()) {
+    lines.push('');
+    lines.push(`Cek kartu loyalty & progress diskon Bunda di sini:\n${loyaltyTrackingUrl.trim()}`);
+  }
 
   return lines.join('\n');
 }
@@ -377,6 +383,8 @@ export interface GenerateSeriesInvoiceParams {
   };
   customer?: InvoiceCustomerData | null;
   discount?: number;
+  /** [AG] URL kartu loyalty tracking customer yang disisipkan manual ke invoice. */
+  loyaltyTrackingUrl?: string | null;
 }
 
 /**
@@ -440,7 +448,7 @@ export function seriesInvoiceParamsFromApi(
  * Mengenerate teks rincian booking & invoice WhatsApp untuk satu PAKET BERSERI utuh (unit komersial tunggal)
  */
 export function generateSeriesInvoiceText(params: GenerateSeriesInvoiceParams): string {
-  const { series, customer, discount = 0 } = params;
+  const { series, customer, discount = 0, loyaltyTrackingUrl } = params;
   const kec = customer?.kecamatan || '';
   const kota = customer?.kota || '';
   const phone = customer?.phone || '';
@@ -504,6 +512,10 @@ export function generateSeriesInvoiceText(params: GenerateSeriesInvoiceParams): 
   lines.push('');
   lines.push('H-1 sebelum setiap sesi treatment akan kami reminder kembali bunda 🥰');
   lines.push('Terimakasih. ☺️');
+  if (loyaltyTrackingUrl && loyaltyTrackingUrl.trim()) {
+    lines.push('');
+    lines.push(`Cek kartu loyalty & progress diskon Bunda di sini:\n${loyaltyTrackingUrl.trim()}`);
+  }
 
   return lines.join('\n');
 }

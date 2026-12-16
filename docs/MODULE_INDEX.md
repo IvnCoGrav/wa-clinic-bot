@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **61 modul**.
+Total kapabilitas terdaftar: **67 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -41,6 +41,9 @@ Total kapabilitas terdaftar: **61 modul**.
 | `location.trust_verification` | **Verifikasi lapangan lokasi (field_verified)**<br>Kontrak derivasi field_verified dari bukti GPS lapangan nyata (foto + GPS segar/valid + rumah sama) dan riwayat verifikasi. | [`src/domain/location-trust.ts`](../src/domain/location-trust.ts) | `deriveFieldVerification`, `hasFieldVerifiedGpsHistory` | [`staff-task-location-precedence.test.ts`](../tests/unit/staff-task-location-precedence.test.ts) |
 | `log.date_key` | **Kunci tanggal nama file log harian**<br>Menghasilkan tanggal YYYY-MM-DD dari komponen lokal server untuk penamaan file log harian (llm-*.jsonl, app-*.log). | [`src/utils/log-date.ts`](../src/utils/log-date.ts) | `getLogDateString` | [`log-date.test.ts`](../tests/unit/log-date.test.ts) |
 | `log.staff_rejection` | **Logging penolakan bisnis rute staf**<br>Logging terstruktur ke console.warn untuk penolakan bisnis (HTTP 400) rute staf agar otomatis diserap ke logs/app-YYYY-MM-DD.log. | [`src/utils/staff-rejection-log.ts`](../src/utils/staff-rejection-log.ts) | `logStaffRejection` | [`staff-rejection-log.test.ts`](../tests/unit/staff-rejection-log.test.ts) |
+| `loyalty.calculator` | **Kalkulator domain murni Loyalty Program**<br>Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment. | [`src/domain/loyalty-calculator.ts`](../src/domain/loyalty-calculator.ts) | `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`, `normalizeLoyaltyPhone` | [`loyalty-calculator.test.ts`](../tests/unit/loyalty-calculator.test.ts) |
+| `loyalty.guidance` | **Pemilih Panduan Artikel KalaWeb Berbasis Usia**<br>Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam. | [`src/domain/loyalty-guidance.ts`](../src/domain/loyalty-guidance.ts) | `computeChildAgeMonths`, `selectGuidanceArticles` | [`loyalty-guidance.test.ts`](../tests/unit/loyalty-guidance.test.ts) |
+| `loyalty.service` | **Service Layer & Ledger Loyalty Program**<br>Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty. | [`src/services/loyalty.service.ts`](../src/services/loyalty.service.ts) | `loyaltyService` | [`loyalty-service.test.ts`](../tests/unit/loyalty-service.test.ts) |
 | `migration.staging` | **Akses data staging migrasi & FAQ**<br>Query tenant-scoped untuk antrean staging migrasi legacy, LTV customer, serta staging FAQ medis/umum (termasuk batch chunk anti N+1). | [`src/services/migration-staging.service.ts`](../src/services/migration-staging.service.ts) | `listLegacyStaging`, `listLegacyStagingByStatus`, `updateLegacyStagingStatus`, `bulkApproveStagingPurchases`, `countTenantConversations`, `clearPendingFaqStaging`, `deleteAllFaqStaging`, `listFaqStaging`, `reviewMedicalFaqStaging`, `reviewGeneralFaqStaging` | [`migration-staging.test.ts`](../tests/unit/migration-staging.test.ts) |
 | `phone.normalize` | **Normalisasi nomor telepon Indonesia**<br>Normalisasi nomor HP format Indonesia (08x, +628x, 628x) ke format 628x standar atau E164. | [`src/utils/phone-normalizer.ts`](../src/utils/phone-normalizer.ts) | `normalizePhoneID`, `normalizePhoneToE164` | [`security-and-parsing-helpers.test.ts`](../tests/unit/security-and-parsing-helpers.test.ts) |
 | `pii.mask_phone` | **Masking nomor telepon (PII)**<br>Menyensor nomor HP untuk log internal, audit trail, dan tampilan staf. | [`src/utils/pii-masker.ts`](../src/utils/pii-masker.ts) | `maskPhoneNumber`, `maskPhoneInText`, `maskPhoneWithTenantSuffix` | [`staff-chat-pii-masker.test.ts`](../tests/unit/staff-chat-pii-masker.test.ts) |
@@ -68,6 +71,9 @@ Total kapabilitas terdaftar: **61 modul**.
 | `text.strip_edges` | **Pembersihan tepi token kata utuh**<br>Membuang karakter non-alfanumerik (a-z, 0-9) di awal dan akhir token hasil split spasi sebelum dicocokkan dengan himpunan kata. | [`src/utils/text-edge.ts`](../src/utils/text-edge.ts) | `stripNonAlnumEdges` | [`text-edge.test.ts`](../tests/unit/text-edge.test.ts) |
 | `time.wib` | **Waktu Indonesia Barat (WIB)**<br>Operasi waktu dan tanggal berbasis WIB (UTC+7), offset milidetik, konversi UTC, dan batasan hari WIB. | [`src/utils/wib-time.ts`](../src/utils/wib-time.ts) | `WIB_OFFSET_MS`, `getWibNow`, `wibDayBoundsUtc`, `formatWibTime`, `wibDayRangeToUtc`, `formatWibDateYYYYMMDD`, `getWibDayName` | [`wib-time-consolidation.test.ts`](../tests/unit/wib-time-consolidation.test.ts) |
 | `treatment.catalog_value` | **Resolusi nilai treatment dari katalog**<br>Mencari harga treatment (promo/original) dari katalog tenant dengan pencocokan alias, bundle, multi-item, dan fallback kategori — tanpa DB langsung. | [`src/services/treatment-value.service.ts`](../src/services/treatment-value.service.ts) | `resolveTreatmentValue` | [`capi-value-no-hardcode.test.ts`](../tests/unit/capi-value-no-hardcode.test.ts) |
+| `ui.day_schedule_layout` | **Mesin layout jadwal harian kanonis (cluster, lane, menit ke piksel)**<br>Satu-satunya mesin penyusun event jadwal harian: clustering tumpang-tindih, pembagian lane side-by-side, konversi menit ke piksel, geser tanggal WIB, filter bidan, dan pilihan label kartu per varian - dipakai sidebar LiveChat, modal jadwal, dan halaman Reservations. Dilarang menulis ulang clustering/lane di komponen. | [`packages/admin-dashboard/src/utils/staffTimeline.ts`](../packages/admin-dashboard/src/utils/staffTimeline.ts) | `buildDayGridEvents`, `toDayGridRect`, `buildStaffFilterOptions`, `shiftDateKey`, `filterEventsByStaff`, `selectCardLabels` | [`staff-timeline-slots.test.ts`](../tests/unit/staff-timeline-slots.test.ts) |
+| `ui.panel_resize` | **Geometri resize panel samping kanonis**<br>Batas minimum/maksimum lebar panel kanan, pembatasan terhadap viewport, dan konversi gerak drag ke lebar panel - murni tanpa DOM. | [`packages/admin-dashboard/src/utils/panelResize.ts`](../packages/admin-dashboard/src/utils/panelResize.ts) | `RIGHT_SIDEBAR_DEFAULT_WIDTH`, `RIGHT_SIDEBAR_MIN_WIDTH`, `RIGHT_SIDEBAR_MAX_WIDTH`, `clampRightSidebarWidth`, `widthFromDrag` | [`panel-resize.test.ts`](../tests/unit/panel-resize.test.ts) |
+| `whatsapp.chat_pagination` | **Paginasi daftar chat WAHA**<br>Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats. | [`src/integrations/waha/chat-pagination.ts`](../src/integrations/waha/chat-pagination.ts) | `collectAllChats` | [`waha-chat-pagination.test.ts`](../tests/unit/waha-chat-pagination.test.ts) |
 | `whatsapp.message_id` | **Validasi & klasifikasi format WhatsApp Message ID**<br>Leaf util murni tanpa I/O untuk validasi format message ID reply_to per provider (WAHA serialized vs WABA wamid) dan deteksi error format ID untuk fallback fail-open. | [`src/utils/whatsapp-message-id.ts`](../src/utils/whatsapp-message-id.ts) | `isValidReplyToForProvider`, `isReplyIdFormatError` | [`whatsapp-message-id.test.ts`](../tests/unit/whatsapp-message-id.test.ts) |
 | `whatsapp.pin_state_domain` | **Normalisasi status pin WhatsApp (domain pin-state)**<br>Normalisasi nilai pinned WAHA (timestamp ms/detik, null/0 = lepas, kunci absen/negatif/NaN = tidak diketahui), konstruksi JID target PN/LID dari nomor customer, dan resolusi baris otoritatif dengan prioritas LID lalu PN. Murni tanpa I/O. | [`src/domain/pin-state.ts`](../src/domain/pin-state.ts) | `NormalizedWahaPin`, `normalizeWahaPinnedValue`, `buildPinTargetJids`, `resolveAuthoritativePinRow` | [`pin-state.test.ts`](../tests/unit/pin-state.test.ts) |
 | `whatsapp.pin_sync_service` | **Sinkronisasi status pin WhatsApp targeted per percakapan**<br>Refresh & pre-check status pin satu percakapan dari WAHA secara targeted per tenant (getWahaClientForTenant, single-flight read, cache LID TTL): flag OFF/provider WABA = disabled tanpa panggilan WAHA; refresh menerapkan hasil lewat CAS conversationService.applyExternalPinState + grace lalu SSE conversation.updated; pre-check read-only tanpa grace/tulis/SSE. Tanpa scan daftar chat dan tanpa cron/polling. | [`src/services/pin-sync.service.ts`](../src/services/pin-sync.service.ts) | `PinSyncService`, `PinRefreshResult`, `PinPrecheckResult`, `pinSyncService` | [`conversation-pin-refresh.test.ts`](../tests/unit/conversation-pin-refresh.test.ts) |
@@ -345,6 +351,33 @@ Total kapabilitas terdaftar: **61 modul**.
 - **File yang Diizinkan:** `src/utils/staff-rejection-log.ts`
 - **File Test:** [`tests/unit/staff-rejection-log.test.ts`](../tests/unit/staff-rejection-log.test.ts)
 
+### `loyalty.calculator` — Kalkulator domain murni Loyalty Program
+
+- **Deskripsi:** Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment.
+- **File Kanonis:** [`src/domain/loyalty-calculator.ts`](../src/domain/loyalty-calculator.ts)
+- **Ekspor Kanonis:** `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`, `normalizeLoyaltyPhone`
+- **Simbol Terlarang di Luar Kanonis:** `computeLoyaltyState`, `calculateLoyaltyDiscountAmount`
+- **File yang Diizinkan:** `src/domain/loyalty-calculator.ts`
+- **File Test:** [`tests/unit/loyalty-calculator.test.ts`](../tests/unit/loyalty-calculator.test.ts)
+
+### `loyalty.guidance` — Pemilih Panduan Artikel KalaWeb Berbasis Usia
+
+- **Deskripsi:** Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam.
+- **File Kanonis:** [`src/domain/loyalty-guidance.ts`](../src/domain/loyalty-guidance.ts)
+- **Ekspor Kanonis:** `computeChildAgeMonths`, `selectGuidanceArticles`
+- **Simbol Terlarang di Luar Kanonis:** `computeChildAgeMonths`, `selectGuidanceArticles`
+- **File yang Diizinkan:** `src/domain/loyalty-guidance.ts`
+- **File Test:** [`tests/unit/loyalty-guidance.test.ts`](../tests/unit/loyalty-guidance.test.ts)
+
+### `loyalty.service` — Service Layer & Ledger Loyalty Program
+
+- **Deskripsi:** Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty.
+- **File Kanonis:** [`src/services/loyalty.service.ts`](../src/services/loyalty.service.ts)
+- **Ekspor Kanonis:** `loyaltyService`
+- **Simbol Terlarang di Luar Kanonis:** 
+- **File yang Diizinkan:** `src/services/loyalty.service.ts`
+- **File Test:** [`tests/unit/loyalty-service.test.ts`](../tests/unit/loyalty-service.test.ts)
+
 ### `migration.staging` — Akses data staging migrasi & FAQ
 
 - **Deskripsi:** Query tenant-scoped untuk antrean staging migrasi legacy, LTV customer, serta staging FAQ medis/umum (termasuk batch chunk anti N+1).
@@ -587,6 +620,33 @@ Total kapabilitas terdaftar: **61 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `resolveTreatmentValue`
 - **File yang Diizinkan:** `src/services/treatment-value.service.ts`
 - **File Test:** [`tests/unit/capi-value-no-hardcode.test.ts`](../tests/unit/capi-value-no-hardcode.test.ts)
+
+### `ui.day_schedule_layout` — Mesin layout jadwal harian kanonis (cluster, lane, menit ke piksel)
+
+- **Deskripsi:** Satu-satunya mesin penyusun event jadwal harian: clustering tumpang-tindih, pembagian lane side-by-side, konversi menit ke piksel, geser tanggal WIB, filter bidan, dan pilihan label kartu per varian - dipakai sidebar LiveChat, modal jadwal, dan halaman Reservations. Dilarang menulis ulang clustering/lane di komponen.
+- **File Kanonis:** [`packages/admin-dashboard/src/utils/staffTimeline.ts`](../packages/admin-dashboard/src/utils/staffTimeline.ts)
+- **Ekspor Kanonis:** `buildDayGridEvents`, `toDayGridRect`, `buildStaffFilterOptions`, `shiftDateKey`, `filterEventsByStaff`, `selectCardLabels`
+- **Simbol Terlarang di Luar Kanonis:** `buildDayGridEvents`, `toDayGridRect`, `shiftDateKey`, `filterEventsByStaff`, `selectCardLabels`
+- **File yang Diizinkan:** `packages/admin-dashboard/src/utils/staffTimeline.ts`
+- **File Test:** [`tests/unit/staff-timeline-slots.test.ts`](../tests/unit/staff-timeline-slots.test.ts)
+
+### `ui.panel_resize` — Geometri resize panel samping kanonis
+
+- **Deskripsi:** Batas minimum/maksimum lebar panel kanan, pembatasan terhadap viewport, dan konversi gerak drag ke lebar panel - murni tanpa DOM.
+- **File Kanonis:** [`packages/admin-dashboard/src/utils/panelResize.ts`](../packages/admin-dashboard/src/utils/panelResize.ts)
+- **Ekspor Kanonis:** `RIGHT_SIDEBAR_DEFAULT_WIDTH`, `RIGHT_SIDEBAR_MIN_WIDTH`, `RIGHT_SIDEBAR_MAX_WIDTH`, `clampRightSidebarWidth`, `widthFromDrag`
+- **Simbol Terlarang di Luar Kanonis:** `clampRightSidebarWidth`, `widthFromDrag`
+- **File yang Diizinkan:** `packages/admin-dashboard/src/utils/panelResize.ts`
+- **File Test:** [`tests/unit/panel-resize.test.ts`](../tests/unit/panel-resize.test.ts)
+
+### `whatsapp.chat_pagination` — Paginasi daftar chat WAHA
+
+- **Deskripsi:** Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats.
+- **File Kanonis:** [`src/integrations/waha/chat-pagination.ts`](../src/integrations/waha/chat-pagination.ts)
+- **Ekspor Kanonis:** `collectAllChats`
+- **Simbol Terlarang di Luar Kanonis:** 
+- **File yang Diizinkan:** `src/integrations/waha/chat-pagination.ts`
+- **File Test:** [`tests/unit/waha-chat-pagination.test.ts`](../tests/unit/waha-chat-pagination.test.ts)
 
 ### `whatsapp.message_id` — Validasi & klasifikasi format WhatsApp Message ID
 

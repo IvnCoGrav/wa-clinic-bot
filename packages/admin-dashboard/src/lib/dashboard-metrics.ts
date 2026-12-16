@@ -10,7 +10,7 @@ export function pickNumber(val: unknown, fallback: number | null = null): number
   return fallback;
 }
 
-export function hasChartData(data: Array<{ revenue?: number | null; bookings?: number }>): boolean {
+export function hasChartData(data: Array<{ revenue?: number | null; bookings?: number | null }>): boolean {
   if (!Array.isArray(data) || data.length === 0) return false;
   return data.some((item) => (item.revenue && item.revenue > 0) || (item.bookings && item.bookings > 0));
 }
@@ -19,7 +19,11 @@ export interface DailyChartPoint {
   name: string;
   day: number;
   revenue: number | null;
-  bookings: number;
+  /**
+   * `null` untuk hari yang belum terjadi — sama seperti `revenue`, supaya
+   * metrik Reservasi tidak menampilkan jadwal masa depan sebagai realisasi.
+   */
+  bookings: number | null;
   lunasRevenue?: number;
   pendingRevenue?: number;
   lastMonthRevenue: number | null;
@@ -44,7 +48,11 @@ export function mapDailyTrendToChart(dailyTrend: any[]): DailyChartPoint[] {
       name: String(p?.day ?? ''),
       day: Number(p?.day ?? 0),
       revenue: hasHappened ? (Number.isFinite(p?.revenue) ? Number(p.revenue) : 0) : null,
-      bookings: Number.isFinite(p?.bookingsCount) ? Number(p.bookingsCount) : 0,
+      bookings: hasHappened
+        ? Number.isFinite(p?.bookingsCount)
+          ? Number(p.bookingsCount)
+          : 0
+        : null,
       lunasRevenue: hasHappened ? (Number.isFinite(p?.lunasRevenue) ? Number(p.lunasRevenue) : 0) : 0,
       pendingRevenue: hasHappened ? (Number.isFinite(p?.pendingRevenue) ? Number(p.pendingRevenue) : 0) : 0,
       lastMonthRevenue:
@@ -67,6 +75,7 @@ export interface ForecastSummaryDto {
   asOfDay: number;
   daysRemaining: number;
   pacingFactor: number | null;
+  pacingFactorBookings?: number | null;
   projectedEndRevenue: number | null;
   projectedEndBookings: number | null;
   scheduledFutureRevenue: number;
@@ -144,6 +153,62 @@ export function describeBaselineMode(
     return Number.isFinite(window) && window > 1 ? `Kalender (MA ${window}-hari)` : 'Kalender (tanpa MA)';
   }
   return 'Hari Sepekan (Weekday)';
+}
+
+export type AnalyticsMonthPosition = 'past' | 'current' | 'future';
+
+/** Kapitalisasi nama bulan dari backend (`desember` → `Desember`). */
+export function capitalizeMonthName(label?: string | null): string {
+  const s = String(label ?? '').trim();
+  if (!s) return '';
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * Judul blok grafik akumulasi sesuai posisi bulan. Bulan lampau tidak punya
+ * proyeksi, bulan depan belum berjalan — judul "MTD & Proyeksi" tidak boleh
+ * dipakai untuk keduanya.
+ */
+export function describeCumulativeTitle(
+  monthPosition: AnalyticsMonthPosition | undefined,
+  monthName?: string | null,
+  year?: number | null
+): string {
+  const period = [capitalizeMonthName(monthName), year].filter(Boolean).join(' ');
+  const suffix = period ? ` (${period})` : '';
+  if (monthPosition === 'past') return `Akumulasi Penuh${suffix}`;
+  if (monthPosition === 'future') return `Belum Berjalan${suffix}`;
+  return `Akumulasi MTD & Proyeksi${suffix}`;
+}
+
+/**
+ * Penjelasan metode proyeksi. `pacingFactor` adalah rasio realisasi terhadap
+ * baseline s/d hari ini; nilainya wajib terlihat agar pengguna tahu proyeksi
+ * berbasis performa nyata atau hanya baseline.
+ */
+export function describeForecastMethod(
+  method?: string | null,
+  pacingFactor?: number | null
+): string {
+  switch (method) {
+    case 'BASELINE_PACED': {
+      const pace = Number(pacingFactor);
+      if (Number.isFinite(pace) && pace > 0) {
+        return `Proyeksi = baseline historis × pace ${pace.toFixed(2)}× realisasi`;
+      }
+      return 'Proyeksi = baseline historis disesuaikan realisasi';
+    }
+    case 'BASELINE_ONLY':
+      return 'Proyeksi = baseline historis (realisasi bulan ini belum ada)';
+    case 'RUN_RATE_FLAT':
+      return 'Proyeksi = run-rate harian (riwayat baseline belum cukup)';
+    case 'HISTORICAL':
+      return 'Bulan sudah tutup — angka adalah realisasi penuh, bukan proyeksi';
+    case 'NOT_APPLICABLE':
+      return 'Bulan belum berjalan — proyeksi belum tersedia';
+    default:
+      return 'Metode proyeksi tidak diketahui';
+  }
 }
 
 /**

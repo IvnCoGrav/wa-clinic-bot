@@ -244,6 +244,7 @@ export function serializeLiveChatConversation(
     isMql: !!c.customer?.is_mql,
     mqlBubbleCount: c.customer?.mql_bubble_count || 0,
     mqlTriggeredAt: c.customer?.mql_triggered_at || null,
+    isInternalStaff: !!c.customer?.is_internal_staff,
     trafficSource: detectTrafficSource(c.customer?.adClick, !!c.customer?.is_legacy_source),
     purchaseCount,
     ltv: stats?.ltv || 0,

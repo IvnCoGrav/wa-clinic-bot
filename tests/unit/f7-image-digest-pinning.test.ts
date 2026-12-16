@@ -31,7 +31,7 @@ describe('F7 — digest pinning image', () => {
       .find((line) => /^\s+image:/.test(line) && line.includes('devlikeapro/waha'));
     const waha = wahaLine?.trim().replace(/^image:\s*/, '');
     expect(waha).toBeTruthy();
-    expect(waha).toContain('noweb-2026.7.2');
+    expect(waha).toContain('noweb-2026.11.1');
     expect(waha).toMatch(DIGEST_RE);
     expect(waha).not.toContain(':latest');
   });

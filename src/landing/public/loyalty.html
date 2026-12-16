@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#FFBE9C" />
+  <link rel="icon" type="image/svg+xml" href="/assets/kala-logo.svg" />
+  <link rel="apple-touch-icon" href="/assets/kala-logo.svg" />
+  <title>Kartu Loyalty Treatment</title>
+  <style>
+    :root {
+      --peach: #FFBE9C;
+      --peach-2: #FFD9C4;
+      --peach-3: #FFEFE5;
+      --cream: #FFF9F4;
+      --surface: #FFFFFF;
+      --ink: #4B2E22;
+      --muted: #86675A;
+      --accent: #A8461F;
+      --line: #F6DCCD;
+      --line-strong: #EBC3AE;
+      --wa: #0F7A40;
+      --wa-hover: #0B6132;
+      --emerald-bg: #ECFDF5;
+      --emerald-border: #A7F3D0;
+      --emerald-text: #065F46;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--cream);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: clamp(14px, 2.5vw, 15px);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 14px 14px calc(92px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 16px;
+      min-width: 0;
+      box-shadow: 0 2px 10px rgba(75, 46, 34, 0.04);
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    @media (min-width: 768px) {
+      .app-shell {
+        padding: 24px 20px 44px;
+      }
+      .card {
+        padding: 20px;
+      }
+      .main-grid {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+        gap: 16px;
+        align-items: start;
+      }
+      .sticky-bottom-bar {
+        position: static !important;
+        padding: 0 !important;
+        background: transparent !important;
+        border-top: none !important;
+        backdrop-filter: none !important;
+        margin-top: 16px;
+      }
+    }
+
+    /* Smooth staggered entrance animation */
+    @keyframes fadeSlideUp {
+      from {
+        opacity: 0;
+        transform: translateY(14px) scale(0.99);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .anim-in {
+      opacity: 0;
+      animation: fadeSlideUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .delay-1 { animation-delay: 0.06s; }
+    .delay-2 { animation-delay: 0.14s; }
+    .delay-3 { animation-delay: 0.22s; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .anim-in {
+        opacity: 1;
+        animation: none;
+      }
+      .progress-fill {
+        transition: none !important;
+      }
+      .confetti-layer {
+        display: none !important;
+      }
+    }
+
+    /* Lightweight left/right confetti burst for birthday */
+    .confetti-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 40;
+    }
+
+    .confetti-piece {
+      position: fixed;
+      width: 8px;
+      height: 12px;
+      border-radius: 2px;
+      opacity: 0;
+      will-change: transform, opacity;
+    }
+
+    .confetti-rain {
+      top: -18px;
+    }
+
+    .confetti-burst {
+      bottom: 18%;
+    }
+
+    @keyframes confettiRain {
+      0% {
+        opacity: 0;
+        transform: translate3d(0, -10px, 0) rotate(0deg);
+      }
+      12% {
+        opacity: 0.95;
+      }
+      85% {
+        opacity: 0.9;
+      }
+      100% {
+        opacity: 0;
+        transform: translate3d(var(--drift, 24px), 105vh, 0) rotate(var(--rot, 540deg));
+      }
+    }
+
+    @keyframes confettiLeft {
+      0% {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) rotate(0deg) scale(0.9);
+      }
+      25% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+        transform: translate3d(var(--tx, 140px), var(--ty, -320px), 0) rotate(var(--rot, 540deg)) scale(0.75);
+      }
+    }
+
+    @keyframes confettiRight {
+      0% {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) rotate(0deg) scale(0.9);
+      }
+      25% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+        transform: translate3d(var(--tx, -140px), var(--ty, -320px), 0) rotate(var(--rot, -540deg)) scale(0.75);
+      }
+    }
+
+    .upcoming-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 2px 10px rgba(75, 46, 34, 0.04);
+    }
+
+    .upcoming-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--peach-3);
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+
+    .meta-pill.status {
+      background: var(--emerald-bg);
+      color: var(--emerald-text);
+      border-color: var(--emerald-border);
+    }
+
+    .staff-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--cream);
+      color: var(--muted);
+      border: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    .guidance-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .guidance-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: var(--cream);
+      text-decoration: none;
+      color: var(--ink);
+      min-height: 44px;
+      transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .guidance-card:hover {
+      border-color: var(--peach);
+      background: #FFFDFB;
+    }
+
+    .guidance-card:active {
+      transform: scale(0.99);
+    }
+
+    .guidance-thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: var(--peach-3);
+    }
+
+    .guidance-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--peach-3);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      flex-shrink: 0;
+    }
+
+    .guidance-reason {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 3px;
+    }
+
+    .guidance-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.35;
+      color: var(--ink);
+      margin-bottom: 3px;
+    }
+
+    .guidance-desc {
+      font-size: 12px;
+      color: var(--muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.4;
+    }
+
+    .guidance-cta {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .history-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .header-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 2px 12px rgba(75, 46, 34, 0.05);
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      margin-bottom: 10px;
+    }
+
+    .brand-logo {
+      height: 36px;
+      width: auto;
+      max-width: 140px;
+      object-fit: contain;
+      display: block;
+    }
+
+    h1 {
+      margin: 0 0 4px;
+      font-size: clamp(1.22rem, 4vw, 1.55rem);
+      font-weight: 700;
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .children-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .child-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--cream);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .progress-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-top: 14px;
+      margin-bottom: 6px;
+    }
+
+    .progress-count {
+      font-size: clamp(1.1rem, 3.5vw, 1.35rem);
+      font-weight: 800;
+      color: var(--accent);
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      background: var(--peach-3);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--peach), var(--accent));
+      border-radius: 999px;
+      width: 0%;
+      transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .next-banner {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: var(--peach-3);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .next-banner strong {
+      color: var(--accent);
+    }
+
+    .birthday-card {
+      background: linear-gradient(135deg, #FFF3E8, #FFE5D2);
+      border: 1px solid var(--peach);
+      border-radius: 18px;
+      padding: 16px;
+      color: var(--ink);
+      box-shadow: 0 3px 14px rgba(168, 70, 31, 0.08);
+    }
+
+    .birthday-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--accent);
+      background: rgba(255, 255, 255, 0.78);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+
+    .birthday-text {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.45;
+    }
+
+    .section-title {
+      margin: 0 0 12px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .roadmap-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    @media (min-width: 520px) and (max-width: 767px) {
+      .roadmap-grid {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+    }
+
+    .step-cell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 62px;
+      padding: 8px 4px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: #FFFDFB;
+      text-align: center;
+      min-width: 0;
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+
+    .step-cell.completed {
+      background: var(--peach-3);
+      border-color: var(--peach);
+      color: var(--ink);
+    }
+
+    .step-cell.next {
+      background: #FFFFFF;
+      border: 2px solid var(--accent);
+      color: var(--accent);
+      box-shadow: 0 2px 8px rgba(168, 70, 31, 0.12);
+    }
+
+    .step-cell.milestone:not(.completed) {
+      background: #FFF6EE;
+      border-color: var(--peach);
+    }
+
+    .step-num {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .step-badge {
+      margin-top: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: var(--peach-2);
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .step-cell.milestone:not(.completed) .step-badge {
+      background: var(--peach);
+      color: var(--ink);
+    }
+
+    .step-cell.next .step-badge {
+      background: var(--accent);
+      color: #FFFFFF;
+    }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .history-item {
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .history-item:first-child {
+      border-top: none;
+      padding-top: 2px;
+    }
+
+    .history-title {
+      font-weight: 600;
+      color: var(--ink);
+      font-size: 14px;
+      word-break: break-word;
+    }
+
+    .history-date {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .discount-tag {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--peach-3);
+      color: var(--accent);
+      border: 1px solid var(--peach);
+    }
+
+    .sticky-bottom-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(255, 249, 244, 0.94);
+      backdrop-filter: blur(8px);
+      border-top: 1px solid var(--line);
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      z-index: 20;
+    }
+
+    .cta-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: none;
+      background: var(--wa);
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    .cta-btn:active {
+      transform: scale(0.98);
+    }
+
+    .cta-btn:hover {
+      background: var(--wa-hover);
+    }
+
+    .lookup-form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .lookup-input {
+      width: 100%;
+      min-height: 48px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      font-size: 16px;
+      color: var(--ink);
+      background: #FFFFFF;
+    }
+
+    .skeleton-box {
+      height: 18px;
+      background: var(--peach-3);
+      border-radius: 8px;
+      margin-bottom: 10px;
+      animation: pulse 1.4s infinite ease-in-out;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 0.6; }
+      50% { opacity: 1; }
+    }
+
+    .state-box {
+      text-align: center;
+      padding: 28px 16px;
+    }
+
+    .state-title {
+      font-size: 17px;
+      font-weight: 700;
+      margin: 0 0 6px;
+    }
+
+    .state-desc {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="app-shell" id="app">
+    <div class="card">
+      <div class="skeleton-box" style="width: 35%"></div>
+      <div class="skeleton-box" style="width: 75%; height: 26px"></div>
+      <div class="skeleton-box" style="width: 100%; height: 12px"></div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const appEl = document.getElementById('app');
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function parseRoute() {
+        const parts = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/');
+        if (parts[0] !== 'loyalty') return { phone: null, tenantSlug: null };
+        if (parts.length === 2 && parts[1]) return { tenantSlug: null, phone: decodeURIComponent(parts[1]) };
+        if (parts.length >= 3 && parts[2]) {
+          return { tenantSlug: decodeURIComponent(parts[1]), phone: decodeURIComponent(parts[2]) };
+        }
+        return { tenantSlug: null, phone: null };
+      }
+
+      function renderLookupForm(message) {
+        appEl.innerHTML =
+          '<section class="card anim-in">' +
+            '<div class="brand-row"><img class="brand-logo" src="/assets/kala-logo.svg" alt="Logo" /></div>' +
+            '<h1 style="margin-bottom:6px">Cek Kartu Loyalty Treatment</h1>' +
+            '<p class="subtitle">' + escapeHtml(message || 'Masukkan nomor WhatsApp yang digunakan saat reservasi.') + '</p>' +
+            '<form class="lookup-form" id="lookupForm">' +
+              '<input class="lookup-input" id="phoneInput" type="tel" inputmode="tel" placeholder="Contoh: 081234567890" required />' +
+              '<button class="cta-btn" type="submit">Lihat Progress Loyalty</button>' +
+            '</form>' +
+          '</section>';
+        const form = document.getElementById('lookupForm');
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          const val = document.getElementById('phoneInput').value.replace(/[^\d+]/g, '');
+          if (!val) return;
+          window.location.href = '/loyalty/' + encodeURIComponent(val);
+        });
+      }
+
+      function renderError(title, desc, showRetry) {
+        appEl.innerHTML =
+          '<section class="card state-box anim-in">' +
+            '<h2 class="state-title">' + escapeHtml(title) + '</h2>' +
+            '<p class="state-desc">' + escapeHtml(desc) + '</p>' +
+            (showRetry
+              ? '<button class="cta-btn" id="retryBtn" type="button">Coba Lagi</button>'
+              : '<a class="cta-btn" href="/loyalty">Cek Nomor Lain</a>') +
+          '</section>';
+        const retryBtn = document.getElementById('retryBtn');
+        if (retryBtn) retryBtn.addEventListener('click', load);
+      }
+
+      function renderData(data) {
+        const s = data.state;
+        const pctWidth = Math.min(100, Math.round((s.completedInCycle / Math.max(1, s.cycleLength)) * 100));
+        const logoUrl = data.clinicLogoUrl || '/assets/kala-logo.svg';
+
+        let nextBannerHtml = '';
+        if (s.nextDiscount) {
+          if (s.nextDiscount.redemptionType === 'birthday') {
+            nextBannerHtml =
+              '<div class="next-banner">' +
+                '🎂 Spesial ulang tahun si kecil! Bunda berhak <strong>Diskon ' + s.nextDiscount.discountPct + '%</strong> di kunjungan berikutnya.' +
+              '</div>';
+          } else {
+            nextBannerHtml =
+              '<div class="next-banner">' +
+                '🎁 Hadiah loyalitas untuk Bunda! Nikmati <strong>Diskon ' + s.nextDiscount.discountPct + '%</strong> di treatment ke-' + s.nextTreatmentNumber + ' berikutnya.' +
+              '</div>';
+          }
+        } else {
+          nextBannerHtml =
+            '<div class="next-banner">' +
+              'Kunjungan berikutnya adalah treatment <strong>ke-' + s.nextTreatmentNumber + '</strong> bersama kami.' +
+            '</div>';
+        }
+
+        const roadmapHtml = s.roadmap.map(function (step) {
+          const cls = ['step-cell'];
+          if (step.status === 'completed') cls.push('completed');
+          if (step.status === 'next') cls.push('next');
+          if (step.isMilestone) cls.push('milestone');
+
+          let badge = '';
+          if (step.status === 'completed') {
+            badge = step.redeemedPct
+              ? '<span class="step-badge">✓ ' + step.redeemedPct + '%</span>'
+              : '<span class="step-badge">✓ Selesai</span>';
+          } else if (step.discountPct) {
+            badge = '<span class="step-badge">' + step.discountPct + '%</span>';
+          } else if (step.status === 'next') {
+            badge = '<span class="step-badge">Berikutnya</span>';
+          }
+
+          return (
+            '<div class="' + cls.join(' ') + '">' +
+              '<span class="step-num">#' + step.stepNumber + '</span>' +
+              badge +
+            '</div>'
+          );
+        }).join('');
+
+        // Tampilkan card diskon ulang tahun HANYA jika eligible
+        const childLabel = s.birthdayChildName ? escapeHtml(s.birthdayChildName) : 'si kecil';
+        const birthdayCardHtml = s.birthdayEligible
+          ? '<section class="birthday-card anim-in delay-2">' +
+              '<span class="birthday-badge">🎂 Hadiah Ulang Tahun Si Kecil</span>' +
+              '<p class="birthday-text">Selamat ulang tahun untuk ' + childLabel + '! Nikmati potongan spesial 30% pada kunjungan berikutnya ya, Bunda.</p>' +
+            '</section>'
+          : '';
+
+        // Card Treatment Selanjutnya (jadwal aktif + info bidan yang menangani)
+        const upcoming = data.upcomingReservation;
+        const upcomingCardHtml = upcoming
+          ? '<section class="upcoming-card anim-in delay-2">' +
+              '<h2 class="section-title">Treatment Selanjutnya</h2>' +
+              '<div class="history-title">' + escapeHtml(upcoming.treatmentName) + '</div>' +
+              '<div class="history-date">' + escapeHtml(upcoming.dateTimeLabel) + '</div>' +
+              '<div class="upcoming-meta">' +
+                '<span class="meta-pill status">' + escapeHtml(upcoming.statusLabel) + '</span>' +
+                '<span class="meta-pill">👩‍⚕️ ' + escapeHtml(upcoming.staffName ? upcoming.staffName : 'Bidan belum ditentukan') + '</span>' +
+              '</div>' +
+            '</section>'
+          : '<section class="upcoming-card anim-in delay-2">' +
+              '<h2 class="section-title">Treatment Selanjutnya</h2>' +
+              '<div class="history-title">Treatment ke-' + s.nextTreatmentNumber + '</div>' +
+              '<p class="subtitle" style="margin-top:4px">Belum ada jadwal aktif yang dipesan. Yuk atur jadwal bersama Bidan kami!</p>' +
+            '</section>';
+
+        const historyHtml = data.history.length
+          ? data.history.map(function (item) {
+              const disc = item.loyaltyDiscountPct
+                ? '<span class="discount-tag">Diskon ' + item.loyaltyDiscountPct + '%</span>'
+                : '';
+              const staff = item.staffName
+                ? '<span class="staff-pill">👩‍⚕️ ' + escapeHtml(item.staffName) + '</span>'
+                : '';
+              const rightCol = (staff || disc)
+                ? '<div class="history-right">' + staff + disc + '</div>'
+                : '';
+              return (
+                '<div class="history-item">' +
+                  '<div style="min-width:0">' +
+                    '<div class="history-title">' + escapeHtml(item.treatmentName) + '</div>' +
+                    '<div class="history-date">' + escapeHtml(item.dateLabel) + '</div>' +
+                  '</div>' +
+                  rightCol +
+                '</div>'
+              );
+            }).join('')
+          : '<p class="subtitle" style="margin-top:4px">Belum ada riwayat treatment selesai.</p>';
+
+        const waPhone = data.clinicWhatsappPhone;
+        const waHref = waPhone
+          ? 'https://wa.me/' + encodeURIComponent(waPhone) + '?text=' + encodeURIComponent('Halo Bidan, saya ingin booking treatment berikutnya.')
+          : null;
+
+        const childrenList = Array.isArray(data.children) ? data.children : [];
+        const childrenHtml = childrenList.length > 0
+          ? '<div class="children-row">' +
+              childrenList.map(function (c) {
+                return '<span class="child-chip">👶 ' + escapeHtml(c.name) + ' • ' + escapeHtml(c.ageLabel || '-') + '</span>';
+              }).join('') +
+            '</div>'
+          : '';
+
+        const guidanceList = Array.isArray(data.guidanceArticles) ? data.guidanceArticles : [];
+        const guidanceHtml = guidanceList.length > 0
+          ? '<section class="card anim-in delay-3">' +
+              '<h2 class="section-title">Panduan Bidan Untuk Bunda</h2>' +
+              '<div class="guidance-list">' +
+                guidanceList.map(function (art) {
+                  const media = art.imageUrl
+                    ? '<img class="guidance-thumb" src="' + escapeHtml(art.imageUrl) + '" alt="" loading="lazy" />'
+                    : '<div class="guidance-icon" aria-hidden="true">📖</div>';
+                  const desc = art.description
+                    ? '<div class="guidance-desc">' + escapeHtml(art.description) + '</div>'
+                    : '';
+                  return (
+                    '<a class="guidance-card" href="' + escapeHtml(art.url) + '" target="_blank" rel="noopener noreferrer">' +
+                      media +
+                      '<div style="min-width:0;flex:1">' +
+                        '<div class="guidance-reason">💡 ' + escapeHtml(art.reasonLabel) + '</div>' +
+                        '<div class="guidance-title">' + escapeHtml(art.title) + '</div>' +
+                        desc +
+                        '<div class="guidance-cta">Baca Panduan →</div>' +
+                      '</div>' +
+                    '</a>'
+                  );
+                }).join('') +
+              '</div>' +
+            '</section>'
+          : '';
+
+        appEl.innerHTML =
+          '<section class="header-card anim-in">' +
+            '<div class="brand-row">' +
+              '<img class="brand-logo" src="' + escapeHtml(logoUrl) + '" alt="' + escapeHtml(data.clinicName) + '" />' +
+            '</div>' +
+            '<h1>Halo, ' + escapeHtml(data.customerGreeting) + '</h1>' +
+            '<p class="subtitle">Kartu Loyalty Digital</p>' +
+            childrenHtml +
+            '<div class="progress-header">' +
+              '<span class="subtitle">Progress Treatment</span>' +
+              '<span class="progress-count">' + s.completedInCycle + ' / ' + s.cycleLength + '</span>' +
+            '</div>' +
+            '<div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>' +
+            nextBannerHtml +
+          '</section>' +
+          '<div class="main-grid">' +
+            '<section class="card anim-in delay-1">' +
+              '<h2 class="section-title">Riwayat Treatment</h2>' +
+              '<div class="roadmap-grid">' + roadmapHtml + '</div>' +
+            '</section>' +
+            '<div class="stack">' +
+              birthdayCardHtml +
+              upcomingCardHtml +
+              '<section class="card anim-in delay-3">' +
+                '<h2 class="section-title">Riwayat Treatment Selesai (' + data.history.length + ')</h2>' +
+                '<div class="history-list">' + historyHtml + '</div>' +
+              '</section>' +
+              guidanceHtml +
+            '</div>' +
+          '</div>' +
+          (waHref
+            ? '<div class="sticky-bottom-bar anim-in delay-3"><a class="cta-btn" href="' + waHref + '" target="_blank" rel="noopener noreferrer">Booking Treatment via WhatsApp</a></div>'
+            : '');
+
+        // Trigger animasi fill progress bar setelah render
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            const fillEl = document.getElementById('progressFill');
+            if (fillEl) fillEl.style.width = pctWidth + '%';
+          });
+        });
+
+        if (s.birthdayEligible) {
+          startBirthdayConfettiRain();
+        }
+      }
+
+      let confettiTimer = null;
+
+      function launchSideBurst(layer) {
+        const colors = ['#FFBE9C', '#A8461F', '#FFD9C4', '#0F7A40', '#F59E0B', '#FB7185'];
+        const countPerSide = 12;
+        for (let i = 0; i < countPerSide * 2; i++) {
+          const isLeft = i < countPerSide;
+          const piece = document.createElement('span');
+          piece.className = 'confetti-piece confetti-burst';
+          piece.style.background = colors[i % colors.length];
+          if (isLeft) piece.style.left = (2 + (i % 4) * 3) + '%';
+          else piece.style.right = (2 + (i % 4) * 3) + '%';
+          piece.style.bottom = (10 + (i % 4) * 8) + '%';
+          const tx = (isLeft ? 1 : -1) * (80 + Math.round(Math.random() * 140));
+          const ty = -(180 + Math.round(Math.random() * 220));
+          const rot = (isLeft ? 1 : -1) * (320 + Math.round(Math.random() * 360));
+          const delay = (Math.random() * 0.25).toFixed(2) + 's';
+          const dur = (1.6 + Math.random() * 0.6).toFixed(2) + 's';
+          piece.style.setProperty('--tx', tx + 'px');
+          piece.style.setProperty('--ty', ty + 'px');
+          piece.style.setProperty('--rot', rot + 'deg');
+          piece.style.animation = (isLeft ? 'confettiLeft' : 'confettiRight') + ' ' + dur + ' cubic-bezier(0.16, 1, 0.3, 1) ' + delay + ' forwards';
+          layer.appendChild(piece);
+          setTimeout(function () {
+            if (piece.parentNode) piece.parentNode.removeChild(piece);
+          }, 2600);
+        }
+      }
+
+      function spawnSubRainWave(layer, count) {
+        if (document.hidden) return;
+        const colors = ['#FFBE9C', '#A8461F', '#FFD9C4', '#0F7A40', '#F59E0B', '#FB7185'];
+        for (let i = 0; i < count; i++) {
+          const piece = document.createElement('span');
+          piece.className = 'confetti-piece confetti-rain';
+          piece.style.background = colors[(i + Math.floor(Math.random() * 6)) % colors.length];
+          piece.style.left = Math.round(Math.random() * 94 + 3) + '%';
+          piece.style.width = (6 + (i % 3) * 2) + 'px';
+          piece.style.height = (9 + (i % 3) * 3) + 'px';
+          const drift = Math.round((Math.random() - 0.5) * 90);
+          const rot = (Math.random() > 0.5 ? 1 : -1) * (360 + Math.round(Math.random() * 360));
+          const delay = (Math.random() * 0.25).toFixed(2) + 's';
+          const dur = (2.2 + Math.random() * 0.9).toFixed(2) + 's';
+          piece.style.setProperty('--drift', drift + 'px');
+          piece.style.setProperty('--rot', rot + 'deg');
+          piece.style.animation = 'confettiRain ' + dur + ' linear ' + delay + ' forwards';
+          layer.appendChild(piece);
+          setTimeout(function () {
+            if (piece.parentNode) piece.parentNode.removeChild(piece);
+          }, 3600);
+        }
+      }
+
+      function spawnConfettiWave(layer) {
+        if (document.hidden) return;
+        // Bagi menjadi 3 sub-wave bertahap (0ms, 450ms, 950ms) agar jatuh alami tidak menumpuk 1 blok
+        spawnSubRainWave(layer, 6);
+        setTimeout(function () { spawnSubRainWave(layer, 6); }, 450);
+        setTimeout(function () { spawnSubRainWave(layer, 6); }, 950);
+      }
+
+      function startBirthdayConfettiRain() {
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        let layer = document.querySelector('.confetti-layer');
+        if (!layer) {
+          layer = document.createElement('div');
+          layer.className = 'confetti-layer';
+          document.body.appendChild(layer);
+        }
+        if (confettiTimer) clearInterval(confettiTimer);
+        launchSideBurst(layer);
+        spawnConfettiWave(layer);
+        confettiTimer = setInterval(function () {
+          launchSideBurst(layer);
+          spawnConfettiWave(layer);
+        }, 3000);
+      }
+
+      async function load() {
+        const route = parseRoute();
+        if (!route.phone) {
+          renderLookupForm();
+          return;
+        }
+        const endpoint = route.tenantSlug
+          ? '/api/public/loyalty/' + encodeURIComponent(route.tenantSlug) + '/' + encodeURIComponent(route.phone)
+          : '/api/public/loyalty/' + encodeURIComponent(route.phone);
+        try {
+          const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+          const body = await res.json().catch(function () { return {}; });
+          if (!res.ok || !body.success) {
+            if (res.status === 503) {
+              renderError('Layanan Sedang Sibuk', body.message || 'Data sedang tidak tersedia, silakan coba beberapa saat lagi.', true);
+            } else if (res.status === 400) {
+              renderLookupForm(body.message || 'Format nomor WhatsApp tidak valid.');
+            } else {
+              renderError('Data Tidak Ditemukan', body.message || 'Nomor belum terdaftar di riwayat treatment.', false);
+            }
+            return;
+          }
+          renderData(body.data);
+        } catch (err) {
+          renderError('Koneksi Bermasalah', 'Tidak dapat memuat data loyalty saat ini. Silakan coba lagi.', true);
+        }
+      }
+
+      load();
+    })();
+  </script>
+</body>
+</html>

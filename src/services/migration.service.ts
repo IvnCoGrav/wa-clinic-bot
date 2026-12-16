@@ -214,7 +214,7 @@ export class MigrationService {
   }
 
   private async extractFromWahaMock(tenantId: string): Promise<{ success: boolean; extractedCount: number; totalScanned: number }> {
-    const chats = await wahaClient.getChats();
+    const chats = await wahaClient.getAllChats({ pageSize: 200 });
     let extractedCount = 0;
     for (const chat of chats) {
       if (chat.id.includes('@g.us')) continue;

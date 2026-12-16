@@ -1,4 +1,5 @@
 import { type DailyMetricType } from './analyticsProfiles';
+import { formatRupiahRingkas } from '../utils/money';
 
 export interface DailyComparisonKeys {
   lastMonth: string;
@@ -27,6 +28,6 @@ export function resolveDailyComparisonKeys(
     lastMonth: 'lastMonthRevenue',
     baseline: 'avg6mRevenue',
     unitLabel: 'Rp',
-    axisTick: (val: number) => `${(val / 1000).toFixed(0)}k`,
+    axisTick: (val: number) => formatRupiahRingkas(val),
   };
 }

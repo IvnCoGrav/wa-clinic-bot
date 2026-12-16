@@ -62,6 +62,8 @@ export function buildConversationUpdatedPayload(conversation: any) {
     isPinned: !!conversation.is_pinned,
     pinnedAt: conversation.pinned_at ?? null,
     isManualUnread: !!conversation.is_manual_unread,
+    isSandboxTest: Boolean(conversation.customer?.is_sandbox_test),
+    isInternalStaff: Boolean(conversation.customer?.is_internal_staff),
     // Pulse alert SLA: status frustrasi disiarkan dalam SATU bentuk payload
     // standar agar frontend tidak perlu event/shape kedua.
     isFrustrated: !!conversation.is_frustrated,
@@ -319,7 +321,7 @@ export class ConversationService {
     mode: 'all' | 'real' | 'sandbox' = 'all',
     search?: string,
     label?: string,
-    filter: 'all' | 'unread' | 'reservation' = 'all',
+    filter: 'all' | 'unread' | 'reservation' | 'staff' = 'all',
     staffId?: string
   ): Promise<{ items: any[]; hasMore: boolean; total: number }> {
     try {
@@ -335,6 +337,9 @@ export class ConversationService {
         customerWhere.is_sandbox_test = true;
       } else if (mode === 'real' || (process.env.NODE_ENV === 'production' && mode === 'all')) {
         customerWhere.is_sandbox_test = false;
+      }
+      if (filter === 'staff') {
+        customerWhere.is_internal_staff = true;
       }
 
       // 2. Filter reservasi aktif — paritas semantik dengan LiveChatMonitor:
@@ -902,18 +907,35 @@ export class ConversationService {
       return null;
     }
   }
-  public async updateLastCustomerMessageAt(conversationId: string, tenantId: string): Promise<void> {
-    const now = new Date();
+  public async updateLastCustomerMessageAt(
+    conversationId: string,
+    tenantId: string,
+    msgDate?: Date
+  ): Promise<void> {
+    const effectiveDate = msgDate && !Number.isNaN(msgDate.getTime()) ? msgDate : new Date();
     try {
-      // AUDIT FASE 3 (K-03): tenant_id wajib ikut di WHERE.
+      // AUDIT FASE 3 (K-03): tenant_id wajib ikut di WHERE + monotonik maju.
       await prisma.conversation.updateMany({
-        where: { id: conversationId, tenant_id: tenantId },
-        data: { last_customer_message_at: now },
+        where: {
+          id: conversationId,
+          tenant_id: tenantId,
+          OR: [
+            { last_customer_message_at: null },
+            { last_customer_message_at: { lt: effectiveDate } },
+          ],
+        },
+        data: { last_customer_message_at: effectiveDate },
       });
     } catch {
-      const conv = memoryConversations.get(conversationId);
-      if (conv && (!tenantId || !conv.tenant_id || conv.tenant_id === tenantId)) {
-        conv.last_customer_message_at = now;
+      // Fallback ke memory store di bawah
+    }
+    const conv = memoryConversations.get(conversationId);
+    if (conv && (!tenantId || !conv.tenant_id || conv.tenant_id === tenantId)) {
+      const existingMs = conv.last_customer_message_at
+        ? new Date(conv.last_customer_message_at).getTime()
+        : 0;
+      if (!existingMs || existingMs < effectiveDate.getTime()) {
+        conv.last_customer_message_at = effectiveDate;
       }
     }
   }

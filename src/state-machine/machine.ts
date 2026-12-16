@@ -50,6 +50,15 @@ export class ConversationStateMachine {
       };
     }
 
+    // --- GATE STAF INTERNAL: matikan AI, opt-out, dan background enrichment ---
+    if ((customer as any).is_internal_staff) {
+      console.log(`[STATE MACHINE BYPASS] Internal staff ${customer.phone} bypassed from bot/patient pipeline.`);
+      return {
+        nextState: conversation.current_state,
+        shouldSendReply: false,
+      };
+    }
+
     // Gate: Human Handling Active (CS Takeover)
     if (conversation.is_human_handling) {
       console.log(`[STATE MACHINE ABORT] Conversation ${conversation.id} for customer ${customer.phone} is in HUMAN_HANDLING mode. Skipping bot auto-reply.`);
@@ -106,6 +115,8 @@ export class ConversationStateMachine {
       || incomingMessage.text?.body
       || (hasMedia ? (incomingMessage.media?.caption ? `[IMAGE: ${incomingMessage.media.caption}]` : '[MEDIA]') : hasValidLocation ? `[LOCATION SHARE: Lat ${loc.latitude}, Lng ${loc.longitude}]` : '[MEDIA/UNKNOWN]');
     if (!(incomingMessage as any)._preLogged) {
+      const { parseProviderTimestamp } = await import('../services/ingress/inbound-guard.service');
+      const inboundCreatedAt = parseProviderTimestamp(incomingMessage.timestamp);
       await messageService.logMessage({
         tenantId,
         conversationId: conversation.id,
@@ -113,6 +124,7 @@ export class ConversationStateMachine {
         content: inboundContent,
         waMessageId: incomingMessage.id,
         payloadRaw: incomingMessage,
+        ...(inboundCreatedAt ? { createdAt: inboundCreatedAt } : {}),
       });
     }
 

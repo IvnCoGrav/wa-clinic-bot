@@ -237,10 +237,12 @@ export const DayOfMonthProfileCard: React.FC<DayOfMonthProfileCardProps> = ({
                   label={{ value: 'Tanggal', position: 'bottom', offset: 4, fontSize: 11, fill: '#64748b' }}
                 />
                 <YAxis
+                  width={64}
                   domain={[0, (dataMax: number) => Math.max(4, Math.ceil(dataMax + 0.5))]}
                   tickLine={false}
                   axisLine={{ stroke: '#cbd5e1' }}
                   tick={{ fontSize: 11, fill: '#64748b' }}
+                  tickFormatter={(v) => (isBookings ? `${v}` : formatRupiahRingkas(v))}
                   label={{
                     value: isBookings ? 'Nilai Treatment' : 'Nilai (Rp)',
                     angle: -90,

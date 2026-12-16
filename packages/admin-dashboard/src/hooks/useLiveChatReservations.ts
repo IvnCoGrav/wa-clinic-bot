@@ -76,6 +76,7 @@ export function useLiveChatReservations({
   const [customerDetailData, setCustomerDetailData] = useState<any>(null);
   const [addrBookCustomer, setAddrBookCustomer] = useState<{ id: string; name?: string } | null>(null);
   const [savedAddressCount, setSavedAddressCount] = useState<number>(0);
+  const [timelineRefreshKey, setTimelineRefreshKey] = useState<number>(0);
 
   // Cache address count bila customer aktif berganti (Fase 3, Micro-Task 3.1)
   useEffect(() => {
@@ -84,14 +85,21 @@ export function useLiveChatReservations({
       setSavedAddressCount(0);
       return;
     }
+    let cancelled = false;
     apiRequest<{ success: boolean; addresses: any[] }>(`/api/admin/customers/${cid}/addresses`)
       .then((res) => {
+        if (cancelled) return;
         if (res?.success && Array.isArray(res.addresses)) {
           setSavedAddressCount(res.addresses.length);
         }
       })
       // Gagal memuat alamat = anggap belum punya alamat tersimpan.
-      .catch(() => setSavedAddressCount(0));
+      .catch(() => {
+        if (!cancelled) setSavedAddressCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [customerDetailData?.id, selectedChat?.customerId]);
 
   const customerDetailRequestRef = useRef(0);
@@ -190,12 +198,11 @@ export function useLiveChatReservations({
     prevTrackedModalOpenRef.current = anyTrackedModalOpen;
   }, [customerDetailModalOpen, showQuickBookingModal, showInvoiceModal]);
 
-  const handleOpenCustomerDetail = async (chat: LiveChatItem) => {
-    setCustomerDetailModalOpen(true);
-    pushModalHistory('customer-detail');
+  const loadCustomerDetail = async (chat: LiveChatItem) => {
+    if (!chat?.customerId) return;
     setCustomerDetailLoading(true);
     const requestId = ++customerDetailRequestRef.current;
-    // Instant preliminary data so modal never opens empty
+    // Instant preliminary data so UI never renders empty
     const initialLabels = (chat.customerLabels || []).map((l) => ({ label: l }));
     setCustomerDetailData({
       id: chat.customerId,
@@ -224,6 +231,12 @@ export function useLiveChatReservations({
         setCustomerDetailLoading(false);
       }
     }
+  };
+
+  const handleOpenCustomerDetail = async (chat: LiveChatItem) => {
+    setCustomerDetailModalOpen(true);
+    pushModalHistory('customer-detail');
+    await loadCustomerDetail(chat);
   };
 
   const handleSaveCustomerDetail = async (data: any) => {
@@ -324,6 +337,7 @@ export function useLiveChatReservations({
   };
 
   const handleReservationUpdate = async (deletedReservationId?: string) => {
+    setTimelineRefreshKey((k) => k + 1);
     const targetChat = selectedChat;
     const targetCustomerId = targetChat?.customerId || null;
     if (targetCustomerId) {
@@ -710,6 +724,7 @@ export function useLiveChatReservations({
     clinicServices,
     setClinicServices,
     pushModalHistory,
+    loadCustomerDetail,
     handleOpenCustomerDetail,
     handleSaveCustomerDetail,
     handleOpenReservationDetail,
@@ -726,5 +741,6 @@ export function useLiveChatReservations({
     dispatchReservationId,
     loadDispatchTrip,
     dispatchLocationSource,
+    timelineRefreshKey,
   };
 }

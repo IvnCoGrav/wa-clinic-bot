@@ -169,6 +169,55 @@ tidak disalahartikan sebagai bug dari perubahan terbaru.
   2. **Env contract `.env.worker` lokal**: jika deploy ke staging/produksi, jalankan `node scripts/generate-worker-env.mjs` agar `.env.worker` sinkron dengan flag env baru (`LOG_MAX_FILE_MB`, `LOG_MAX_TOTAL_MB`, `EXIT_ON_UNHANDLED_REJECTION`, dll.).
   3. **Soak test staging live 24–48 jam**: uji unit load 10.000 error & simulasi disk-full (`ENOSPC`) sudah lulus di `tests/unit/log-sink.test.ts`; pemantauan 24–48 jam di staging live (`logs/app-*.log` rotasi ≤ 200 MB, `GET /api/admin/health` `logHealth.logDropped === 0`, retry `trackingCode` aman) perlu dijalankan saat rilis ke staging/prod.
 
+## 389. [WAHA/LiveChat] Sinkronisasi hanya membaca 20 chat (default limit WAHA) (2026-12-14, RESOLVED IN SOURCE — MENUNGGU DEPLOY)
+
+- **Status:** **RESOLVED IN SOURCE — MENUNGGU DEPLOY HOTFIX TERISOLASI.** Deploy ke branch live `deploy/2026-11-13-merged` hanya dengan commit paginasi (bukan seluruh branch lokal yang ±39 commit di depan live); rollback aman karena tidak ada migrasi skema dan WAHA tidak disentuh.
+- **Gejala:** Banner Live Chat selalu `Sinkronisasi Background Berjalan: 6 / 20 chat (0 pesan baru)` meski WhatsApp asli berisi 1.052 chat.
+- **Bukti (read-only produksi 2026-12-14):** `GET /api/default/chats` tanpa `limit` → 20; dengan `limit=500&offset=0/500/1000` → 500 + 500 + 52 = **1.052 chat** (1.050 pribadi `@s.whatsapp.net` valid + 1 newsletter + 1 broadcast). Kontrak OpenAPI WAHA: `limit` default **20**.
+- **Akar masalah:** `WahaClient.getChats()` memanggil `GET /api/{session}/chats` tanpa `limit`/`offset`, lalu `startBackgroundFullSync` dan `syncChats` hanya memotong daftar 20 itu di memori. Bot hanya melihat 1,9% chat yang tersedia; `0 pesan baru` adalah konsekuensi karena 20 chat yang sama dibaca berulang.
+- **Perbaikan (source):** `src/integrations/waha/chat-pagination.ts` (`collectAllChats`: paginasi sekuensial, dedupe `id`, guard `added===0`, `maxChats` 5.000, `shouldContinue`, `onPage`), `WahaClient.getChats({limit,offset})` selalu mengirim `limit`/`offset`/`sortBy=conversationTimestamp`/`sortOrder=desc` (normalisasi NaN aman), `WahaClient.getAllChats({pageSize})` (via `collectAllChatsStrict`): kegagalan jaringan di tengah paginasi dilempar sehingga status `failed`, bukan `completed` senyap, dan cap `maxChats` tercapai memberi warning log; background sync memakai `getAllChats` dengan progres `totalChats` bertahap dan membatalkan loop bila token run berubah saat fetch; `syncChats`, `migration.service`, dan `cli/scrape-all` dimigrasikan. Registry `whatsapp.chat_pagination`. Test `tests/unit/waha-chat-pagination.test.ts` (13) + `waha-history-sync.test.ts` (6, termasuk gagal di tengah → failed). Plan: `docs/plans/WAHA_SYNC_PAGINATION_2026-12-14.md`.
+- **Sisa limitasi (terpisah):** (a) store WAHA server `WAHA_NOWEB_STORE_FULLSYNC=false` → riwayat ±3 bulan; menaikkan ke `true` butuh restart WAHA + 2-step verification (plan Fase 8, ditunda atas keputusan). (b) `messagesPerChat` tetap 100 (100 pesan terakhir/chat); menaikkan butuh persetujuan terpisah.
+- **Verifikasi live yang diharapkan setelah deploy:** `GET /api/admin/live-chat/sync-status` mengembalikan `totalChats` > 1.000, `status: completed`; `SELECT COUNT(*) FROM customers WHERE phone='0'` = 0; drift `last_message_at` = 0.
+
+## 390. [AG] [Kalender] Jam Operasional Grid Harian Masih Hardcode 08–17 (2026-12-12, DITUNDA)
+
+- **Status:** **DITUNDA (Fase 5 plan unifikasi).** Blok jam "operasional" pada `DayScheduleGrid.tsx` masih memakai kondisi hardcode `hour >= 8 && hour <= 17 && hour !== 12` (dua tempat), bukan jam operasional tenant seperti sidebar LiveChat (sudah dari `tenant-settings`).
+- **Dampak:** bila tenant mengubah jam operasional di settings, pewarnaan blok jam di halaman Reservations & modal tidak ikut berubah (hanya warna latar & label "+ Tambah Jadwal"/"Non-ops"; jadwal tetap bisa dibuat di semua jam).
+- **Rencana tindak lanjut:** Fase 5 di `docs/plans/UNIFIKASI_JADWAL_HARIAN_2026-12-12.md` — terima `operationalHours` sebagai prop `DayScheduleGrid` + util `isOperationalHour` + test; butuh persetujuan visual terpisah karena mengubah halaman Reservations.
+
+## 391. [AG] [LiveChat Timeline] Penyederhanaan Tampilan Kartu Jadwal Harian (2026-12-12, BY DESIGN)
+
+- **Status:** **DISENGAJA.** Kartu Jadwal Harian Bidan di sidebar kanan Live Chat sengaja diringkas agar muat di panel sempit: hanya jam rentang, nama singkat gelar (`B.`/`P.`), terapis, dan `kecamatan, kota-singkat`.
+- **Keterbatasan yang diterima:**
+  1. Peta singkatan kota hanya Surabaya/Sidoarjo/Gresik (`sby`/`sda`/`gsk`); kota lain tampil nama kanonik penuh (mis. `Lamongan`).
+  2. Opsi "Belum Assign" belum tersedia di dropdown filter bidan; jadwal tanpa bidan tetap tampil di grid saat filter `Semua`.
+  3. Baris alamat bergantung pada `kecamatan`/`kota` terisi pada kartu alamat atau profil customer; customer lama tanpa wilayah akan kehilangan baris alamat (bukan bug baru).
+  4. Treatment hanya tampil pada tooltip kartu (bukan teks kartu) agar ruang tidak terbuang.
+- **Rencana tindak lanjut (opsional):** tambah singkatan kota baru ke `abbreviateCity()` bila klinik membuka wilayah layanan baru; tambah opsi "Belum Assign" bila admin membutuhkannya.
+
+## 392. [AG] [Loyalty/Security] URL Tracking Publik `/loyalty/:phone` Masih Memakai Nomor HP Tanpa Token/OTP (A-001) (2026-12-09, ACCEPTED RISK FASE 1)
+
+- **Status:** **ACCEPTED RISK (Fase 1).** Sesuai arahan bisnis, halaman tracking publik saat ini dibuka langsung dengan `/loyalty/:phone` (dan `/loyalty/:tenantSlug/:phone`) agar 1-klik mudah diakses customer.
+- **Risiko:** Nomor HP Indonesia dapat ditebak/dienumerasi sehingga pihak ketiga yang mengetahui atau menebak nomor HP berpotensi melihat nama sapaan, roadmap loyalty, bulan ulang tahun anak, dan riwayat tanggal/nama treatment selesai.
+- **Mitigasi yang sudah dipasang:** Rate limit per IP (`30 req/menit` di `src/routes/loyalty.route.ts`), `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, redaksi nomor HP di log, minimisasi PII (nol alamat rumah, koordinat GPS, harga, maupun catatan admin; `Child.birth_date` null tampil `"-"`), dan isolasi multi-tenant.
+- **Rencana tindak lanjut (Fase lanjutan):** Upgrade ke token acak/HMAC bertanda tangan per customer atau verifikasi OTP/4-digit terakhir.
+
+## 393. [WAHA/LiveChat] Inbound mati ±7 jam meski sesi WORKING; kunci Signal perangkat korup; sync-full membuat 238 customer LID palsu (2026-12-01, RESOLVED — UPGRADED TO WAHA 2026.11.1 ON 2026-12-02)
+
+- **Status:** **RESOLVED di source & live server.** Fix kode #393 telah terdeploy (`8559a6e9`). Pada 2026-12-02 gejala inbound mati kembali berulang (`472 menit` sunyi) karena bug upstream `devlikeapro/waha#2346` / `Baileys#2858` (`Stream Errored (ack)` tiap 50 menit pada `<status>` stanza) di `noweb-2026.7.2`. Live server telah di-upgrade ke `devlikeapro/waha:noweb-2026.11.1` + `WAHA_NOWEB_WA_VERSION=auto-web` (tanpa QR ulang): `presence=online`, 95 pesan tertunda langsung masuk (`drift_over_60s=0`).
+- **Gejala:** Outbound normal, inbound berhenti 13:23 WIB (0 pesan 7 jam) tanpa alert; pesan uji pelanggan masuk di HP tetapi tidak di WAHA/LiveChat.
+- **Akar masalah:**
+  1. `WAHA_NOWEB_WA_VERSION_FORCE=true` memaksa versi WhatsApp Web lama → disconnect 07:18 & stuck `STARTING` (client-fingerprint rejection).
+  2. Burst `Bad MAC` / `No matching sessions` pukul 13:20 merusak kunci Signal perangkat; restart sesi/recreate container memuat ulang kunci rusak sehingga tidak menyembuhkan. Hanya re-pair QR (identitas + kunci baru) yang berhasil.
+  3. `waha-history-sync.service.ts` memakai digit LID sebagai nomor HP bila `getPhoneNumberFromLid()` gagal, dan membuat customer/conversation sebelum memastikan ada pesan valid → 238 customer palsu.
+  4. Tidak ada alarm inbound-silence saat sesi `WORKING`; `sync-health` memakai kesetaraan persis `last_message_at` vs `MAX(created_at)` sehingga drift detik menandai tidak sehat.
+  5. *(Temuan lanjutan 2026-12-02)* `noweb-2026.7.2` tidak punya handler `CB:status` (`#2346`), sehingga saat WhatsApp mulai mengirim top-level `<status>` stanza ke akun klinik, server WhatsApp menahan antrean inbound dan memutus koneksi tiap 50 menit.
+- **Perbaikan (source):** `src/domain/waha-chat-identity.ts` (LID tak terpetakan = skip), guard chat tanpa pesan valid di dua jalur sync, `src/domain/waha-inbound-silence.ts` + `WAHA_INBOUND_SILENCE` (tenant-aware, default 60 menit, hanya saat jam operasional & outbound aktif), setelan `Tenant.settings.wahaMonitor.inboundSilenceMinutes`, toleransi drift 60 detik, serta upgrade `docker-compose.yml` ke `devlikeapro/waha:noweb-2026.11.1` + `auto-web`.
+- **Tindakan data:** 190 customer/conversation kosong dihapus dengan backup `_backup_lid_junk_customers_20261201` & `_backup_lid_junk_conversations_20261201`; 48 LID berisi 51 pesan dipertahankan (tidak ada mapping PN).
+- **Sisa pekerjaan:** (a) pantau stabilitas `noweb-2026.11.1` selama 24 jam (pastikan tidak ada lagi loop `Stream Errored (ack)` tiap 50 menit), (b) alarm decrypt-burst belum bisa dideteksi dari app (hanya inbound-silence). Label UI chat LID sudah dikerjakan (`utils/whatsappIdentity.ts`).
+- **Bukti:** `logs/waha-forensic-2026-12-01.log`, `docs/plans/PLAN_PEMULIHAN_WAHA_LIVECHAT_2026-12-01.md`, test `tests/unit/waha-chat-identity.test.ts`, `tests/unit/waha-inbound-silence.test.ts`, `tests/unit/waha-monitor-settings.test.ts`.
+
+
 ## 382. [Infra/Cron/WAHA] Insiden Live Server 2026-12-01: zona worker OOM → zombie standby, /ready 503 berjam-jam, WAHA FAILED tanpa alert, disk 85%, cron watchdog tidak pernah jalan (2026-12-01, FIXED IN SOURCE — BELUM DEPLOY)
 
 - **Status:** FIXED in source (unit test hijau). **Belum di-deploy**; perubahan `docker-compose.yml` untuk WAHA baru aktif pada recreate WAHA berikutnya (wajib 2-step verification, G12). Tiga item operasional menunggu keputusan owner (lihat "Sisa pekerjaan").
@@ -266,6 +315,10 @@ tidak disalahartikan sebagai bug dari perubahan terbaru.
   - (b) CSV export includeBaseline:false null dereference: **RESOLVED** di src/services/financial-analytics.service.ts. Nilai fallback reason: "DISABLED" dan effectiveSettings mencegah crash saat baseline dimatikan.
   - (c) Akurasi is_repeat_order historis: **OPEN / ACCEPTED**. Label visual menggunakan "Reservasi Repeat"; backfill ordinal repeat berbasis urutan riil direncanakan sebagai task terpisah.
   - (d) Batasan forecasting statistik: **DOCUMENTED**. Garis proyeksi adalah estimasi trajektori matematis berbasis bobot musiman baseline dan komitmen booking, bukan jaminan omset pasti.
+  - (e) Kontrak angka KPI vs grafik: **RESOLVED (2026-12-08)**. KPI kini memisahkan `realizedRevenue` / `scheduledRevenue` / `totalRevenue`; `upcomingBookings` hanya jadwal masa depan dan reservasi lampau-belum-selesai masuk `overdueBookings`; AOV memakai nilai layanan bersih ÷ reservasi realisasi non-batal; `Metode Pembayaran` dipisah `kind: INSTRUMENT | STATUS`; `Top Layanan` diberi `basis: ITEM | BOOKING` dan diurut kontribusi omset; diskon (`discountAmount`/`netFee`) tampil di ledger, modal, dan CSV. Dikunci `tests/unit/financial-analytics-kpi-contract.test.ts`.
+  - (f) Mismatch tombol/tooltip blok akumulasi MTD: **RESOLVED (2026-12-08)**. Toggle Proyeksi/Bulan Lalu/Total punya `disabled` + `disabledReason`; warna Total vs Repeat dibedakan; judul dinamis (Akumulasi Penuh / MTD & Proyeksi / Belum Berjalan); `pacingFactor` + metode proyeksi + `scheduledFutureRevenue` disurface; tooltip menyebut "Terjadwal pada tanggal ini" dan memindahkan "Estimasi Tutup Bulan" ke header; zona proyeksi diberi latar. Cache key bulanan kini memuat `mode`/`smoothingWindowDays`/`minMonths`.
+  - (g) Kesenjangan keputusan komersial: **OPEN / ROADMAP**. Belum ada target/quota vs realisasi, omset per kanal akuisisi + CAC/ROAS di halaman ini, margin/ASP per treatment, aging piutang, KPI no-show/cancel, dan LTV/ARPU. Ini lapisan keputusan baru, bukan cacat kalkulasi.
+  - (h) Kegagalan pre-existing saat full suite 2026-12-08: **TERDOKUMENTASI, BUKAN REGRESI**. Full suite: 8496 lulus, 6 gagal. Dibuktikan dengan `git stash -u` lalu dijalankan ulang di HEAD `793beb82` → tetap gagal: `fase05-audit-artifact` & `report-reuse` (artefak audit menunjuk mesin/path lain), `fase10-audit-artifact` (jumlah artefak Fase 10), `reservation-series-address` (3 test, `PAST_SESSION_DATE` karena fixture memakai tanggal mati `2026-12-01/02` → kelas date rot #287), `reuse-gate` (durasi gate >60 dtk akibat beban paralel). `media-watermark-autoprune` (2 test) hanya flaky di bawah beban penuh dan lulus saat dijalankan ulang. Perbaikan fixture tanggal mati direncanakan terpisah (lihat #287).
 
 ## 377. [Security Audit 2026-11-26] 27 temuan confirmed kampanye audit end-to-end (OPEN - butuh remediasi)
 
@@ -9257,3 +9310,13 @@ px prisma db push + generate penuh (kill dev server dulu, EPERM DLL lock trap) �
   2. **`tests/unit/followup-date-and-milestone.test.ts` (time-bomb tanggal):** kasus "kategori BABY (bukan BOTH)" membangun `nineMonthsAgo = new Date(y, getMonth()-9, getDate())`. Pada 29 November, `new Date(2026, 1, 29)` bergulir ke 1 Maret → usia anak ~8,9 bulan → `resolveMilestoneType` mengembalikan `null` (expected `MILESTONE_9M`). Tindak lanjut: pakai tanggal relatif aman (mis. tanggal 15) atau `vi.setSystemTime`.
   3. **`tests/unit/report-reuse.test.ts` gagal parse di Vite:** `SyntaxError: Invalid or unexpected token` saat import `scripts/reuse/report-reuse.mjs`, padahal `node --check` exit 0 dan file tidak dimodifikasi. Dugaan: encoding/karakter khusus yang tidak ditangani transform Vite di Windows.
 - **Efek samping test:** full suite menulis ulang `audit/evidence/P1/evidence_g10_slang_inquiry.json` sehingga muncul sebagai modified meski isinya sama; sudah dipulihkan dengan `git checkout --`. Pertimbangkan menulis artefak itu ke direktori temp.
+
+## 316. [Design Gate] Hex Hardcode & Palet Tanpa `dark:` di Kartu Profil Harian (2026-12-08)
+
+- **Ditemukan:** 2026-12-08 saat rekonsiliasi branch patch kontrak KPI (#378 P0+P1) dengan `deploy/2026-11-13-merged`.
+- **Status:** OPEN — pre-existing dari commit live, **bukan** regresi patch #378. Berkas yang gagal tidak disentuh patch ini (`git diff 8559a6e9` kosong).
+- **Detail:**
+  1. `packages/admin-dashboard/scripts/check-design-tokens.mjs`: `src/components/analytics/DayOfMonthProfileCard.tsx` 12 hex (batas 0) dan `src/components/analytics/MultiMonthGrowthCard.tsx` 7 hex (batas 0); total 294 vs baseline 275.
+  2. `packages/admin-dashboard/scripts/check-dark-parity.mjs`: 6 kelas palet tanpa `dark:` di `DayOfMonthProfileCard.tsx`, 3 di `MultiMonthGrowthCard.tsx`.
+  3. Gate lain hijau: `check:a11y` (272 pola), `check:contrast`, `check:dates`, `check:ui-reuse` (0 pelanggaran baru).
+- **Tindak lanjut:** ganti hex/palet dengan token `src/index.css` (atau pasangkan `dark:`) lalu turunkan baseline; **jangan** menaikkan baseline karena akan melegalkan debt baru.

@@ -108,7 +108,7 @@ export const LiveChatMessageActions: React.FC<LiveChatMessageActionsProps> = ({
         disabled={revokingId === messageId}
         onClick={() => onRevoke()}
         className="ml-0.5 p-0.5 rounded text-ink-3 hover:text-danger hover:bg-danger-soft transition active:scale-90"
-        title="Tarik / Hapus pesan untuk semua orang (Delete for Everyone)"
+        title="Hapus pesan (tampil abu-abu bertuliskan dihapus di LiveChat)"
       >
         {revokingId === messageId ? (
           <div className="h-2.5 w-2.5 animate-spin rounded-full border border-danger border-t-transparent" />

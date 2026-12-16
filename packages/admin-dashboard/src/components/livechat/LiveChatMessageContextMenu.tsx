@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatWhatsAppIdentity } from '../../utils/whatsappIdentity';
 import {
   Pin,
   Mail,
@@ -64,7 +65,7 @@ export const LiveChatMessageContextMenu: React.FC<LiveChatMessageContextMenuProp
               {contextMenu.chat.customerName || 'Customer'}
             </p>
             <p className="text-[11px] text-ink-2 font-mono">
-              {contextMenu.chat.customerPhone || 'Unknown'}
+              {formatWhatsAppIdentity(contextMenu.chat.customerPhone)}
             </p>
           </div>
         </div>

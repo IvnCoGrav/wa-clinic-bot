@@ -155,8 +155,8 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         const label = request.query.label?.trim();
         // Filter server-side (dihitung dari total di DB, bukan 50 item yang sudah ditarik browser).
         const filterRaw = request.query.filter?.trim();
-        const filter: 'all' | 'unread' | 'reservation' =
-          filterRaw === 'unread' || filterRaw === 'reservation' ? filterRaw : 'all';
+        const filter: 'all' | 'unread' | 'reservation' | 'staff' =
+          filterRaw === 'unread' || filterRaw === 'reservation' || filterRaw === 'staff' ? filterRaw : 'all';
         // Filter bidan bertugas — hanya relevan untuk filter=reservation.
         const staffId = filter === 'reservation' ? request.query.staffId?.trim() : undefined;
         const effectiveMode: 'all' | 'real' | 'sandbox' =
@@ -351,7 +351,10 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           GROUP BY conversation_id
         ) sub ON sub.conversation_id = c.id
         WHERE c.tenant_id = ${tenantId}
-          AND (c.last_message_at IS NULL OR c.last_message_at != sub.latest)
+          AND (
+            c.last_message_at IS NULL
+            OR ABS(EXTRACT(EPOCH FROM (c.last_message_at - sub.latest))) > 60
+          )
       `) as Array<{ count: bigint }>;
       const missingRows = (await prisma.$queryRaw`
         SELECT
@@ -690,10 +693,14 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
   const revokeMessageHandler = async (
     request: FastifyRequest<{
       Params: { id: string; messageId: string };
+      Querystring: { mode?: string; localOnly?: string };
     }>,
     reply: FastifyReply
   ) => {
     const { id, messageId } = request.params;
+    const localOnly =
+      request.query?.mode === 'local' ||
+      String(request.query?.localOnly || '').toLowerCase() === 'true';
     const tenantId = resolveSessionTenantId(request);
     const adminName = (request as any).adminIdentity || 'Admin';
 
@@ -702,13 +709,21 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
       messageId,
       tenantId,
       adminName,
+      localOnly,
     });
 
     if (!result.success) {
       return reply.status(400).send({ success: false, error: result.error });
     }
 
-    return reply.status(200).send({ success: true, message: 'Pesan berhasil ditarik dari WhatsApp.' });
+    return reply.status(200).send({
+      success: true,
+      scope: result.scope || 'whatsapp',
+      message:
+        result.scope === 'local'
+          ? 'Pesan berhasil dihapus dari tampilan LiveChat.'
+          : 'Pesan berhasil dihapus dari WhatsApp & LiveChat.',
+    });
   };
 
   fastify.delete('/api/admin/live-chat/conversations/:id/messages/:messageId', revokeMessageHandler);

@@ -107,6 +107,11 @@ export interface ForecastSummary {
   asOfDay: number;
   daysRemaining: number;
   pacingFactor: number | null;
+  /**
+   * Pace khusus metrik Reservasi. `pacingFactor` dihitung dari nilai rupiah dan
+   * tidak boleh dipakai untuk menjelaskan proyeksi jumlah reservasi.
+   */
+  pacingFactorBookings?: number | null;
   projectedEndRevenue: number | null;
   projectedEndBookings: number | null;
   scheduledFutureRevenue: number;
@@ -806,6 +811,7 @@ export function computeCumulativeAndForecast(input: {
       asOfDay,
       daysRemaining,
       pacingFactor: pacingRev,
+      pacingFactorBookings: pacingBook,
       projectedEndRevenue,
       projectedEndBookings,
       scheduledFutureRevenue,

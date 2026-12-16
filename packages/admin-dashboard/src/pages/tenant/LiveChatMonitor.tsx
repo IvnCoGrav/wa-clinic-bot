@@ -22,6 +22,7 @@ import { SkeletonRows } from '../../components/ui/StateViews';
 import { LiveChatComposerHandle } from '../../components/livechat/LiveChatComposer';
 import { AdminCopilotPanel } from '../../components/copilot/AdminCopilotPanel';
 import { LiveChatDispatchWidget } from '../../components/livechat/LiveChatDispatchWidget';
+import { LiveChatRightSidebar, type RightSidebarTab } from '../../components/livechat/LiveChatRightSidebar';
 import { AiOffStrip } from '../../components/livechat/AiOffStrip';
 import { saveConversationDraft } from '../../hooks/useLiveChatDrafts';
 import { useLiveChatSse } from '../../hooks/useLiveChatSse';
@@ -69,6 +70,49 @@ export const LiveChatMonitor: React.FC = () => {
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 1024px)').matches : true
   );
+  const [isXlDesktop, setIsXlDesktop] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 1280px)').matches : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const onChange = (e: MediaQueryListEvent) => setIsXlDesktop(e.matches);
+    setIsXlDesktop(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  // Desktop Right Sidebar (Customer Detail & Timeline Bidan)
+  const [rightSidebarOpen, setRightSidebarOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('liveChat:rightSidebarOpen');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [rightSidebarTab, setRightSidebarTab] = useState<RightSidebarTab>(() => {
+    try {
+      const saved = localStorage.getItem('liveChat:rightSidebarTab');
+      return saved === 'timeline' ? 'timeline' : 'customer';
+    } catch {
+      return 'customer';
+    }
+  });
+
+  const handleToggleRightSidebar = useCallback(() => {
+    setRightSidebarOpen((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('liveChat:rightSidebarOpen', String(next)); } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleChangeRightSidebarTab = useCallback((tab: RightSidebarTab) => {
+    setRightSidebarTab(tab);
+    try { localStorage.setItem('liveChat:rightSidebarTab', tab); } catch {}
+  }, []);
 
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     try {
@@ -316,6 +360,7 @@ export const LiveChatMonitor: React.FC = () => {
     clinicServices,
     setClinicServices,
     pushModalHistory,
+    loadCustomerDetail,
     handleOpenCustomerDetail,
     handleSaveCustomerDetail,
     handleOpenReservationDetail,
@@ -332,7 +377,15 @@ export const LiveChatMonitor: React.FC = () => {
     dispatchReservationId,
     loadDispatchTrip,
     dispatchLocationSource,
+    timelineRefreshKey,
   } = reservations;
+
+  // Auto-sync detail customer saat sidebar kanan desktop terbuka pada tab Customer
+  useEffect(() => {
+    if (!isDesktop || !rightSidebarOpen || rightSidebarTab !== 'customer') return;
+    if (!selectedChat?.customerId) return;
+    void loadCustomerDetail(selectedChat);
+  }, [isDesktop, rightSidebarOpen, rightSidebarTab, selectedChat?.customerId]);
 
   // Bot cutoff & labels management hook
   const {
@@ -1084,7 +1137,15 @@ export const LiveChatMonitor: React.FC = () => {
             handleDeepSearchInHistory={handleDeepSearchInHistory}
             highlightedMsgId={highlightedMsgId}
             handleBackToList={handleBackToList}
-            handleOpenCustomerDetail={handleOpenCustomerDetail}
+            handleOpenCustomerDetail={(chat) => {
+              if (isXlDesktop) {
+                handleChangeRightSidebarTab('customer');
+                setRightSidebarOpen(true);
+                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch {}
+                return;
+              }
+              void handleOpenCustomerDetail(chat);
+            }}
             handleToggleLabel={handleToggleLabel}
             allLabels={allLabels}
             togglingLabelId={togglingLabelId}
@@ -1145,36 +1206,57 @@ export const LiveChatMonitor: React.FC = () => {
             handleImageFile={handleImageFile}
             handleRemoveSelectedImage={handleRemoveSelectedImage}
             handleGenerateAiDraft={handleGenerateAiDraft}
-            setShowDailyScheduleModal={setShowDailyScheduleModal}
+            setShowDailyScheduleModal={(show) => {
+              if (isXlDesktop && show) {
+                handleChangeRightSidebarTab('timeline');
+                setRightSidebarOpen(true);
+                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch {}
+                return;
+              }
+              setShowDailyScheduleModal(show);
+            }}
             handleGenerateActiveReservationInvoice={handleGenerateActiveReservationInvoice}
             scrollToBottom={scrollToBottom}
           />
 
-          {/* Sidebar Kanan: Dispatch Radar */}
-          {dispatchTrip && !dispatchTrip.arrivedAt && !['completed', 'cancelled', 'rejected'].includes(String(dispatchTrip.status || '')) && (
-            <div className="hidden xl:flex xl:w-[340px] xl:shrink-0 p-2 overflow-y-auto">
-              <div className="w-full">
-                <LiveChatDispatchWidget
-                  data={dispatchTrip}
-                  loading={dispatchLoading}
-                  staffName={dispatchTrip.staffName || null}
-                  onRefresh={() => {
-                    if (dispatchReservationId) loadDispatchTrip(dispatchReservationId);
-                  }}
-                  onContactStaff={() => {
-                    if (dispatchTrip.staffPhone) {
-                      window.location.href = `tel:${dispatchTrip.staffPhone}`;
-                    } else {
-                      toast('Nomor Bidan belum tersedia.', 'info');
-                    }
-                  }}
-                  onInsertText={handleInsertDispatchDraft}
-                  locationSource={dispatchLocationSource}
-                  onRequestShareloc={handleRequestSharelocFromDispatch}
-                />
-              </div>
-            </div>
-          )}
+          {/* Sidebar Kanan Desktop: Tab Detail Customer & Timeline Bidan + Radar OTW */}
+          <LiveChatRightSidebar
+            isOpen={rightSidebarOpen}
+            onToggleOpen={handleToggleRightSidebar}
+            activeTab={rightSidebarTab}
+            onChangeTab={handleChangeRightSidebarTab}
+            selectedChat={selectedChat}
+            customerDetailData={customerDetailData}
+            customerDetailLoading={customerDetailLoading}
+            savedAddressCount={savedAddressCount}
+            onOpenAddressBook={(cid, name) => setAddrBookCustomer({ id: cid, name })}
+            onEditProfile={() => {
+              pushModalHistory('customer-edit');
+              setCustomerDetailEditMode(true);
+            }}
+            onSelectReservation={(r) => handleOpenReservationDetail(r.id)}
+            onViewProofModal={(r) => setProofModalReservation(r)}
+            onRefreshFollowUp={async () => {
+              if (selectedChat) await loadCustomerDetail(selectedChat);
+            }}
+            staffList={reservationStaffList}
+            timelineRefreshKey={timelineRefreshKey}
+            dispatchTrip={dispatchTrip}
+            dispatchLoading={dispatchLoading}
+            dispatchLocationSource={dispatchLocationSource}
+            onRefreshDispatch={() => {
+              if (dispatchReservationId) loadDispatchTrip(dispatchReservationId);
+            }}
+            onContactStaff={() => {
+              if (dispatchTrip?.staffPhone) {
+                window.location.href = `tel:${dispatchTrip.staffPhone}`;
+              } else {
+                toast('Nomor Bidan belum tersedia.', 'info');
+              }
+            }}
+            onInsertDispatchDraft={handleInsertDispatchDraft}
+            onRequestSharelocFromDispatch={handleRequestSharelocFromDispatch}
+          />
         </div>
       )}
 
