@@ -1,7 +1,7 @@
 # Plan Deploy Aman Bertahap — Fitur #387 (Pin LID + Sinkron Pin Dua Arah Request-Driven) ke Git & Live
 
 Tanggal: 2026-12-16
-Status: DRAFT — menunggu Gate 0 (keputusan user + pencabutan freeze #387)
+Status: SELESAI DIEKSEKUSI & DEPLOYED 2026-12-16 — app `a0daa35e010e22f9a646aa7136214904e9a99cc0`, docs `1d68c991fb8d6098644db8e58aa2f7a706016062`, server branch `live/deploy-387-20261216` @ `0d72586ff4a0138baf5a840e330938bf9a1770c5` + Caddy `b79fc66f6d11d004aab1e8762c978b88ee24cd04`, image WAHA `waha-pin:2026.11.1-lid`, sesi WORKING, flag OFF, monitoring ≥31 menit bersih, review LULUS DENGAN CATATAN + docs fix koreksi status pasca-review ini.
 Basis bukti: `C:\Users\User\Documents\waha-pin\logs\deploy-investigation\deploy-investigation-{git,live,mechanism}.txt`, `C:\Users\User\Documents\waha-pin\SWITCH-WAHA.md`, `AGENTS.md:119`, `deploy_config.txt:90-95`, migrasi `prisma/migrations/20261214100000_*`, `20261214110000_*`, `20261214131912_*`, `20261215120000_*`.
 
 ## Prinsip wajib
