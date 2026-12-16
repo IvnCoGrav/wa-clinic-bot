@@ -1120,7 +1120,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
           });
           if (!claim.ok) {
             // Rollback reservasi yang baru dibuat agar tidak ada booking diskon invalid
-            await prisma.reservation.delete({ where: { id: coreResult.reservationId } }).catch(() => {});
+            await prisma.reservation.delete({ where: { id: coreResult.reservationId } }).catch((_scErr5) => logBestEffortError('reservation_crud.loyalty_rollback_delete', _scErr5));
             return reply.status(409).send({
               success: false,
               code: 'LOYALTY_CLAIM_CONFLICT',
@@ -1134,7 +1134,7 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
               loyalty_redemption_type: claim.redemptionType,
               ...(parsedDiscount === null ? { discount_amount: claim.discountAmount } : {}),
             },
-          }).catch(() => {});
+          }).catch((_scErr6) => logBestEffortError('reservation_crud.loyalty_update', _scErr6));
         }
  
         // Persist patokan/landmark ke preferences (tidak melewati saveReservation

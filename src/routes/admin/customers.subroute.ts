@@ -857,6 +857,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
       }
       return reply.status(200).send({ success: true, data: summary });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.customers');
       return reply.status(500).send({ success: false, error: err?.message || 'Gagal memuat loyalty.' });
     }
   });
@@ -902,6 +903,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
 
       return reply.status(200).send({ success: true, data: summary });
     } catch (err: any) {
+      logRouteError(request, err, 'admin.customers');
       return reply.status(500).send({ success: false, error: err?.message || 'Gagal menyimpan baseline loyalty.' });
     }
   });

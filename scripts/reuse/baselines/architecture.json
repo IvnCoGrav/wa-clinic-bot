@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFromCommit": "dcc4c8b0",
+  "generatedFromCommit": "4bb76354",
   "layerViolations": [
     {
       "rule": "LAYER_SERVICES",
@@ -24,7 +24,7 @@
       "rule": "LAYER_UTILS",
       "file": "src/utils/customer-bypass.ts",
       "target": "src/services/customer.service.ts",
-      "line": 187
+      "line": 290
     },
     {
       "rule": "LAYER_UTILS",
@@ -48,7 +48,7 @@
       "rule": "LAYER_UTILS",
       "file": "src/utils/reservation-text-parser.ts",
       "target": "src/db/client.ts",
-      "line": 141
+      "line": 142
     }
   ],
   "adminIntegrations": [
@@ -106,6 +106,9 @@
       "src/integrations/waha/client.ts",
       "src/integrations/whatsapp/transport.ts",
       "src/services/whatsapp-provider.service.ts",
+      "src/integrations/whatsapp/factory.ts",
+      "src/integrations/whatsapp/waha.driver.ts",
+      "src/integrations/whatsapp/waba.driver.ts",
       "src/services/message.service.ts",
       "src/services/message-pin.service.ts",
       "src/services/conversation.service.ts",
@@ -125,9 +128,6 @@
       "src/services/staff-notification-briefing.service.ts",
       "src/services/staff-location.service.ts",
       "src/services/live-chat.service.ts",
-      "src/integrations/whatsapp/factory.ts",
-      "src/integrations/whatsapp/waha.driver.ts",
-      "src/integrations/whatsapp/waba.driver.ts",
       "src/services/human-background-enrichment.service.ts",
       "src/services/location-resolver.service.ts",
       "src/services/customer-location-refresh.service.ts",
@@ -158,7 +158,7 @@
     ]
   ],
   "prismaBudget": {
-    "totalCalls": 235,
+    "totalCalls": 236,
     "files": {
       "src/routes/admin/auth.subroute.ts": 2,
       "src/routes/admin/ctwa-catchers.subroute.ts": 6,
@@ -172,7 +172,7 @@
       "src/routes/admin/landings.subroute.ts": 13,
       "src/routes/admin/livechat.subroute.ts": 16,
       "src/routes/admin/push.subroute.ts": 1,
-      "src/routes/admin/reservation-crud.route.ts": 21,
+      "src/routes/admin/reservation-crud.route.ts": 23,
       "src/routes/admin/reservation-dispatch-crud.subroute.ts": 16,
       "src/routes/admin/reservation-dispatch-payment-proof.subroute.ts": 16,
       "src/routes/admin/reservation-dispatch-status.subroute.ts": 12,
@@ -186,7 +186,7 @@
       "src/routes/admin/waba.subroute.ts": 4,
       "src/routes/health.route.ts": 1,
       "src/routes/landing.route.ts": 5,
-      "src/routes/media.route.ts": 2,
+      "src/routes/media.route.ts": 1,
       "src/routes/staff/auth.subroute.ts": 1,
       "src/routes/staff/today.subroute.ts": 3,
       "src/routes/telegram-webhook.route.ts": 8,

@@ -104,14 +104,14 @@ export const LiveChatMonitor: React.FC = () => {
   const handleToggleRightSidebar = useCallback(() => {
     setRightSidebarOpen((prev) => {
       const next = !prev;
-      try { localStorage.setItem('liveChat:rightSidebarOpen', String(next)); } catch {}
+      try { localStorage.setItem('liveChat:rightSidebarOpen', String(next)); } catch { /* safe-catch-ok: localStorage tidak tersedia (mode privat); preferensi sidebar bersifat best-effort */ }
       return next;
     });
   }, []);
 
   const handleChangeRightSidebarTab = useCallback((tab: RightSidebarTab) => {
     setRightSidebarTab(tab);
-    try { localStorage.setItem('liveChat:rightSidebarTab', tab); } catch {}
+    try { localStorage.setItem('liveChat:rightSidebarTab', tab); } catch { /* safe-catch-ok: localStorage tidak tersedia (mode privat); preferensi sidebar bersifat best-effort */ }
   }, []);
 
   const [selectedId, setSelectedId] = useState<string | null>(() => {
@@ -1141,7 +1141,7 @@ export const LiveChatMonitor: React.FC = () => {
               if (isXlDesktop) {
                 handleChangeRightSidebarTab('customer');
                 setRightSidebarOpen(true);
-                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch {}
+                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch { /* safe-catch-ok: localStorage tidak tersedia (mode privat); preferensi sidebar bersifat best-effort */ }
                 return;
               }
               void handleOpenCustomerDetail(chat);
@@ -1210,7 +1210,7 @@ export const LiveChatMonitor: React.FC = () => {
               if (isXlDesktop && show) {
                 handleChangeRightSidebarTab('timeline');
                 setRightSidebarOpen(true);
-                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch {}
+                try { localStorage.setItem('liveChat:rightSidebarOpen', 'true'); } catch { /* safe-catch-ok: localStorage tidak tersedia (mode privat); preferensi sidebar bersifat best-effort */ }
                 return;
               }
               setShowDailyScheduleModal(show);

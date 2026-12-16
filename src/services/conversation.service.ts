@@ -926,7 +926,8 @@ export class ConversationService {
         },
         data: { last_customer_message_at: effectiveDate },
       });
-    } catch {
+    } catch (err) {
+      logBestEffortError('conversation.best_effort', err);
       // Fallback ke memory store di bawah
     }
     const conv = memoryConversations.get(conversationId);

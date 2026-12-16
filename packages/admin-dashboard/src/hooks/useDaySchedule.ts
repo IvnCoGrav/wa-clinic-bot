@@ -90,7 +90,7 @@ export function useDaySchedule(opts: UseDayScheduleOptions): UseDayScheduleResul
         });
       }
     } catch {
-      // Gunakan default jam operasional bila gagal memuat setelan tenant.
+      // safe-catch-ok: gagal memuat setelan tenant bersifat best-effort; jam operasional default tetap dipakai.
     }
   }, []);
 

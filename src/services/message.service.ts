@@ -548,7 +548,7 @@ export class MessageService {
           memConv.updated_at = new Date();
         }
       }
-    } catch (_) {}
+    } catch (_) { logBestEffortError('message.best_effort', _); }
 
     // Efek samping pasca-simpan (dulu blok finally): resolusi sandbox, MQL,
     // reschedule follow-up, publish livechat, web push. Semua best-effort dengan

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { prisma } from '../db/client';
+import { logBestEffortError } from '../utils/safe-catch';
 import { loyaltyService } from '../services/loyalty.service';
 import { applyLandingSecurityHeaders, injectScriptNonce } from './landing.route';
 
@@ -46,7 +47,8 @@ async function resolveTenantIdFromSlugOrHost(
         select: { id: true },
       });
       if (tenant?.id) return tenant.id;
-    } catch {
+    } catch (err) {
+      logBestEffortError('loyalty.best_effort', err);
       // Fallback ke default tenant
     }
     return tenantSlug;
@@ -60,7 +62,8 @@ async function resolveTenantIdFromSlugOrHost(
         select: { id: true },
       });
       if (tenant?.id) return tenant.id;
-    } catch {
+    } catch (err) {
+      logBestEffortError('loyalty.best_effort', err);
       // Fallback ke default tenant
     }
   }

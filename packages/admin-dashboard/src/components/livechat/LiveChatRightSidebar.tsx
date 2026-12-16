@@ -123,7 +123,7 @@ export const LiveChatRightSidebar: React.FC<LiveChatRightSidebarProps> = ({
     try {
       localStorage.setItem(RIGHT_SIDEBAR_WIDTH_KEY, String(paneWidth));
     } catch {
-      // localStorage bisa diblokir (mode privasi) - lebar tetap berfungsi di sesi ini.
+      // safe-catch-ok: localStorage bisa diblokir (mode privasi); lebar tetap berfungsi di sesi ini.
     }
   }, [paneWidth]);
 
