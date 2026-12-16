@@ -62,20 +62,21 @@ export function buildConversationUpdatedPayload(conversation: any) {
     isPinned: !!conversation.is_pinned,
     pinnedAt: conversation.pinned_at ?? null,
     isManualUnread: !!conversation.is_manual_unread,
-    isSandboxTest: Boolean(conversation.customer?.is_sandbox_test),
-    isInternalStaff: Boolean(conversation.customer?.is_internal_staff),
     // Pulse alert SLA: status frustrasi disiarkan dalam SATU bentuk payload
     // standar agar frontend tidak perlu event/shape kedua.
     isFrustrated: !!conversation.is_frustrated,
     frustratedAt: conversation.frustrated_at ?? null,
     frustratedReason: conversation.frustrated_reason ?? null,
-    // Lokasi/sandbox hanya ikut bila relasi `customer` benar-benar dimuat.
+    // Lokasi/sandbox/staf hanya ikut bila relasi `customer` benar-benar dimuat.
     // Baris hasil mutasi tidak membawanya; default kosong dulu menimpa badge
     // yang benar di dashboard lain (anti-fabrikasi).
     ...buildLiveChatLocationOverrides(
       conversation,
       conversation.customer?.reservations?.length ?? 0
     ),
+    ...(conversation.customer
+      ? { isInternalStaff: Boolean(conversation.customer.is_internal_staff) }
+      : {}),
   };
 }
 
