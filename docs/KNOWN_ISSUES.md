@@ -3,6 +3,12 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 389. [Meta Tracking] Sisa risiko integritas pengukuran klik iklan pasca-Fase 1 (2026-12-18, OPEN)
+
+- **Temuan (audit Fase 0, data live):** penjahit klik→pelanggan sehat — semua kode `[CODE]` yang tiba di pesan WhatsApp terpasang ke baris `ad_clicks`. Yang rusak adalah pengukuran: (1) cron lama hard-delete klik ditinggalkan >7 hari sehingga funnel historis bias ke klik selamat — data yang sudah terhapus **tidak dapat dipulihkan**, angka klik periode sebelum 2026-12-18 tetap undercount (±62–68% abandonment hanya bisa direkonstruksi dari log cron); (2) jendela klaim lama 7 hari kehilangan kode yang tiba terlambat (4 dari 83 kode unik yang tiba di pesan pada audit) — sudah diperpanjang ke 30 hari di Fase 1; (3) fallback CTA tanpa kode di `go.html` kini terinstrumentasi (`POST /api/tracking/fallback`), tetapi laju sebenarnya baru terbaca setelah ter-deploy beberapa hari dan driver terbesarnya (timeout vs error API vs no_code) menentukan perbaikan Fase 2.
+- **Status:** OPEN — Fase 1 (retensi baris klik + jendela klaim 30 hari + telemetri `[ATTRIBUTION MISS]`/`[TRACKING FALLBACK]`) selesai di source 2026-12-18. Sisa risiko yang disengaja diterima: kode 2 karakter yang dilepas setelah 30 hari dapat dipakai ulang klik baru; pesan kode lama yang tiba setelah pelepasan berisiko tertempel ke klik lain (probabilitas kecil, jendela 30 hari mempersempitnya dibanding pola lama 7 hari + hard-delete). Macro UTM `{{campaign.name}}` literal dan belanja iklan Desember yang belum diisi adalah ranah Ads Manager/operasional, bukan kode.
+- **Tindak lanjut:** ukur laju fallback & abandonment 7 hari pasca-deploy Fase 1, baru putuskan perbaikan CTA (Fase 2); isi belanja iklan Desember agar CAC/ROAS resmi terisi.
+
 ## 388. [Follow-Up/Worker] Saat Meta/WAHA down, worker menghabiskan 20 item/tick sebagai FAILED tanpa retry — tidak ada pause otomatis, retry, maupun state kesehatan provider (2026-12-14, FIXED IN SOURCE — BELUM DEPLOY)
 
 - **Status:** FIXED IN SOURCE (Phase 1–11 selesai di lokal, termasuk remediasi reviewer Phase 9, remediasi re-review Phase 10 N-1..N-9, dan penutupan catatan reviewer final Phase 11 S-1/S-2/S-3/M-1/M-2). **Belum deploy** — deploy freeze #387 masih aktif; dilarang push/deploy sampai pengguna menyatakan selesai. Migrasi Phase 2 (`20261214131912_add_followup_provider_outage_control`) baru diterapkan via jalur khusus (lihat batasan migrasi di bawah).

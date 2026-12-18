@@ -1,6 +1,7 @@
 import { ACTIVE_HOLD_WINDOW_MS } from '../domain/reservation-status';
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { TRACKING_CODE_CLAIM_WINDOW_MS } from '../config/tracking-code';
 import { followUpService } from './follow-up.service';
 import { logBestEffortError } from '../utils/safe-catch';
 
@@ -320,29 +321,38 @@ export class CronService {
   }
 
   /**
-   * Me-release trackingCode dari record AdClick yang berumur > 100 hari dan tidak menghasilkan penjualan 
-   * (belum/tidak confirm, atau customer berstatus lost).
+   * Me-release trackingCode dari record AdClick yang tidak lagi bisa diklaim:
+   * (1) klik ditinggalkan berumur > jendela klaim (30 hari, lihat
+   * TRACKING_CODE_CLAIM_WINDOW_MS) — kode dilepas, BARIS DIPERTAHANKAN;
+   * (2) tiap tanggal 1, record > 100 hari tanpa penjualan / customer lost.
    * CATATAN ARSITEKTUR (REKONSILIASI ROI):
-   * Record AdClick TIDAK di-hard-delete agar histori atribusi iklan (fbclid, fbp, fbc, UTMs) 
-   * tetap tersimpan permanen untuk pelaporan ROI & performa kampanye. Hanya trackingCode-nya 
-   * yang di-set ke NULL (released) agar kode alfanumerik 2-4 karakter dapat digunakan kembali.
+   * Record AdClick TIDAK di-hard-delete agar histori atribusi iklan (fbclid, fbp, fbc, UTMs)
+   * tetap tersimpan permanen untuk pelaporan ROI & performa kampanye, dan denominator
+   * funnel klik tidak bias ke klik yang selamat. Hanya trackingCode-nya yang
+   * di-set ke NULL (released) agar kode alfanumerik 2-4 karakter dapat digunakan kembali.
+   * (Sebelum 2026-12-18 klik ditinggalkan di-hard-delete setelah 7 hari — pola
+   * lama itu yang membuat snapshot klik tampak "100% terpasang" secara keliru.)
    */
   public async cleanupOldAdClicks(force = false): Promise<void> {
     try {
-      // 1. HARD DELETE: Hapus klik iklan yang tidak sampai ke WhatsApp (hanya ATC / click catcher) > 7 hari (1 minggu)
-      const sevenDaysAgo = new Date();
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+      // 1. SOFT RELEASE abandonment: klik yang tidak sampai ke WhatsApp dan
+      // berumur melewati jendela klaim -> lepas kodenya, pertahankan barisnya.
+      const claimWindowAgo = new Date(Date.now() - TRACKING_CODE_CLAIM_WINDOW_MS);
 
-      const deletedAbandoned = await prisma.adClick.deleteMany({
+      const releasedAbandoned = await prisma.adClick.updateMany({
         where: {
-          createdAt: { lt: sevenDaysAgo },
+          createdAt: { lt: claimWindowAgo },
           matchedAt: null,
           customerId: null,
+          trackingCode: { not: null },
+        },
+        data: {
+          trackingCode: null,
         },
       });
 
-      if (deletedAbandoned.count > 0) {
-        console.log(`[Cron Service] Deleted ${deletedAbandoned.count} abandoned ad clicks (>7 days old with no WhatsApp chat).`);
+      if (releasedAbandoned.count > 0) {
+        console.log(`[Cron Service] Released ${releasedAbandoned.count} abandoned ad clicks (>30 days old with no WhatsApp chat; rows retained for funnel denominators).`);
       }
 
       // 2. SOFT RELEASE: Dijalankan tiap tanggal 1 untuk mendaur ulang trackingCode > 100 hari (data atribusi tetap tersimpan)

@@ -4,6 +4,15 @@ Semua perubahan signifikan pada proyek ini didokumentasikan di sini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+#### 2026-12-18 - Fix [AG]: Integritas Pengukuran Tracking Klik Meta (Fase 1) — Retensi Klik, Jendela Klaim 30 Hari, Telemetri Fallback
+
+- **Konteks:** Audit efektivitas iklan 1–18 Des menemukan jebakan pengukuran: cron menghapus klik ditinggalkan berumur >7 hari, sehingga snapshot klik lama tampak “100% terpasang” dan abandonment klik→chat (±62–68% dari klik asli, direkonstruksi dari log cron) tidak terlihat. Penjahit klik→pelanggan sendiri terbukti sehat (semua kode yang tiba di pesan terpasang). Fallback CTA tanpa kode di landing juga tidak terinstrumentasi sama sekali.
+- **Perubahan:**
+  1. **Retensi (`src/services/cron.service.ts`):** `cleanupOldAdClicks` tidak lagi hard-delete klik ditinggalkan; setelah melewati jendela klaim, `trackingCode` dilepas (NULL) dan baris dipertahankan sebagai denominator funnel yang benar.
+  2. **Jendela klaim 30 hari (kanonis):** konstanta `TRACKING_CODE_CLAIM_WINDOW_MS` di `src/routes/tracking.route.ts` dipakai `generateTrackingCode` (`expires_at`), pencocokan atribusi (`src/services/ad-attribution.service.ts`, termasuk fallback memori), dan cron.
+  3. **Observabilitas:** log `[ATTRIBUTION MISS]` saat kode berbentuk tracking tiba tetapi tidak ada klik yang bisa diklaim (sebelumnya jalur senyap); endpoint baru `POST /api/tracking/fallback` (rate-limit + auth/origin sama seperti `/click`) mencatat CTA fail-open dari `src/landing/public/go.html` dengan reason `timeout|error|no_code` via beacon — termasuk penghapusan kode literal `'promo'` saat API tidak mengembalikan kode.
+- **Verifikasi:** `tests/unit/tracking.test.ts` (klaim 30 hari + retensi tanpa hard-delete + telemetri go.html), `tests/integration/ad-click.test.ts` (endpoint fallback 401/204), `ad-attribution.test.ts`, `code-generation.test.ts` hijau; typecheck hijau. Tanpa migrasi skema.
+
 #### 2026-12-16 - Fitur: Sinkron Pin Dua Arah WhatsApp ↔ Dashboard — Request-Driven Targeted + Pre-check Aksi (#387)
 
 - **Konteks:** Sinkron pin sebelumnya satu arah (dashboard → WhatsApp); pin/unpin dari HP tidak terbaca balik ke dashboard, dan mengklik pin/unpin di dashboard selalu mengirim tulis WAHA walau status di WhatsApp sudah sama dengan target. WAHA tetap tidak mengirim event/webhook pin (perubahan dari HP hanya masuk store internal WAHA), jadi solusi yang dipakai adalah baca targeted per 1 percakapan **request-driven** — tanpa cron/polling/background scan baru. Plan: `plans/2026-12-15-pin-reverse-sync.md`. Detail: `docs/KNOWN_ISSUES.md` #387.

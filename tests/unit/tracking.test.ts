@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { generateTrackingCode, isBotOrCrawler, resolveViewTenantId } from '../../src/routes/tracking.route';
+import { TRACKING_CODE_CLAIM_WINDOW_MS } from '../../src/config/tracking-code';
 import { ParamBuilder, PII_DATA_TYPE } from 'capi-param-builder-nodejs';
 
 import { safeCompare } from '../../src/utils/auth';
@@ -22,6 +25,22 @@ describe('Ad Click Attribution & Meta CAPI Unit Tests', () => {
     expect(code2).toHaveLength(2);
     // Alphabet bersih: tanpa 0,1,i,l,o
     expect(/^[abcdefghjkmnpqrstuvwxyz23456789]+$/i.test(code1)).toBe(true);
+  });
+
+  it('memberi expires_at pada jendela klaim kanonis 30 hari (Fase 1 2026-12-18)', async () => {
+    let captured: any = null;
+    vi.mocked(prisma.adClick.create).mockImplementationOnce(async (args: any) => {
+      captured = args.data;
+      return { id: 'cx', ...args.data } as any;
+    });
+
+    const before = Date.now();
+    await generateTrackingCode({ tenant_id: 'default-tenant' }, prisma);
+    const ttlMs = new Date(captured.expires_at).getTime() - before;
+
+    expect(TRACKING_CODE_CLAIM_WINDOW_MS).toBe(30 * 24 * 60 * 60 * 1000);
+    expect(ttlMs).toBeGreaterThanOrEqual(TRACKING_CODE_CLAIM_WINDOW_MS - 5000);
+    expect(ttlMs).toBeLessThanOrEqual(TRACKING_CODE_CLAIM_WINDOW_MS + 5000);
   });
 
   });
@@ -138,29 +157,26 @@ describe('Ad Click Attribution & Meta CAPI Unit Tests', () => {
     });
   });
 
-  describe('5. Old AdClick Cleanup & TrackingCode Soft Release (>100 days old)', () => {
-    it('should soft-release trackingCode via prisma.adClick.updateMany (preserving attribution history)', async () => {
-      const deleteManySpy = vi.mocked(prisma.adClick.deleteMany).mockResolvedValue({ count: 2 });
+  describe('5. Old AdClick Cleanup: soft-release klik ditinggalkan (>jendela klaim) & record lama (>100 hari)', () => {
+    it('tidak hard-delete baris klik ditinggalkan; hanya melepas trackingCode (baris bertahan sbg denominator funnel)', async () => {
+      const deleteManySpy = vi.mocked(prisma.adClick.deleteMany).mockResolvedValue({ count: 0 });
       const updateManySpy = vi.mocked(prisma.adClick.updateMany).mockResolvedValue({ count: 5 });
       const { cronService } = await import('../../src/services/cron.service');
 
       await cronService.cleanupOldAdClicks();
 
-      expect(deleteManySpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            matchedAt: null,
-            customerId: null,
-          }),
-        })
-      );
+      // Regresi Fase 0 (2026-12-18): hard-delete membuat klik lama tampak
+      // "100% terpasang" secara keliru. Baris wajib bertahan; cukup kode dilepas.
+      expect(deleteManySpy).not.toHaveBeenCalled();
 
-      expect(updateManySpy).toHaveBeenCalledTimes(2);
+      expect(updateManySpy).toHaveBeenCalledTimes(3);
       expect(updateManySpy).toHaveBeenNthCalledWith(
         1,
         expect.objectContaining({
           where: expect.objectContaining({
             matchedAt: null,
+            customerId: null,
+            trackingCode: { not: null },
             createdAt: expect.any(Object),
           }),
           data: { trackingCode: null },
@@ -170,12 +186,33 @@ describe('Ad Click Attribution & Meta CAPI Unit Tests', () => {
         2,
         expect.objectContaining({
           where: expect.objectContaining({
+            matchedAt: null,
+            trackingCode: { not: null },
+            createdAt: expect.any(Object),
+          }),
+          data: { trackingCode: null },
+        })
+      );
+      expect(updateManySpy).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          where: expect.objectContaining({
             matchedAt: { not: null },
             customer: expect.any(Object),
           }),
           data: { trackingCode: null },
         })
       );
+    });
+  });
+
+  describe('8. Telemetri fallback CTA tanpa kode (go.html, Fase 1 2026-12-18)', () => {
+    it('go.html mencatat fallback ke /api/tracking/fallback dan tidak lagi mengarang kode literal promo', () => {
+      const goHtml = fs.readFileSync(path.join(process.cwd(), 'src/landing/public/go.html'), 'utf8');
+      expect(goHtml).toContain('/api/tracking/fallback');
+      expect(goHtml).toContain("'timeout'");
+      expect(goHtml).toContain("'no_code'");
+      expect(goHtml).not.toContain("|| 'promo'");
     });
   });
 

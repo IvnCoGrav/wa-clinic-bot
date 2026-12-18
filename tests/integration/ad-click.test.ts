@@ -121,6 +121,43 @@ describe('Ad Click Attribution & Meta CAPI Integration Tests', () => {
     });
   });
 
+  describe('1b. Fallback Telemetry Endpoint (POST /api/tracking/fallback)', () => {
+    it('menolak 401 tanpa/invalid X-Tracking-Api-Key', async () => {
+      const missing = await mockApp.inject({
+        method: 'POST',
+        url: '/api/tracking/fallback',
+        payload: { reason: 'timeout' },
+      });
+      expect(missing.statusCode).toBe(401);
+
+      const invalid = await mockApp.inject({
+        method: 'POST',
+        url: '/api/tracking/fallback',
+        headers: { 'x-tracking-api-key': 'wrong_key' },
+        payload: { reason: 'timeout' },
+      });
+      expect(invalid.statusCode).toBe(401);
+    });
+
+    it('menerima beacon valid dengan 204 dan mencatat [TRACKING FALLBACK] reason=timeout', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const response = await mockApp.inject({
+          method: 'POST',
+          url: '/api/tracking/fallback',
+          headers: { 'x-tracking-api-key': 'valid_track_key' },
+          payload: { reason: 'timeout', landingUrl: 'https://klinik.com/promo' },
+        });
+        expect(response.statusCode).toBe(204);
+        const logged = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+        expect(logged).toContain('[TRACKING FALLBACK]');
+        expect(logged).toContain('reason=timeout');
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+  });
+
   describe('2. Webhook Interception & In-Memory Rewriting', () => {
     it('should link AdClick for a new customer sending Promo[CODE], log original Promo[CODE] to DB, and process as Halo greeting', async () => {
       // Mock trackingCode entry in memory fallback
