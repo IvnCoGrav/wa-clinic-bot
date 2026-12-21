@@ -1,6 +1,6 @@
 # Implementation Plan — Deprecate Total Fitur Warning Medis Otomatis (STRICT MEDICAL ESCALATION)
 
-> Status: MENUNGGU APPROVAL USER (belum dieksekusi). Disusun 2026-12-21.
+> Status: **SELESAI & DEPLOYED TO LIVE 2026-12-21**. Feat commit `7a944aab3317a4b22b8ffaaeb903127b0bf91c4c` (#396), merge deploy `f2baea12be5ed555c9aa60ecda2d748a7dea692d` (mencakup `7b06f25d`) ke `origin/deploy/2026-11-13-merged`. Fase 1-2 kode+test selesai; Fase 3 docs + gate deploy Fase 5 terverifikasi (`/health` 200, `/ready` 200, `/cta` 200 READY; WAHA `waha-pin:2026.11.1-lid` StartedAt 2026-12-16T03:31:30Z sesi WORKING). Drift DB 13 pernyataan pre-existing sejak #387; tambahan drift di luar 13 tak terbukti dari log #387 (head -40) — apa adanya. Redis 127.0.0.1 ECONNREFUSED pre-existing sejak #387. Disusun 2026-12-21.
 
 ## 0. Ringkasan Eksekutif
 
