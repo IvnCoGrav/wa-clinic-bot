@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { prisma } from '../db/client';
 import { memoryAdClicks, getMemoryAdClick } from '../routes/tracking.route';
+import { TRACKING_CODE_CLAIM_WINDOW_MS } from '../config/tracking-code';
 import { capiService, getTenantCapiFormats, maskPhone } from './capi.service';
 import { ctwaTextCatcherService } from './ctwa-text-catcher.service';
 import { escapeRegex } from '../utils/regex-escape';
@@ -74,6 +75,10 @@ export async function matchAdClickAndFireContact(
   const rawBracketInner = bracketMatch ? bracketMatch[1].trim() : '';
   const trackingCode = rawBracketInner ? rawBracketInner.replace(/\s+/g, '') : undefined;
   const ctwaClid = referral?.ctwaClid;
+  // Bentuk kode tracking asli (2-4 char alfanumerik) — hanya bentuk ini yang
+  // dicatat sebagai ATTRIBUTION MISS agar bracket teks biasa (angka harga,
+  // frasa) tidak mengotori metrik kebocoran atribusi.
+  const isTrackingCodeShape = /^[a-z0-9]{2,4}$/i.test(trackingCode || '');
 
   // A-003 (Data-Driven, anti-hardcode): evaluasi kecocokan prefix tag Direct CTWA dari `Tenant.format_visit`.
   // Di-cache per-call agar DB hanya diquery bila benar-benar dibutuhkan.
@@ -160,7 +165,7 @@ export async function matchAdClickAndFireContact(
     // Memory cache fallback (for unit tests / in-memory mode)
     if (memoryAdClicks && typeof memoryAdClicks.get === 'function') {
       const memClick = getMemoryAdClick(tenantId, trackingCode);
-      const isExpired = memClick?.createdAt && (Date.now() - new Date(memClick.createdAt).getTime()) > 7 * 24 * 60 * 60 * 1000;
+      const isExpired = memClick?.createdAt && (Date.now() - new Date(memClick.createdAt).getTime()) > TRACKING_CODE_CLAIM_WINDOW_MS;
       if (memClick && !isExpired) {
         if (memClick.tenant_id && memClick.tenant_id !== tenantId) {
           console.warn(`[ATTRIBUTION ISOLATION] Memory click ${trackingCode} belongs to tenant ${memClick.tenant_id}, not ${tenantId}. Skipped.`);
@@ -179,7 +184,7 @@ export async function matchAdClickAndFireContact(
 
     // Atomic DB update / link to avoid race conditions and P2002 on repeat customer
     try {
-      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const claimWindowAgo = new Date(Date.now() - TRACKING_CODE_CLAIM_WINDOW_MS);
       const now = new Date();
 
       // Cek apakah customer sudah memiliki AdClick sebelumnya (mencegah P2002 @unique customerId)
@@ -205,7 +210,7 @@ export async function matchAdClickAndFireContact(
               customerId: null,
               OR: [
                 { expires_at: { gt: now } },
-                { expires_at: null, createdAt: { gte: sevenDaysAgo } },
+                { expires_at: null, createdAt: { gte: claimWindowAgo } },
               ],
             },
           });
@@ -264,6 +269,10 @@ export async function matchAdClickAndFireContact(
             isNewlyLinked = true;
             matchedAdClick = updated;
             console.log(`[ATTRIBUTION SUCCESS - DIRECT CTWA REPEAT] Updated campaign tag ${trackingCode} on customer ${maskPhone(customer.phone)}`);
+          } else if (isTrackingCodeShape) {
+            // Jalur senyap lama: kode tiba tetapi tidak ada klik yang bisa
+            // diklaim (kedaluwarsa/dilepas/dihapus) dan bukan tag CTWA valid.
+            console.warn(`[ATTRIBUTION MISS] repeat-customer code=${trackingCode} tenant=${tenantId} no claimable click`);
           }
         }
       } else {
@@ -276,7 +285,7 @@ export async function matchAdClickAndFireContact(
             customerId: null,
             OR: [
               { expires_at: { gt: now } },
-              { expires_at: null, createdAt: { gte: sevenDaysAgo } },
+              { expires_at: null, createdAt: { gte: claimWindowAgo } },
             ],
           },
           data: {
@@ -315,6 +324,10 @@ export async function matchAdClickAndFireContact(
           } catch (createErr: any) {
             console.warn('[ATTRIBUTION WARNING - DIRECT CTWA] Failed to create direct AdClick:', createErr.message);
           }
+        } else if (isTrackingCodeShape) {
+          // Jalur senyap lama: kode berbentuk tracking tiba tetapi updateMany
+          // count=0 (klik kedaluwarsa/dilepas) dan bukan tag CTWA valid.
+          console.warn(`[ATTRIBUTION MISS] new-customer code=${trackingCode} tenant=${tenantId} no claimable click`);
         }
       }
     } catch (err: any) {

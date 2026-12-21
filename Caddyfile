@@ -72,7 +72,7 @@
     encode gzip zstd
 
     handle /kala* {
-        reverse_proxy hermes-agent:8621
+        reverse_proxy kala-dashboard:8621
     }
 
     handle {
@@ -104,6 +104,42 @@ admin.kalababyspa.com {
         transport http {
             keepalive 60s
             keepalive_idle_conns 100
+        }
+    }
+}
+
+# OpenSEO (managed by /opt/openseo)
+43-173-11-79.sslip.io {
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    reverse_proxy openseo-web:80 {
+        transport http {
+            keepalive 60s
+        }
+    }
+}
+
+# OpenSEO (managed by /opt/openseo)
+openseo.kalababyspa.com {
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    reverse_proxy openseo-web:80 {
+        transport http {
+            keepalive 60s
         }
     }
 }

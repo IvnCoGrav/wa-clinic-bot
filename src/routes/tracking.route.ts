@@ -4,6 +4,7 @@ import { runWithTrackingCodeRetryContext } from '../db/prisma-log-bridge';
 import { incrementLogMetric } from '../utils/log-sink';
 import { safeCompare } from '../utils/auth';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
+import { TRACKING_CODE_CLAIM_WINDOW_MS } from '../config/tracking-code';
 import crypto from 'crypto';
 import { trustLandingUrlForCapi } from '../utils/landing-url';
 import { logBestEffortError } from '../utils/safe-catch';
@@ -214,6 +215,9 @@ const TRACKING_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const RETRY_LENGTHS = [2, 3, 4] as const;
 const MAX_ATTEMPTS_PER_LENGTH = 5;
 
+// Jendela klaim kanonis tinggal di config (layer legal utk route+service+cron).
+export { TRACKING_CODE_CLAIM_WINDOW_MS } from '../config/tracking-code';
+
 /**
  * Internal helper: generate string random sepanjang `length` karakter dari TRACKING_ALPHABET.
  * Menggunakan crypto.randomInt untuk distribusi uniform yang kuat secara kriptografis.
@@ -265,7 +269,7 @@ export async function generateTrackingCode(
             data: {
               trackingCode,
               ...data,
-              expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+              expires_at: new Date(Date.now() + TRACKING_CODE_CLAIM_WINDOW_MS),
             },
           })
         );
@@ -440,6 +444,55 @@ export async function trackingRoutes(fastify: FastifyInstance) {
         memoryAdClicks.set(memoryClickKey(tenant_id, trackingCode), clickRecord);
         return reply.status(200).send({ trackingCode });
       }
+    }
+  );
+
+  /**
+   * OPTIONS & POST /api/tracking/fallback
+   * Telemetri CTA fail-open di go.html: saat API tracking gagal/timeout/tanpa
+   * kode, user tetap diarahkan ke WhatsApp TANPA `[CODE]`. Beacon ini membuat
+   * kebocoran klik→chat terukur (sebelumnya jalur senyap tanpa hitungan).
+   * Hanya menulis log terstruktur — tidak membuat AdClick/PII apa pun.
+   */
+  fastify.options('/api/tracking/fallback', async (_req, reply) => {
+    reply.header('Access-Control-Allow-Origin', '*');
+    reply.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    reply.header('Access-Control-Allow-Headers', 'Content-Type, X-Tracking-Api-Key');
+    return reply.status(204).send();
+  });
+
+  fastify.post(
+    '/api/tracking/fallback',
+    {
+      config: {
+        rateLimit: {
+          max: 60,
+          timeWindow: '1 minute',
+          keyGenerator: (req) => req.ip,
+        },
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      reply.header('Access-Control-Allow-Origin', '*');
+      reply.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      reply.header('Access-Control-Allow-Headers', 'Content-Type, X-Tracking-Api-Key');
+
+      const trackingApiKey = process.env.TRACKING_API_KEY;
+      const clientKey = request.headers['x-tracking-api-key'] as string;
+      if (clientKey) {
+        if (!trackingApiKey || !safeCompare(clientKey, trackingApiKey)) {
+          return reply.status(401).send({ error: 'Unauthorized: Invalid X-Tracking-Api-Key header.' });
+        }
+      } else if (!(await isTrustedTrackingOrigin(request))) {
+        return reply.status(401).send({ error: 'Unauthorized: Missing X-Tracking-Api-Key header or untrusted origin.' });
+      }
+
+      const body = (request.body || {}) as any;
+      const reasonRaw = String(body.reason || '').toLowerCase();
+      const reason = ['timeout', 'error', 'no_code'].includes(reasonRaw) ? reasonRaw : 'unknown';
+      const tenant_id = await resolveViewTenantId(body.tenantId || body.tenant_id, body.landingUrl || null);
+      console.warn(`[TRACKING FALLBACK] CTA tanpa kode reason=${reason} tenant=${tenant_id}`);
+      return reply.status(204).send();
     }
   );
 

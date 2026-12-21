@@ -337,10 +337,36 @@
       const ctaBtn = document.getElementById('wa-cta');
       let isRedirecting = false;
 
+      // Telemetri fallback fail-open: CTA tanpa kode tetap diarahkan, tapi
+      // kejadiannya dicatat agar kebocoran klik->chat terukur (server hanya
+      // menulis log; kegagalan beacon tidak boleh menghalangi redirect).
+      function reportFallback(reason) {
+        try {
+          var payload = JSON.stringify({
+            reason: reason,
+            tenantId: (typeof tenantId !== 'undefined' && tenantId) || undefined,
+            slug: (typeof tenantSlug !== 'undefined' && tenantSlug) || undefined,
+            landingUrl: window.location.href,
+          });
+          var url = (trackingApiBaseUrl ? trackingApiBaseUrl.replace(/\/+$/, '') : '') + '/api/tracking/fallback';
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon(url, new Blob([payload], { type: 'application/json' }));
+          } else if (window.fetch) {
+            fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: payload,
+              keepalive: true,
+            }).catch(function() {});
+          }
+        } catch (e) {}
+      }
+
       // Fail-open Fallback Redirect Handler
-      function executeFallbackRedirect(phone) {
+      function executeFallbackRedirect(phone, reason) {
         if (isRedirecting) return;
         isRedirecting = true;
+        reportFallback(reason || 'error');
         const targetPhone = phone || defaultPhone;
         const fallbackUrl = `https://wa.me/${targetPhone}?text=Halo%20Bunda%2C%20saya%20tertarik%20dengan%20layanan%20home-treatment`;
         window.location.href = fallbackUrl;
@@ -358,7 +384,7 @@
 
           // Set 2-second fail-open safety timeout
           const safetyTimeout = setTimeout(function() {
-            executeFallbackRedirect(defaultPhone);
+            executeFallbackRedirect(defaultPhone, 'timeout');
           }, 2000);
 
           const payload = {
@@ -390,9 +416,16 @@
           .then(function(data) {
             clearTimeout(safetyTimeout);
             if (isRedirecting) return;
+
+            // Tanpa kode dari API (mis. respons bot-filter), jangan mengarang
+            // kode literal 'promo' — redirect fallback tercatat apa adanya.
+            if (!data.trackingCode) {
+              executeFallbackRedirect(defaultPhone, 'no_code');
+              return;
+            }
             isRedirecting = true;
 
-            const trackingCode = data.trackingCode || 'promo';
+            const trackingCode = data.trackingCode;
             __EVENTS_ONCLICK__
             const redirectUrl = `https://wa.me/${defaultPhone}?text=Promo%5B${trackingCode}%5D%20Halo%20Bunda%2C%20saya%20tertarik%20dengan%20layanan%20home-treatment`;
             setTimeout(function() {
@@ -402,7 +435,7 @@
           .catch(function(err) {
             console.error('Tracking API Failed:', err);
             clearTimeout(safetyTimeout);
-            executeFallbackRedirect(defaultPhone);
+            executeFallbackRedirect(defaultPhone, 'error');
           });
         });
       }
