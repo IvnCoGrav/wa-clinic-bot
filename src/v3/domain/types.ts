@@ -240,7 +240,12 @@ export interface CustomerGoalSession {
     ongkir?: number | null;
     distanceKm?: number | null;
   };
-  /** Status triase klinis deterministik turn ini atau sesi ini */
+  /**
+   * Status triase klinis deterministik turn ini atau sesi ini.
+   * DEPRECATED 2026-12-21 (#396): 'ESCALATE' adalah nilai historis yang
+   * dipertahankan pada tipe untuk data lama; triage gate tidak lagi
+   * mengembalikan 'ESCALATE' (hanya SCREEN/ASK_STAGE/SAFE).
+   */
   triageStatus?: 'SAFE' | 'SCREEN' | 'ASK_STAGE' | 'ESCALATE';
   /** State triase: menunggu jawaban skrining keselamatan (misal jeda 48 jam pasca vaksin / suhu) */
   awaitingScreeningAnswer?: boolean;

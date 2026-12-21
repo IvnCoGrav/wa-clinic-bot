@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { faqs } from '../../src/cli/faq-corpus';
 import { SEARCH_KNOWLEDGE_FAQ_TOOL_SCHEMA } from '../../src/v3/tools/search-knowledge-faq.tool';
-import { evaluateTriageGate, detectHighSeverityEmergency } from '../../src/v3/agent/pipeline/medical-signal-detector';
+import { evaluateTriageGate } from '../../src/v3/agent/pipeline/medical-signal-detector';
 import { recordLlmExecution, pruneOldLlmLogs } from '../../src/utils/llm-execution-logger';
 import { GoalTracker, CustomerGoalSession } from '../../src/v3/state/goal-tracker';
 import { treatmentCatalogService } from '../../src/services/treatment-catalog.service';
@@ -52,30 +52,29 @@ describe('FASE 8: RAG, Korpus, Prompt & Log PII Hardening', () => {
     });
   });
 
-  describe('C-011: Clinical Red Flag Batuk Kronis (≥14 hari)', () => {
-    it('should trigger ESCALATE for chronic cough "Batuk sudah 2 minggu"', () => {
-      const emergency = detectHighSeverityEmergency('Batuk sudah 2 minggu');
-      expect(emergency.isEmergency).toBe(true);
-
+  // DEPRECATED 2026-12-21 (#396): batuk kronis tidak lagi memicu eskalasi
+  // otomatis dari triage gate (detectHighSeverityEmergency dihapus).
+  describe('C-011: Clinical Red Flag Batuk Kronis (≥14 hari) — DEPRECATED #396', () => {
+    it('should NOT trigger ESCALATE for chronic cough "Batuk sudah 2 minggu"', () => {
       const triage = evaluateTriageGate({
         incomingText: 'Batuk sudah 2 minggu',
         session: { id: 'test-session', tenantId: 'default-tenant' } as any,
         tenantId: 'default-tenant',
       });
-      expect(triage.action).toBe('ESCALATE');
-      expect(triage.policyTopic).toBe('triage_escalate');
+      expect(triage.action).toBe('SAFE');
+      expect(triage.action).not.toBe('ESCALATE');
+      expect(triage.policyTopic).toBeUndefined();
     });
 
     it('should NOT trigger chronic cough escalation for short duration cough "Batuk pilek baru 2 hari"', () => {
-      const emergency = detectHighSeverityEmergency('Batuk pilek baru 2 hari');
-      expect(emergency.isEmergency).toBe(false);
-
       const triage = evaluateTriageGate({
         incomingText: 'Batuk pilek baru 2 hari',
         session: { id: 'test-session', tenantId: 'default-tenant' } as any,
         tenantId: 'default-tenant',
       });
+      expect(triage.action).toBe('SAFE');
       expect(triage.action).not.toBe('ESCALATE');
+      expect(triage.policyTopic).toBeUndefined();
     });
   });
 

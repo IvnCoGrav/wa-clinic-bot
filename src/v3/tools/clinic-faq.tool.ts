@@ -11,7 +11,6 @@ export type ClinicPolicyTopic =
   | 'homebase_and_coverage'
   | 'operational_hours_and_booking'
   | 'general_homecare_info'
-  | 'triage_escalate'
   | 'triage_ask_stage'
   | 'triage_screen';
 
@@ -127,14 +126,6 @@ function getStaticFallbackPolicy(topic: ClinicPolicyTopic): GetClinicFaqOutput {
         topic,
         factualSummary: 'Layanan homecare buka setiap hari (Senin - Minggu) pukul 08.00 - 17.00 WIB. Pemilihan slot jam kunjungan dikoordinasikan oleh tim Bidan kami berdasarkan ketersediaan rute bidan yang bertugas.',
         suggestedReply: `Layanan homecare kami buka setiap hari (Senin - Minggu) mulai pukul 08.00 hingga 17.00 WIB ya Bunda ðŸ˜Š\n\nUntuk ketersediaan jadwal di hari yang Bunda inginkan, akan kami bantu cekkan terlebih dahulu ketersediaan jadwal tim Bidan kami ya Bunda ðŸ¤—`
-      };
-
-    case 'triage_escalate':
-      return {
-        success: true,
-        topic,
-        factualSummary: 'Kondisi kegawatdaruratan medis, trauma fisik/kepala, atau dugaan komplikasi tidak diperbolehkan pemijatan dan wajib segera dirujuk ke faskes/dokter spesialis.',
-        suggestedReply: 'Aduh Bunda, mohon maaf sekali untuk kondisi si kecil/Bunda saat ini, Bidan kami belum menyarankan untuk dilakukan tindakan pemijatan ya Bun. ðŸ™ Sebaiknya segera diperiksakan ke Dokter atau fasilitas kesehatan terdekat untuk penanganan medis yang aman dan tepat Bun.'
       };
 
     case 'triage_ask_stage':

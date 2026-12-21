@@ -259,13 +259,14 @@ export class V3AgentRunner {
       // ke GenerationStage.generateReply (Call 2) di Stage 4.
       session = await ContextGrounder.applySessionLatches(session, cleanIncomingText, conversationId, tenantId);
 
-      // Tahap 3c: Triage Gate Deterministik (ESCALATE -> ASK_STAGE -> SCREEN -> SAFE)
+      // Tahap 3c: Triage Gate Deterministik (ASK_STAGE -> SCREEN -> SAFE)
+      // DEPRECATED 2026-12-21 (#396): cabang eskalasi medis otomatis dihapus;
+      // gate tidak lagi membaca riwayat percakapan untuk deteksi red-flag.
       const { evaluateTriageGate } = await import('./pipeline/medical-signal-detector');
       const triageVerdict = evaluateTriageGate({
         incomingText: cleanIncomingText,
         session,
         tenantId,
-        conversationHistory,
       });
 
       if (triageVerdict.clearedScreening) {
@@ -280,41 +281,7 @@ export class V3AgentRunner {
         const policyFaq = triageVerdict.policyTopic
           ? await executeGetClinicFaq({ topic: triageVerdict.policyTopic }, tenantId)
           : undefined;
-        const triageReply = policyFaq?.suggestedReply || triageVerdict.fallbackText || 'Mohon maaf Bunda, demi keselamatan medis Bidan kami menyarankan untuk berkonsultasi dengan Dokter terlebih dahulu ya Bun.';
-
-        if (triageVerdict.action === 'ESCALATE') {
-          session.triageStatus = 'ESCALATE';
-          try {
-            session = await GoalTracker.updateGoalSession(conversationId, {
-              triageStatus: 'ESCALATE',
-              cartItems: [],
-              totalPrice: undefined,
-            }, tenantId);
-          } catch {
-            session.triageStatus = 'ESCALATE';
-            session.cartItems = [];
-          }
-          await persistTurnMessages({
-            tenantId, conversationId, skipDbLogging: input.skipDbLogging,
-            originalText: input.originalText, incomingText,
-            finalReply: triageReply, isEscalated: true,
-          });
-          return {
-            replyText: triageReply,
-            executedTools: [],
-            updatedSession: session,
-            shouldSendReply: true,
-            isEscalated: true,
-            escalationReason: triageVerdict.reason,
-            retrievedChunks: [],
-            fewShotExemplars: [],
-            systemPrompt: turn.currentSystemPrompt,
-            reasoning: `[TRIAGE_GATE:ESCALATE] ${triageVerdict.reason}`,
-            tokens: { prompt: 0, completion: 0, total: 0 },
-            costIdr: 0,
-            nextState: ConversationState.HUMAN_HANDLING,
-          };
-        }
+        const triageReply = policyFaq?.suggestedReply || '';
 
         if (triageVerdict.action === 'SCREEN') {
           session.triageStatus = 'SCREEN';

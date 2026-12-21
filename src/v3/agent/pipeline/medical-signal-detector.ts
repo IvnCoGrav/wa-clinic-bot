@@ -6,19 +6,18 @@
  * dari context-grounder.ts; context-grounder.ts kini mendelegasikan ke sini.
  */
 import { hasBookingCommitSignal } from '../../../utils/date-confirmation';
-import { checkMedicalKeywords, EMERGENCY_SYMPTOM_PATTERNS } from '../../../config/medical-keywords';
-import { MedicalDetectionService } from '../../../services/medical-detection.service';
 import type { ClinicPolicyTopic } from '../../tools/clinic-faq.tool';
 import type { CustomerGoalSession } from '../../domain/types';
 
-export type TriageAction = 'ESCALATE' | 'ASK_STAGE' | 'SCREEN' | 'SAFE';
+// DEPRECATED 2026-12-21 (#396): aksi 'ESCALATE' medis dihapus — gate triase
+// tidak lagi mengeluarkan eskalasi otomatis berbasis deteksi red-flag medis.
+export type TriageAction = 'ASK_STAGE' | 'SCREEN' | 'SAFE';
 
 export interface TriageEvaluationResult {
   action: TriageAction;
   reason: string;
   redFlags: string[];
   policyTopic?: ClinicPolicyTopic;
-  fallbackText?: string;
   clearedScreening?: boolean;
 }
 
@@ -318,8 +317,10 @@ export function isSubstantiveForPreGrounding(text: string): boolean {
 }
 
 /**
- * Deteksi trauma fisik / benturan kepala / jatuh (Red Flag Klinis — ESCALATE).
- * Mencegah tindakan pemijatan pada kasus cedera kepala dan benturan keras.
+ * Deteksi trauma fisik / benturan kepala / jatuh.
+ * DEPRECATED 2026-12-21 (#396): dipertahankan HANYA sebagai sinyal untuk
+ * isMedicalSafetyQuery (sanitizer); TIDAK lagi memicu eskalasi otomatis
+ * dari triage gate.
  */
 export function detectPhysicalTraumaSignal(text: string): boolean {
   const lower = (text || '').toLowerCase();
@@ -333,27 +334,6 @@ export function detectPhysicalTraumaSignal(text: string): boolean {
   if (/kejedot\s+(?:lemari|pintu|tembok|lantai)/i.test(lower)) return true;
   if (/(?:benjol|memar|luka)\s+di\s+kepala/i.test(lower)) return true;
   return false;
-}
-
-/**
- * Deteksi kegawatdaruratan medis berat (Red Flag — ESCALATE).
- */
-export function detectHighSeverityEmergency(text: string, recentHistory?: string[]): { isEmergency: boolean; symptoms: string[] } {
-  const lower = (text || '').toLowerCase();
-  if (!lower) return { isEmergency: false, symptoms: [] };
-
-  const concern = MedicalDetectionService.detectMedicalConcern(lower, recentHistory);
-  if (concern.severity === 'HIGH') {
-    return { isEmergency: true, symptoms: concern.detectedSymptoms };
-  }
-
-  for (const re of EMERGENCY_SYMPTOM_PATTERNS) {
-    if (re.test(lower)) {
-      return { isEmergency: true, symptoms: [re.source] };
-    }
-  }
-
-  return { isEmergency: false, symptoms: [] };
 }
 
 /**
@@ -466,42 +446,24 @@ export function detectMaternalStageAmbiguity(text: string, session?: CustomerGoa
 }
 
 /**
- * Tahap 3c: Triage Gate Deterministik (ESCALATE -> ASK_STAGE -> SCREEN -> SAFE)
+ * Tahap 3c: Triage Gate Deterministik (ASK_STAGE -> SCREEN -> SAFE)
  * Disisipkan antara Context Grounding dan Tool Masking.
+ *
+ * DEPRECATED 2026-12-21 (#396): cabang eskalasi medis otomatis (trauma fisik
+ * & kegawatdaruratan berat berbasis teks/riwayat) dihapus total. Gate ini
+ * TIDAK PERNAH mengembalikan eskalasi; tersisa hanya skrining pasca-vaksin
+ * (SCREEN) dan klarifikasi tahap maternal (ASK_STAGE). Eskalasi manusia
+ * hanya melalui keputusan LLM/tool atau admin, bukan deteksi deterministik.
  */
 export function evaluateTriageGate(params: {
   incomingText: string;
   session?: CustomerGoalSession;
   tenantId?: string;
-  conversationHistory?: Array<{ role: string; content: string }>;
 }): TriageEvaluationResult {
   const { incomingText, session } = params;
   const lower = (incomingText || '').toLowerCase().trim();
 
-  // 1. ESCALATE: Trauma fisik anak / kegawatdaruratan medis
-  if (detectPhysicalTraumaSignal(lower)) {
-    return {
-      action: 'ESCALATE',
-      reason: 'Terdeteksi riwayat trauma fisik / benturan kepala / jatuh',
-      redFlags: ['PHYSICAL_TRAUMA_FALL'],
-      policyTopic: 'triage_escalate',
-    };
-  }
-
-  const historyTexts = (params.conversationHistory || [])
-    .filter((m) => m.role === 'user')
-    .map((m) => m.content);
-  const emergency = detectHighSeverityEmergency(lower, historyTexts);
-  if (emergency.isEmergency) {
-    return {
-      action: 'ESCALATE',
-      reason: 'Terdeteksi gejala kegawatdaruratan medis berat',
-      redFlags: emergency.symptoms,
-      policyTopic: 'triage_escalate',
-    };
-  }
-
-  // 2. Evaluasi jawaban skrining turn sebelumnya (jika awaitingScreeningAnswer aktif)
+  // 1. Evaluasi jawaban skrining turn sebelumnya (jika awaitingScreeningAnswer aktif)
   if (session?.awaitingScreeningAnswer) {
     const screenEval = evaluateScreeningAnswer(lower, session);
     if (screenEval.resolved) {
@@ -523,7 +485,7 @@ export function evaluateTriageGate(params: {
     }
   }
 
-  // 3. SCREEN: Pasca vaksin / imunisasi
+  // 2. SCREEN: Pasca vaksin / imunisasi
   if (hasVaccineSignal(lower)) {
     const safeCheck = evaluateScreeningAnswer(lower, session);
     if (!safeCheck.isSafe) {
@@ -536,7 +498,7 @@ export function evaluateTriageGate(params: {
     }
   }
 
-  // 4. ASK_STAGE: Keluhan maternal namun tahap hidup (MomStage) masih UNKNOWN
+  // 3. ASK_STAGE: Keluhan maternal namun tahap hidup (MomStage) masih UNKNOWN
   if (detectMaternalStageAmbiguity(lower, session)) {
     return {
       action: 'ASK_STAGE',
@@ -546,7 +508,7 @@ export function evaluateTriageGate(params: {
     };
   }
 
-  // 5. SAFE: Lolos seluruh uji triase keselamatan
+  // 4. SAFE: Lolos seluruh uji triase keselamatan
   return {
     action: 'SAFE',
     reason: 'Kondisi aman untuk diproses melalui katalog dan layanan normal',

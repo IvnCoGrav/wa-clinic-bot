@@ -2,14 +2,16 @@ import { describe, it, expect } from 'vitest';
 import {
   evaluateTriageGate,
   detectPhysicalTraumaSignal,
-  detectHighSeverityEmergency,
   evaluateScreeningAnswer,
   detectMaternalStageAmbiguity,
 } from '../../src/v3/agent/pipeline/medical-signal-detector';
 import { CustomerGoalSession } from '../../src/v3/domain/types';
 
 describe('Fase 5 — Track 2D: Triage Gate Deterministik (4 Lapis Multi-Parafrase)', () => {
-  describe('Lapis 1 — Red Flag Trauma & Kegawatdaruratan Medis (ESCALATE)', () => {
+  // DEPRECATED 2026-12-21 (#396): Lapis 1 tidak lagi mengeskalasi otomatis.
+  // detectPhysicalTraumaSignal dipertahankan untuk isMedicalSafetyQuery,
+  // tetapi evaluateTriageGate TIDAK PERNAH mengembalikan ESCALATE.
+  describe('Lapis 1 — Red Flag Trauma & Kegawatdaruratan Medis (DEPRECATED #396: tidak ESCALATE)', () => {
     const traumaCases = [
       'anak saya jatuh dari tempat tidur kepalanya benjol',
       'adek tadi jatuh dari kasur nangis terus',
@@ -21,11 +23,12 @@ describe('Fase 5 — Track 2D: Triage Gate Deterministik (4 Lapis Multi-Parafras
     ];
 
     traumaCases.forEach((text, i) => {
-      it(`Trauma ${i + 1}: "${text}" memicu deteksi trauma fisik`, () => {
+      it(`Trauma ${i + 1}: "${text}" tetap terdeteksi trauma fisik tetapi gate TIDAK eskalasi`, () => {
         expect(detectPhysicalTraumaSignal(text)).toBe(true);
         const triage = evaluateTriageGate({ incomingText: text });
-        expect(triage.action).toBe('ESCALATE');
-        expect(triage.policyTopic).toBe('triage_escalate');
+        expect(triage.action).toBe('SAFE');
+        expect(triage.action).not.toBe('ESCALATE');
+        expect(triage.policyTopic).toBeUndefined();
       });
     });
 
@@ -36,10 +39,11 @@ describe('Fase 5 — Track 2D: Triage Gate Deterministik (4 Lapis Multi-Parafras
     ];
 
     emergencyCases.forEach((text, i) => {
-      it(`Emergency ${i + 1}: "${text}" memicu eskalasi darurat`, () => {
+      it(`Emergency ${i + 1}: "${text}" TIDAK memicu eskalasi darurat otomatis (DEPRECATED #396)`, () => {
         const triage = evaluateTriageGate({ incomingText: text });
-        expect(triage.action).toBe('ESCALATE');
-        expect(triage.policyTopic).toBe('triage_escalate');
+        expect(triage.action).toBe('SAFE');
+        expect(triage.action).not.toBe('ESCALATE');
+        expect(triage.policyTopic).toBeUndefined();
       });
     });
   });

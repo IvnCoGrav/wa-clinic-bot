@@ -7,10 +7,8 @@ import { customerService } from '../services/customer.service';
 import { TypingService, typingService } from '../services/typing.service';
 import { resolveGatewayForTenant } from '../integrations/whatsapp/factory';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
-import { getBrandIdentity } from '../config/brand';
 import { LLM_HISTORY_LIMIT } from '../config/llm-context';
 import { contextStorage } from '../utils/context';
-import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { isGenericCustomerName } from '../utils/name-sanitizer';
 import { logBestEffortError } from '../utils/safe-catch';
 
@@ -72,7 +70,7 @@ export class ConversationStateMachine {
       };
     }
 
-    // (Slash commands diproses SETELAH gate medis/domain — lihat di bawah —
+    // (Slash commands diproses SETELAH gate domain — lihat di bawah —
     //  agar "/reset" tak memulihkan state darurat/eskalasi.)
 
     // --- GATE 🚫: OPT-OUT MARKETING (semua provider — WAHA & WABA) ---
@@ -143,114 +141,20 @@ export class ConversationStateMachine {
       (incomingMessage as any).cleanTextForAi = (incomingMessage as any).cleanTextForAi || incomingMessage.text.body;
     }
 
-    // --- GATE KELAS 🏥: MEDICAL CONCERN DETECTION ENGINE ---
+    // --- DEPRECATED #396: MEDICAL WARNING OTOMATIS DINONAKTIFKAN TOTAL ---
+    // Jalur eskalasi-medis-deterministik lama (deteksi medis -> eskalasi otomatis
+    // + balasan keselamatan + alert MEDICAL_*) dihapus total atas keputusan bisnis.
+    // Handoff medis kini hanya via keputusan LLM tool `escalate_to_human` atau admin.
+    // Lihat: docs/KNOWN_ISSUES.md (#396) dan plans/2026-12-21-deprecate-warning-medis.md.
     const incomingText = (incomingMessage as any).cleanTextForAi || incomingMessage.text?.body || '';
     const bubbleCorrelationId = incomingMessage.id || `msg_${customer.phone}_${Date.now()}`;
-    // RF-06: red-flag komposit (batuk kronis + ruam/demam) terbagi lintas turn —
-    // gate medis deterministik WAJIB sadar-riwayat. Dimuat SEBELUM gate (dipakai
-    // ulang oleh V3 di bawah) agar satu sumber kebenaran riwayat.
+    // Riwayat percakapan dimuat untuk V3 (Call 1/Call 2). Gate medis deterministik
+    // sadar-riwayat (RF-06) sudah tidak dipakai di jalur otomatis ini.
     const recentDbMsgs = await messageService.getRecentMessages(conversation.id, LLM_HISTORY_LIMIT, tenantId);
     const historyFormatted = recentDbMsgs.map((m) => ({
       role: m.direction === 'INBOUND' ? ('user' as const) : ('assistant' as const),
       content: m.content || '',
     }));
-    const { MedicalDetectionService } = await import('../services/medical-detection.service');
-    const medicalResult = MedicalDetectionService.detectMedicalConcern(
-      incomingText,
-      historyFormatted.filter((h) => h.role === 'user').map((h) => h.content)
-    );
-
-    if (medicalResult.isMedical) {
-      const { knowledgeBaseService } = await import('../services/knowledge.service');
-      const approvedFaqMatch = await knowledgeBaseService.findMatchingFaq(incomingText, tenantId);
-
-      const isLegacy = !!(customer as any).is_legacy_source;
-      let hasPriorConfirmed = false;
-      try {
-        const confirmedCount = await prisma.reservation.count({
-          where: { customer_id: customer.id, status: { in: ['confirmed', 'en_route', 'completed'] }, tenant_id: tenantId },
-        });
-        hasPriorConfirmed = confirmedCount > 0;
-      } catch (err: any) { logBestEffortError('machine.reservation_count', err); }
-
-      const allowFaqExemption = !isLegacy && !hasPriorConfirmed;
-
-      // Keputusan eskalasi vs lanjut di modul tunggal conversation-gates
-      // (PLAN 8 FASE 3) — pengumpulan input tetap di sini, side-effect di bawah.
-      const { evaluateMedicalGate } = await import('./conversation-gates');
-      const medicalVerdict = evaluateMedicalGate({
-        isMedical: true,
-        severity: medicalResult.severity,
-        detectedSymptoms: medicalResult.detectedSymptoms,
-        allowFaqExemption,
-        faqCategory: (approvedFaqMatch as any)?.category,
-        faqStatus: (approvedFaqMatch as any)?.status,
-      });
-
-      if (medicalVerdict.action === 'continue') {
-        console.log(`[MEDICAL FAQ EXEMPTION] Approved medical FAQ found for new customer "${incomingText}". Proceeding with official FAQ response.`);
-      } else {
-        const isHigh = medicalResult.severity === 'HIGH';
-        console.log(`[STRICT MEDICAL ESCALATION] Severity ${medicalResult.severity} detected for customer ${customer.phone}. Symptoms: ${medicalResult.detectedSymptoms.join(', ')}`);
-
-        conversation.is_human_handling = true;
-        conversation.human_handling_since = new Date();
-        conversation.escalation_reason = 'medical_concern';
-
-        await conversationService.escalateToHumanHandling(
-          conversation,
-          customer.phone,
-          `Kondisi medis terdeteksi (Severity: ${medicalResult.severity})`,
-          tenantId,
-          'medical_concern'
-        );
-
-        const isSandbox = Boolean(customer.is_sandbox_test || isDummyOrTestContact(customer.phone, customer.name, customer.is_sandbox_test));
-        if (!isSandbox) {
-          try {
-            const { AlertService, AlertType, AlertSeverity } = await import('../services/alert.service');
-            const alertService = new AlertService();
-            await alertService.notifyAlert({
-              type: isHigh ? AlertType.MEDICAL_EMERGENCY_HIGH : AlertType.MEDICAL_CONCERN_MEDIUM,
-              severity: isHigh ? AlertSeverity.CRITICAL : AlertSeverity.WARNING,
-              message: `[MEDICAL ALERT ${medicalResult.severity}] Customer: ${customer.phone}. Symptoms: ${medicalResult.detectedSymptoms.join(', ')}. Text: "${incomingText}"`,
-              metadata: {
-                customerPhone: customer.phone,
-                detectedSymptoms: medicalResult.detectedSymptoms,
-                incomingText,
-              },
-            });
-          } catch (alertErr: any) {
-            console.error('[EMERGENCY LOG FALLBACK] Failed to trigger alert for medical emergency:', alertErr.message);
-          }
-        }
-
-        // Eskalasi AMAN (revisi fondasional P3, 2026-09-17): eskalasi medis
-        // WAJIB disertai balasan keselamatan deterministik — diam total saat
-        // potensi darurat adalah bug keselamatan (melanggar anti-silent-drop).
-        // Template tetap: tanpa dosis/angka obat, tanpa tawaran pijat, tanpa
-        // ajakan jadwal, tanpa klaim sembuh. Nol risiko nasihat medis.
-        const safetyReply = isHigh
-          ? 'Mohon maaf Bunda 🙏 Keluhan seperti ini membutuhkan perhatian medis segera dan tidak bisa ditangani dengan pijat. Jika si kecil demam tinggi, kejang, sesak napas, atau lemas tak merespons, segera bawa ke dokter/faskes/IGD terdekat ya Bunda. Chat ini sudah kami teruskan ke tim Bidan kami agar segera dibantu.'
-          : 'Terima kasih infonya Bunda 🙏 Untuk keluhan seperti ini, tim Bidan kami akan membantu mengecek lebih lanjut ya Bunda. Bila kondisi si kecil memburuk (demam tinggi, sesak, atau lemas), segera periksa ke dokter/faskes. Chat ini sudah kami teruskan ke tim Bidan kami.';
-        // V-A: balasan keselamatan WAJIB benar-benar terkirim (bukan hanya
-        // di-return lalu dibuang pemanggil). Anti-silent-drop.
-        await this.deliverTerminalReply({
-          tenantId,
-          customer,
-          conversation,
-          incomingMessage,
-          replyText: safetyReply,
-          aiReasoning: `Medical ${medicalResult.severity} safety reply delivered before human handoff.`,
-        });
-        return {
-          nextState: ConversationState.HUMAN_HANDLING,
-          shouldSendReply: true,
-          replyText: safetyReply,
-          isHumanHandling: true,
-        };
-      }
-    }
 
     // 2. Cek Auto-Release Timeout terlebih dahulu jika sedang Human Handling
     const autoRelease = conversationService.checkAndApplyAutoRelease(conversation, tenantId);
@@ -518,7 +422,7 @@ export class ConversationStateMachine {
     } catch (_scErr2) { logBestEffortError('machine.goal_tracker', _scErr2); }
 
     // 4. Eksekusi Utama: V3 Agentic (Default) / V2 Slot-Filling Engine
-    // recentDbMsgs/historyFormatted dimuat di gate medis (RF-06) & dipakai ulang di sini.
+    // recentDbMsgs/historyFormatted dimuat di atas (sebelum V3) & dipakai ulang di sini.
     const handlerCtx = { ...ctx, tenantId, conversation: activeConversation, history: historyFormatted, bubbleCorrelationId };
 
     // --- GATE DOMAIN + KELUHAN + MINTA MANUSIA: eskalasi sunyi SEBELUM V3
@@ -564,7 +468,7 @@ export class ConversationStateMachine {
     }
     
     // Gate: Customer Slash Commands (/reset, /state, /mulai)
-    // Sengaja SETELAH gate medis/domain (Fase C3): perintah tak boleh memulihkan
+    // Sengaja SETELAH gate domain (Fase C3): perintah tak boleh memulihkan
     // state darurat atau eskalasi. Saat is_human_handling, guard di atas sudah
     // return sunyi lebih dulu sehingga /reset tak menyela CS.
     {
@@ -928,13 +832,13 @@ export class ConversationStateMachine {
   }
 
   /**
-   * Kontrak kirim TUNGGAL untuk balasan terminal deterministik (medis, ack
+   * Kontrak kirim TUNGGAL untuk balasan terminal deterministik (mis. ack
    * formulir) yang diputuskan SEBELUM blok pengiriman utama. Sebelumnya
    * jalur-jalur ini `return shouldSendReply:true` tanpa benar-benar mengirim
    * (dibuang pemanggil) → customer menerima diam total. Helper ini memakai
    * jalur kirim yang sama dengan blok utama (typingService + logMessage) agar
    * satu kontrak: setiap balasan terminal pasti terkirim tepat sekali.
-   * Tanpa shouldAbort: pesan terminal (keselamatan/ack) WAJIB sampai.
+   * Tanpa shouldAbort: pesan terminal WAJIB sampai.
    */
   private async deliverTerminalReply(params: {
     tenantId: string;

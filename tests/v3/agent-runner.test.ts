@@ -201,7 +201,7 @@ describe('V3 Agent Runner End-to-End Suite', () => {
     expect(result.shouldSendReply).toBe(true);
   });
 
-  it('Skenario 3: Kondisi Darurat Medis — wajib eskalasi manusia + pesan handoff aman', async () => {
+  it('Skenario 3: Kondisi Darurat Medis — eskalasi via tool LLM escalate_to_human (DEPRECATED triage gate #396)', async () => {
     (axios.post as any).mockResolvedValueOnce({
       data: {
         choices: [
@@ -236,11 +236,14 @@ describe('V3 Agent Runner End-to-End Suite', () => {
       incomingText: 'Tolong anak saya kejang dan tidak sadar!',
     });
 
-    // Keputusan klinis 2026-11-06: eskalasi manusia WAJIB. Pesan handoff aman
-    // (bukan jawaban medis) tetap boleh dikirim agar customer tidak silent-drop.
+    // DEPRECATED 2026-12-21 (#396): triage gate tidak lagi short-circuit
+    // dengan warning medis. Eskalasi hanya via keputusan LLM memanggil
+    // tool escalate_to_human; bot tidak mengirim balasan warning medis
+    // (shouldSendReply=false, replyText kosong) — handoff ke manusia.
+    expect(result.executedTools.some((t: any) => t.name === 'escalate_to_human')).toBe(true);
     expect(result.isEscalated).toBe(true);
-    expect(result.shouldSendReply).toBe(true);
-    expect(result.replyText).toMatch(/dokter|medis|kesehatan|bidan/i);
+    expect(result.shouldSendReply).toBe(false);
+    expect(result.replyText).toBe('');
   });
 
   it('Skenario 5: Multi-turn panjang + tanya SOP mandi — wajib tetap panggil search_knowledge_faq (anti-inertia)', async () => {
