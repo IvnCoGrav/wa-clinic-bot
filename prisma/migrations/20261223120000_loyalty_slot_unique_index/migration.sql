@@ -1,4 +1,4 @@
-﻿-- [AG][Fase 6][S-1] Partial unique index anti-race klaim loyalty aktif per slot.
+-- [AG][Fase 6][S-1] Partial unique index anti-race klaim loyalty aktif per slot.
 -- Tujuan: cegah dua reservasi aktif (PENDING/CONFIRMED) mengklaim slot (tenant,customer,cycle,treatment_number) yang sama.
 -- Scope: hanya baris dengan reservation_id NOT NULL (klaim reservasi). Klaim offline_card (reservation_id NULL) tidak ikut.
 -- treatment_number adalah Int NOT NULL (schema), jadi aman tanpa guard tambahan.
