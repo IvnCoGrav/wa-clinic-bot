@@ -193,4 +193,69 @@ describe('ingestGpsPin — live location vs pin statis (D5-live)', () => {
 
     expect(res.status).toBe('saved');
   });
+
+  it('history guard D8 (fail-closed): ada GPS tetapi location_updated_at tidak ada → skipped', async () => {
+    const c = await seedCustomer({ lat: HOUSE_LAT, lng: HOUSE_LNG, preferences: {} });
+
+    const res = await locationIngestService.ingestGpsPin({
+      customer: c,
+      incomingMessage: buildPinIncomingMessage({ latitude: -7.36, longitude: 112.79 }),
+      tenantId: TENANT,
+      source: 'history',
+      messageTimestamp: '2026-12-01T00:00:00.000Z',
+    });
+
+    expect(res).toEqual({ status: 'skipped', reason: 'history_timestamp_unknown' });
+    const fresh: any = await customerService.getCustomerById(c.id, TENANT);
+    expect(fresh.lat).toBe(HOUSE_LAT);
+    expect(fresh.lng).toBe(HOUSE_LNG);
+  });
+
+  it('history guard D8 (fail-closed): ada GPS tetapi location_updated_at invalid → skipped', async () => {
+    const c = await seedCustomer({
+      lat: HOUSE_LAT,
+      lng: HOUSE_LNG,
+      preferences: { location_updated_at: 'bukan-tanggal' },
+    });
+
+    const res = await locationIngestService.ingestGpsPin({
+      customer: c,
+      incomingMessage: buildPinIncomingMessage({ latitude: -7.36, longitude: 112.79 }),
+      tenantId: TENANT,
+      source: 'history',
+      messageTimestamp: '2026-12-01T00:00:00.000Z',
+    });
+
+    expect(res).toEqual({ status: 'skipped', reason: 'history_timestamp_unknown' });
+  });
+
+  it('history guard D8 (fail-closed): ada GPS tetapi messageTimestamp tidak ada → skipped', async () => {
+    const c = await seedCustomer({
+      lat: HOUSE_LAT,
+      lng: HOUSE_LNG,
+      preferences: { location_updated_at: '2026-12-01T00:00:00.000Z' },
+    });
+
+    const res = await locationIngestService.ingestGpsPin({
+      customer: c,
+      incomingMessage: buildPinIncomingMessage({ latitude: -7.36, longitude: 112.79 }),
+      tenantId: TENANT,
+      source: 'history',
+    });
+
+    expect(res).toEqual({ status: 'skipped', reason: 'history_timestamp_unknown' });
+  });
+
+  it('history guard D8: belum ada GPS → history tetap di-ingest walau timestamp tidak diketahui', async () => {
+    const c = await seedCustomer({ preferences: {} });
+
+    const res = await locationIngestService.ingestGpsPin({
+      customer: c,
+      incomingMessage: buildPinIncomingMessage({ latitude: -7.36, longitude: 112.79 }),
+      tenantId: TENANT,
+      source: 'history',
+    });
+
+    expect(res.status).toBe('saved');
+  });
 });

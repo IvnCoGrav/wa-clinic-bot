@@ -2,6 +2,7 @@ import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { type GpsCandidate, pickGpsTier } from '../domain/gps-tier';
 import { distanceMeters, hasValidCoords, SAME_PLACE_TOLERANCE_M } from '../domain/location-adequacy';
 import { logBestEffortError } from '../utils/safe-catch';
+import { maskPhoneNumber } from '../utils/pii-masker';
 import { LocationSource } from '@prisma/client';
 
 export type { GpsCandidate };
@@ -76,6 +77,75 @@ function isValidPinCoords(lat: number, lng: number): boolean {
     !(lat === 0 && lng === 0) &&
     Math.abs(lat) <= 90 &&
     Math.abs(lng) <= 180
+  );
+}
+
+/**
+ * Log terstruktur hasil ingest GPS untuk SEMUA outcome (saved/skipped/error).
+ * Skip TIDAK BOLEH senyap: alasan (not_gps_pin, already_current, dst.) wajib terlihat.
+ */
+export function logLocationIngestResult(
+  result: IngestResult,
+  phone: string | null | undefined,
+  statusCtx: string
+): void {
+  console.log(
+    JSON.stringify({
+      event: 'LOCATION_INGEST_RESULT',
+      status: result.status,
+      reason: result.reason,
+      phoneMasked: maskPhoneNumber(phone),
+      status_ctx: statusCtx,
+      timestamp: new Date().toISOString(),
+    })
+  );
+}
+
+/**
+ * Error choke point di luar ingestGpsPin (mis. customer lookup melempar).
+ * WAJIB console.error terlihat, BUKAN logBestEffortError yang tersuppresi.
+ */
+export function logLocationIngestThrown(
+  err: unknown,
+  phone: string | null | undefined,
+  statusCtx: string
+): void {
+  console.error(
+    JSON.stringify({
+      event: 'LOCATION_INGEST_THROWN',
+      phoneMasked: maskPhoneNumber(phone),
+      status_ctx: statusCtx,
+      error: err instanceof Error ? err.message : String(err),
+      timestamp: new Date().toISOString(),
+    })
+  );
+}
+
+/** Outbound pin (dari HP staf/admin) tidak di-ingest otomatis; catat agar perilakunya terlihat. */
+export function logOutboundLocationNotIngested(
+  messageType: string,
+  phone: string | null | undefined
+): void {
+  console.log(
+    JSON.stringify({
+      event: 'OUTBOUND_LOCATION_NOT_INGESTED',
+      phoneMasked: maskPhoneNumber(phone),
+      messageType,
+      status_ctx: 'webhook_outbound',
+      timestamp: new Date().toISOString(),
+    })
+  );
+}
+
+/** Audit persisten gagal saat mencatat kegagalan ingest lokasi (tidak boleh tersuppresi). */
+function logLocationIngestAuditFailed(err: unknown, customerId?: string): void {
+  console.error(
+    JSON.stringify({
+      event: 'LOCATION_INGEST_AUDIT_FAILED',
+      customerId,
+      error: err instanceof Error ? err.message : String(err),
+      timestamp: new Date().toISOString(),
+    })
   );
 }
 
@@ -189,18 +259,32 @@ export class LocationIngestService {
     const rawLandmark = typeof loc.name === 'string' && loc.name.trim() ? loc.name.trim() : undefined;
     const rawAddress = typeof loc.address === 'string' && loc.address.trim() ? loc.address.trim() : undefined;
     if (!isValidPinCoords(lat, lng)) {
+      console.warn(
+        JSON.stringify({
+          event: 'LOCATION_INGEST_INVALID_COORDS',
+          phoneMasked: maskPhoneNumber(customer?.phone),
+          lat,
+          lng,
+          timestamp: new Date().toISOString(),
+        })
+      );
       return { status: 'skipped', reason: 'invalid_coords' };
     }
 
     // [FASE 6D/D8] History TIDAK BOLEH menimpa pin yang lebih baru. Hanya ingest
-    // bila belum ada GPS, atau timestamp pesan history lebih baru dari pin tersimpan.
+    // bila belum ada GPS, atau timestamp pesan history TERBUKTI lebih baru dari pin
+    // tersimpan. Fail-closed: timestamp tidak diketahui/invalid → skip.
     if (params.source === 'history') {
       const prefs = (customer?.preferences as any) || {};
       const storedTs = Date.parse(prefs.location_updated_at || '');
       const hasGps = customer?.lat != null && customer?.lng != null;
       const msgTs = params.messageTimestamp ? new Date(params.messageTimestamp).getTime() : NaN;
-      if (hasGps && Number.isFinite(storedTs) && Number.isFinite(msgTs) && msgTs <= storedTs) {
-        return { status: 'skipped', reason: 'history_older_than_current_pin' };
+      if (hasGps && !(Number.isFinite(storedTs) && Number.isFinite(msgTs) && msgTs > storedTs)) {
+        const reason =
+          Number.isFinite(storedTs) && Number.isFinite(msgTs)
+            ? 'history_older_than_current_pin'
+            : 'history_timestamp_unknown';
+        return { status: 'skipped', reason };
       }
     }
 
@@ -419,7 +503,15 @@ export class LocationIngestService {
             },
           });
         } catch (candErr: any) {
-          console.warn('[LOCATION INGEST] gagal simpan address_candidate:', candErr?.message);
+          console.error(
+            JSON.stringify({
+              event: 'LOCATION_CANDIDATE_SAVE_FAILED',
+              customerId: customer?.id,
+              phoneMasked: maskPhoneNumber(customer?.phone),
+              error: candErr?.message || String(candErr),
+              timestamp: new Date().toISOString(),
+            })
+          );
         }
       }
       if (params.markShareSent) {
@@ -453,9 +545,9 @@ export class LocationIngestService {
           targetId: customer?.id,
           payload: { error: msg, lat, lng, phone: customer?.phone, phase },
           tenantId,
-        } as any).catch((_scErr3) => logBestEffortError('location_ingest.audit_log', _scErr3));
+        } as any).catch((_scErr3) => logLocationIngestAuditFailed(_scErr3, customer?.id));
       } catch (auditErr: any) {
-        console.warn('[LOCATION_INGEST_FAILED] audit persisten gagal:', auditErr?.message);
+        logLocationIngestAuditFailed(auditErr, customer?.id);
       }
       return { status: 'error', reason: `${phase}_failed: ${msg}` };
     }

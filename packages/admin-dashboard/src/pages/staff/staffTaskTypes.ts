@@ -26,7 +26,7 @@ export interface StaffTaskAddress {
   landmark?: string | null;
   addressDetail?: string | null;
   locationSource?: 'gps_pin' | 'estimated_area' | 'manual_staff' | null;
-  addressSource?: 'card' | 'profile' | null;
+  addressSource?: 'card' | 'profile' | 'profile_newer_pin' | null;
   addressUpdatedAt?: string | null;
   isFieldVerified?: boolean;
   needsMoveConfirmation?: boolean;

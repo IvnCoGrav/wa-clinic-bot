@@ -407,7 +407,7 @@ export class GeocodingService {
         kecamatanMap.set(kecKey, existing);
       }
     } catch (e) {
-      // safe-catch-ok: pure in-memory parse/matching fallback
+      logBestEffortError('geocoding.gazetteer_gate', e);
     }
 
     const cleanNorm = cleanText.replace(/\s+/g, '');
@@ -1054,8 +1054,8 @@ export class GeocodingService {
             };
           }
         }
-      } catch (_) {
-        logBestEffortError('geocoding.best_effort', _);
+      } catch (e: any) {
+        console.warn(JSON.stringify({ event: 'GEOCODING_GOOGLE_FAILED_CENTROID_FALLBACK', error: e?.message || String(e), timestamp: new Date().toISOString() }));
       }
     }
 

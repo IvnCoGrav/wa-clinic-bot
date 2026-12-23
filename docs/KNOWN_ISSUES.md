@@ -1242,6 +1242,7 @@ tidak disalahartikan sebagai bug dari perubahan terbaru.
   3. Tombol “+ Tambah Alamat” duplikat dihapus: saat kartu ada hanya header yang menampilkan, saat belum ada kartu tombol di bawah field.
   4. Test: `tests/unit/reservation-child-prefill.test.ts` (5 kasus).
 - **Bukti kode:** `CreateReservationModal.tsx:1142-1161, 2357-2380`; `customer.service.ts:2424-2435`; `customers.subroute.ts:194-201`; `child.service.ts:17-76`.
+- **Susulan (2026-12-23, Fase 3):** Celah payload daftar customer ditutup - `listCustomersWithLtvAndAdClick` kini meng-include `children` dan memetakannya via `mapCustomerListChildren` (`src/services/customer.service.ts:2488,2560,2693`), dan hidrasi form dibuat deterministik (pencarian customer `pageSize: '20'`). Riwayat di atas dipertahankan apa adanya; detail kontrak baru di #401.
 
 ## 339. [Reservasi/Alamat] Tombol “Simpan Sebagai Rumah Baru” Tidak Menyimpan Seketika & Berisiko Membuat Kartu Parsial (2026-11-14, RESOLVED)
 
@@ -9390,3 +9391,88 @@ px prisma db push + generate penuh (kill dev server dulu, EPERM DLL lock trap) �
   3. Perubahan manual/override tetap lewat jalur eksplisit admin; tidak ada recompute senyap di belakang.
 - **Bukti test:** `tests/unit/loyalty-phase5-remediation.test.ts` (kasus S-4: PENDING direcompute, CONFIRMED terkunci) + `tests/unit/loyalty-auto-apply.test.ts`.
 - **Prasyarat migrasi live S-1 (partial unique index `20261223120000_loyalty_slot_unique_index`)**: (1) Pra-cek duplikat slot aktif WAJIB 0 baris sebelum apply: `SELECT tenant_id, customer_id, cycle_number, treatment_number, COUNT(*) AS dup_count FROM loyalty_redemptions WHERE status IN ('PENDING','CONFIRMED') AND reservation_id IS NOT NULL GROUP BY tenant_id, customer_id, cycle_number, treatment_number HAVING COUNT(*) > 1;` (juga ada di komentar file migrasi). (2) Jalankan `npx tsx scripts/normalize-loyalty-claim-keys.ts` (dry-run) untuk mendeteksi duplikat; jika ada, resolve manual (append-only void salah satu) sebelum apply. (3) Pasca-apply di live: jalankan `npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script` harus empty / tidak ada drift tak terduga (documented). **JANGAN jalankan migrasi ke live tanpa persetujuan eksplisit.**
+
+## 400. [Customer/Anak] Anak hilang saat edit profil customer - hapus by-omission (2026-12-23, FIXED)
+
+- **Status:** FIXED (2026-12-23, Fase 2 plan perbaikan 4 temuan v2). Bukti test: `tests/unit/customer-children-safe-update.test.ts` (kontrak update anak aman, termasuk regresi insiden `children: []`).
+- **Gejala:** Menyimpan form edit profil customer menghapus data anak yang tersimpan padahal admin tidak menghapusnya - form hanya mengirim anak yang tampil, backend menghapus sisanya ("delete by omission").
+- **Akar masalah:** `updateCustomer` memperlakukan `children` sebagai daftar pengganti penuh; semua child existing yang tidak muncul di payload dihapus. Form edit juga tidak mengirim id anak yang dihapus secara eksplisit.
+- **Perbaikan (kontrak data, bukan tambal-sulam UI):** `children` kini bermakna UPSERT list; penghapusan HANYA lewat `removed_child_ids` eksplisit (`src/routes/admin/customers.subroute.ts:784-812`, `src/services/customer.service.ts:1480-1510`). Form edit (`packages/admin-dashboard/src/components/modals/CustomerEditForm.tsx`) mengirim id yang benar-benar dihapus + input `birthDate`; fallback memori memakai paritas aturan yang sama (`customer.service.ts:1662-1675`).
+- **Sisa:** Tidak ada untuk kontrak ini; data anak historis tanpa `birth_date` dicatat terpisah (#408).
+
+## 401. [Customer/Anak] Pointer anak ke reservasi, fallback baca anak, payload daftar, dan hidrasi form (2026-12-23, FIXED)
+
+- **Status:** FIXED (2026-12-23, Fase 3). Test: `tests/unit/child-service.test.ts`, `tests/unit/customer-list-children.test.ts`, `tests/unit/reservation-child-fallback.test.ts`, `tests/unit/reservation-child-prefill.test.ts`.
+- **Masalah (4 lapis):**
+  1. `Child.reservation_id` (pointer reservasi aktif) tidak ikut pindah saat reservasi repeat/admin dibuat, sehingga relasi `reservation.children` lepas dari reservasi terbaru.
+  2. Pembacaan anak di subroute trip/Sheets tidak memakai kontrak tampilan yang sama.
+  3. Payload daftar customer (`GET /api/admin/customers`) tidak membawa `children`, sehingga form reservasi tidak bisa menghidrasi anak tersimpan dari hasil pencarian.
+  4. Hidrasi form reservasi tidak deterministik (data anak datang belakangan menimpa input staf).
+- **Perbaikan:**
+  1. `src/services/child.service.ts:65-91`: upsert memindahkan `reservation_id`/`last_reservation_id` ke reservasi terbaru; `first_reservation_id` tetap abadi (riwayat pertama aman).
+  2. `src/domain/child-display.ts` (`child.display_selection`): `selectTaskChildren`, `mapCustomerListChildren` (memakai `formatWibDateYYYYMMDD` dari `src/utils/wib-time.ts`); dipakai antara lain `src/routes/admin/reservation-dispatch-trip.subroute.ts:17,181`.
+  3. `src/services/customer.service.ts:2488,2560,2693`: tipe + include `children` + mapping di payload daftar.
+  4. `packages/admin-dashboard/src/components/calendar/CreateReservationModal.tsx` (pencarian customer `pageSize: '20'`) + `reservationChildPrefill.ts`.
+- **Sisa:** Snapshot arsip reservasi masih memakai `reservation.children` (`src/services/reservation-archive.service.ts:123`), bukan proyeksi `child-display` - potensi beda konsistensi dicatat dan belum diubah (di luar scope fase).
+
+## 402. [Customer/Pencarian] Kontrak pencarian customer kanonis tanpa kolom baru (D7) + toggle arsip (D4) (2026-12-23, FIXED)
+
+- **Status:** FIXED (2026-12-23, Fase 5). Modul kanonis `src/domain/customer-search.ts` (registry `customer.search_contract`), test `tests/unit/customer-search-contract.test.ts`.
+- **Masalah:** Pencarian customer tidak konsisten antar surface (Customer Database vs daftar percakapan LiveChat), pencarian multi-kata dan variasi nomor HP tidak seragam, alamat di JSON `preferences` tidak bisa dicari case-insensitive lewat API filter Prisma biasa (`JsonFilterBase` tidak punya `mode: 'insensitive'`), dan customer terarsip tidak bisa ditampilkan.
+- **Keputusan D7:** Tidak menambah kolom/tabel/migrasi. Ekspor kanonis: `tokenizeCustomerSearch`, `phoneSearchVariants`, `escapeLikePattern`, `buildTokenFieldClauses`, `buildCustomerSearchWhere`, `matchesCustomerSearchInMemory`, `buildCustomerSearchWhereForConversation`, `resolvePreferenceMatchedIds`.
+- **Implementasi:** `resolvePreferenceMatchedIds` memakai `$queryRaw` **berparameter** (bukan string interpolation) dengan `ESCAPE '!'` untuk wildcard LIKE dan `LIMIT 2000`; bila query JSON gagal, log `CUSTOMER_SEARCH_PREF_JSON_DEGRADED` dan pencarian tetap berjalan untuk field non-JSON. Dipakai `src/services/customer.service.ts` (search + `includeArchived`), `src/routes/admin/customers.subroute.ts` (query param `includeArchived`), `src/services/conversation.service.ts`, dan checkbox "Tampilkan arsip (terhapus)" di `packages/admin-dashboard/src/pages/tenant/CustomerDatabase.tsx`.
+- **Trade-off yang diterima:** Pref-match alamat JSON dibatasi 2000 baris (customer di luar batas tidak cocok lewat alamat JSON, tetapi tetap bisa cocok lewat nama/HP); raw SQL parameterized menambah permukaan query yang harus dirawat; `includeArchived=true` tetap tidak menampilkan customer sandbox/staf internal.
+
+## 403. [Lokasi] History sync ingest GPS (D8), live location (D5), dan precedence navigasi kartu tugas (A-015 tetap) (2026-12-23, FIXED)
+
+- **Status:** FIXED (2026-12-23, Fase 6B-6E). Test: `tests/unit/location-evidence-seam.test.ts`, `tests/unit/waha-history-sync-location.test.ts`, `tests/unit/location-live-vs-static.test.ts`, `tests/unit/task-nav-pin-precedence.test.ts`, `tests/unit/location-ingest-persist-resolved.test.ts`.
+- **Seam bukti lokasi tunggal:** `src/domain/location-evidence.ts` (registry `location.evidence_seam`) mengekstrak bukti dari teks bebas: Google Maps URL, `geo:` URI (RFC 5870), dan pin koordinat mentah (urutan `maps_url` > `geo_uri` > `pin_coords`); `hasLocationEvidence`/`evidenceMatchesIncoming` memastikan pin hanya dipersist bila memang berasal dari pesan giliran itu. Resolusi dipusatkan di `src/services/location-resolver.service.ts` (`resolveLocationFromEvidence`, `resolveFirstLocationEvidenceInText`); `src/domain/location-source.ts` memetakan `geo_coords`/`pin_coords` ke `gps_pin`.
+- **D8 history sync:** `src/services/waha-history-sync.service.ts` meng-ingest pin INBOUND dari history lewat seam kanonis dengan `source: 'history'`; guard `history_older_than_current_pin` (`src/services/location-ingest.service.ts:274-282`) menolak history yang lebih tua dari pin tersimpan; history TIDAK memanggil `markShareLocationSent`/notifikasi (`location-ingest.service.ts:297`). Live location tidak dibuang saat sync.
+- **D5 live location:** `isLive`/`accuracyM` dibawa end-to-end (normalizer `src/utils/canonical-message-normalizer.ts:345-360`, kontrak `src/integrations/whatsapp/types.ts:94`, `gateway.types.ts`, route WAHA/WABA). `allowAddressWrite = sameHouse && !isLive` (`location-ingest.service.ts:370`) - live location tidak menimpa teks alamat.
+- **D5(a) navigasi:** `src/domain/task-navigation.ts` (`location.task_navigation`) - `resolveTaskNavCoords` dipakai kartu tugas, itinerary, upcoming/completed (`src/services/staff-reservation.service.ts`) dan watchdog (`src/services/staff-departure-watchdog.service.ts`). Pin GPS profil yang lebih baru dari kartu dipakai untuk NAVIGASI (`addressSource: 'profile_newer_pin'`) pada reservasi aktif; `customer_address_id` dan `delivery_fee` TIDAK berubah (A-015).
+
+## 404. [LiveChat] Klik kutipan WAHA tidak melompat ke pesan asli (2026-12-23, FIXED)
+
+- **Status:** FIXED (2026-12-23, Fase 1). Test: `tests/unit/quoted-jump-resolution.test.ts`, `tests/unit/livechat-quoted-jump-keys.test.ts`.
+- **Gejala:** Menekan preview pesan yang dikutip di Live Chat tidak melompat ke pesan asli - id kutipan WAHA memakai serialized key yang berbeda dari id pesan di database.
+- **Perbaikan:** Server me-resolve id kutipan ke id DB: `src/services/message-thread.service.ts` (`withResolvedQuotedIds`, `projectMessages`, `focusResolvedMessageId`), disurface lewat `src/routes/admin/livechat.subroute.ts`. Dashboard: `useLiveChatActiveThread.ts`, `packages/admin-dashboard/src/utils/quotedMessage.ts` (`resolveQuotedJumpKeys` mencocokkan beberapa kunci id), `LiveChatQuotedPreview.tsx` (`onJump`/`onJumpFailed`), `LiveChatMessagePane.tsx` (`handleJumpToQuoted`), `packages/admin-dashboard/src/pages/staff/StaffChatBubble.tsx` (`onJumpQuoted`).
+- **Scope D1:** Lompat-ke-pesan kutipan hanya aktif di LiveChat admin. Di PWA staf, preview kutipan tetap **non-interaktif** karena `StaffChatThread.tsx` tidak mengoper callback `onJumpQuoted` ke `StaffChatBubble.tsx` (prop opsional, sesuai plan Fase 1.7: non-interaktif bila tidak ada callback).
+
+## 405. [Lokasi/Privasi] Kebijakan D6: koordinat tidak dibulatkan, teks alamat MASIH disensor (2026-12-23, OPEN - kebijakan terpisah)
+
+- **Status:** Sebagian FIXED (koordinat), OPEN (teks alamat).
+- **Keputusan D6:** Koordinat yang dikirim ke staf TIDAK lagi dibulatkan 2 desimal (`src/utils/pii-masker.ts:190-203`, komentar keputusan bisnis) karena bidan butuh pin 100% akurat untuk navigasi; dashboard memformat presisi penuh via `formatCoord` (`packages/admin-dashboard/src/utils/geoUtils.ts:15`). Test: `tests/unit/staff-chat-pii-masker.test.ts`, `tests/unit/location-precision-staff-payload.test.ts`.
+- **Masih disensor:** Teks alamat tetap melalui `maskAddress` (`src/utils/pii-masker.ts:207,458`). Kebijakan privasi alamat (kapan boleh dibuka penuh ke staf/admin) belum diputuskan - OPEN, butuh keputusan produk terpisah.
+- **Catatan:** Ini perubahan kebijakan privasi yang disengaja; ADR 0008 mencatat alasan dan konsekuensinya.
+
+## 406. [Lokasi] EXIF gambar, vCard ADR/GEO, dan plus-code telanjang tidak diekstrak (2026-12-23, OPEN by design)
+
+- **Status:** OPEN by design (keputusan scope, bukan bug).
+- **Detail:** Seam bukti lokasi (`src/domain/location-evidence.ts`) hanya membaca teks: Google Maps URL, `geo:` URI, dan pin koordinat mentah. EXIF foto, vCard `ADR`/`GEO`, dan plus-code telanjang (tanpa URL) TIDAK diekstrak karena formatnya belum terverifikasi terhadap data nyata dan berisiko salah tafsir. Bila dibutuhkan, tambahkan sebagai jenis bukti baru di seam yang sama (bukan parser ad-hoc di call-site).
+
+## 407. [Lokasi] Link shareloc whatsapp.com / s.whatsapp.net belum didukung (2026-12-23, OPEN)
+
+- **Status:** OPEN - menunggu data nyata.
+- **Detail:** Link shareloc berformat `whatsapp.com` / `s.whatsapp.net` belum didukung karena format payload/redirect-nya belum terverifikasi dengan data nyata. Link Google Maps dan `geo:` URI sudah didukung. Jangan menambahkan regex hafalan sebelum ada contoh nyata yang tersimpan sebagai test.
+
+## 408. [Customer/Anak] Data anak tanpa birth_date historis tidak di-backfill (D3) (2026-12-23, OPEN - diterima)
+
+- **Status:** OPEN - keputusan D3: tidak ada backfill massal.
+- **Alasan:** `birth_date` NULL pada data historis bukan bug fatal; umur anak kini satu sumber (`current_age` via `computeCurrentAge` - `src/services/live-chat.serializer.ts`, `packages/admin-dashboard/src/utils/childAge.ts`, `useLiveChatComposerHandler.ts`; test `tests/unit/livechat-children-age.test.ts`), dan `birth_date` diisi bertahap saat form edit/dokumentasi anak dibuka (input `birthDate`).
+- **Jumlah:** brief 2026-12-23 menyebut 57 baris `birth_date` NULL saat plan disusun. Fase 7 tidak bisa memverifikasi ulang angka itu: query DB live (Fase 0) BLOCKED karena `.env` menunjuk localhost:5432 dan Postgres di mesin ini mati. Angka dicatat faktual dari brief, bukan diklaim hasil query ulang.
+
+## 409. [Lokasi] buildAddressKey tetap 5 desimal (~1,1 m) sebagai kunci identitas - bukan navigasi (2026-12-23, keputusan desain)
+
+- **Status:** Keputusan desain (dikunci komentar kode), bukan bug.
+- **Detail:** `buildAddressKey` (`src/domain/customer-address/matching.ts:259-274`) memakai `lat.toFixed(5)`/`lng.toFixed(5)` untuk kunci identitas/dedupe rumah - 5 desimal sengaja toleran terhadap jitter GPS (~1,1 m), berbeda dengan koordinat navigasi/tampilan yang kini presisi penuh (D6). Plus-code 7 desimal tidak material untuk identitas rumah karena dedupe butuh toleransi jitter, bukan presisi maksimal.
+
+## 410. [Lokasi] Outbound pin dari HP staf tidak di-ingest otomatis - hanya refresh manual (2026-12-23, keputusan desain)
+
+- **Status:** Keputusan desain + observabilitas.
+- **Detail:** Pin lokasi yang dikirim staf dari HP (outbound) tidak diproses sebagai bukti lokasi customer; hanya refresh manual/input yang menulis lokasi. Cabang outbound mencatat event `OUTBOUND_LOCATION_NOT_INGESTED` (`src/services/location-ingest.service.ts:125-131`, dipanggil `src/routes/webhook.route.ts`) agar perilaku ini terlihat di log, bukan senyap. Alasan: pin outbound adalah pesan klinik ke customer, bukan bukti lokasi customer.
+
+## 411. [Lokasi] Kebijakan log: error ingest lokasi wajib audit/console.error, bukan logBestEffortError tersuppresi (2026-12-23, kebijakan terkunci)
+
+- **Status:** Kebijakan (dikunci kode + test), bukan open bug.
+- **Aturan:** Kegagalan ingest/persist lokasi adalah jalur kritis -> WAJIB `console.error` + audit trail (bukan `logBestEffortError` yang tersuppresi). Event yang dipakai: `LOCATION_INGEST_RESULT`, `LOCATION_INGEST_THROWN`, `LOCATION_INGEST_INVALID_COORDS`, `LOCATION_CANDIDATE_SAVE_FAILED`, `LOCATION_INGEST_AUDIT_FAILED`, `CUSTOMER_ADDRESS_SYNC_FAILED`, `ADDR_SYNC_RESERVATIONS_FETCH_FAILED`, `GEOCODING_GOOGLE_FAILED_CENTROID_FALLBACK`, `OUTBOUND_LOCATION_NOT_INGESTED`; `geocoding.gazetteer_gate` tetap `logBestEffortError` karena gerbang gazetteer bersifat best-effort (bukan jalur kritis).
+- **Bukti:** `src/services/location-ingest.service.ts:87-131`, `tests/unit/location-ingest-observability.test.ts`, `tests/unit/customer-address-sync-failure.test.ts`, `tests/unit/reservation-address-sync.test.ts`.

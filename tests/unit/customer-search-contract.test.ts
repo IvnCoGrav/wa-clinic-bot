@@ -166,4 +166,43 @@ describe('customer-search contract (ISU-3 / Fase 5)', () => {
     expect(all.toLowerCase()).toContain('sari');
     expect(all.toLowerCase()).toContain('wonokromo');
   });
+
+  it('listCustomersWithLtvAndAdClick fallback memori: sandbox & staf internal tersembunyi, arsip mengikuti includeArchived', async () => {
+    vi.mocked(prisma.$queryRaw).mockRejectedValue(new Error('db down'));
+    vi.mocked(prisma.customer.findMany).mockRejectedValue(new Error('db down'));
+    vi.mocked(prisma.customer.count).mockRejectedValue(new Error('db down'));
+
+    const tenant = 'tenant-mem-fallback';
+    const mem = customerService.getMemoryCustomers();
+    const base = { tenant_id: tenant, status: 'active', created_at: new Date(), updated_at: new Date() };
+    const seeded = [
+      { ...base, id: 'mem-regular', phone: '628111111111', name: 'Pasien Biasa' },
+      { ...base, id: 'mem-sandbox', phone: '628122222222', name: 'Sandbox Test', is_sandbox_test: true },
+      { ...base, id: 'mem-staff', phone: '628133333333', name: 'Staf Internal', is_internal_staff: true },
+      { ...base, id: 'mem-archived', phone: '628144444444', name: 'Pasien Arsip', deleted_at: new Date() },
+    ];
+    for (const c of seeded) mem.set(c.id, c);
+
+    try {
+      const res = await customerService.listCustomersWithLtvAndAdClick(tenant, { page: 1, pageSize: 100 });
+      const ids = res.customers.map((c: any) => c.id);
+      expect(ids).toContain('mem-regular');
+      expect(ids).not.toContain('mem-sandbox');
+      expect(ids).not.toContain('mem-staff');
+      expect(ids).not.toContain('mem-archived');
+
+      const resArchived = await customerService.listCustomersWithLtvAndAdClick(tenant, {
+        page: 1,
+        pageSize: 100,
+        includeArchived: true,
+      });
+      const idsArchived = resArchived.customers.map((c: any) => c.id);
+      expect(idsArchived).toContain('mem-regular');
+      expect(idsArchived).toContain('mem-archived');
+      expect(idsArchived).not.toContain('mem-sandbox');
+      expect(idsArchived).not.toContain('mem-staff');
+    } finally {
+      for (const c of seeded) mem.delete(c.id);
+    }
+  });
 });

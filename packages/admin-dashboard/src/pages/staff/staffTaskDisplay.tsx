@@ -3,7 +3,7 @@
  * detail. Isinya sengaja murni presentasi: badge status alamat, chip koreksi
  * alamat, dan pemetaan kategori treatment ke ikon/warna.
  */
-import { AlertTriangle, Baby, Heart, RefreshCw, Smile, User } from 'lucide-react';
+import { AlertTriangle, Baby, Heart, MapPin, RefreshCw, Smile, User } from 'lucide-react';
 import { getLocationBadgeConfig } from '../../utils/geoUtils';
 
 /**
@@ -51,6 +51,24 @@ export function AddressUpdatedAtChip({ updatedAt }: { updatedAt?: string | null 
     >
       <RefreshCw size={10} />
       {`Alamat diperbarui ${label} lalu`}
+    </span>
+  );
+}
+
+/**
+ * Chip kecil: koordinat navigasi memakai pin GPS profil yang LEBIH BARU dari
+ * kartu booking (dari chat). Teks alamat tetap alamat booking (A-015) — chip ini
+ * menjelaskan mengapa titik peta bisa berbeda dari teks alamat.
+ */
+export function ProfileNewerPinChip({ addressSource }: { addressSource?: string | null }) {
+  if (addressSource !== 'profile_newer_pin') return null;
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-[10px] font-semibold text-info bg-info-soft border border-info-line px-1.5 py-0.5 rounded-md"
+      title="Titik navigasi memakai pin GPS terbaru dari chat; teks alamat & tagihan tetap dari booking."
+    >
+      <MapPin size={10} />
+      Pin GPS terbaru dari chat
     </span>
   );
 }

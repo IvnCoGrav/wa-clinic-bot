@@ -3,7 +3,7 @@ import {
   InvalidTransitionError,
   PrematureCompletionError,
 } from './reservation-status.service';
-import { canTransition, isPrematureCompletion } from '../domain/reservation-status';
+import { canTransition, isPrematureCompletion, isActiveReservation } from '../domain/reservation-status';
 import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { calculateHaversineDistance, Coordinates } from '../utils/haversine';
@@ -29,6 +29,7 @@ export type { StaffTaskChild, SelectableChild } from '../domain/child-display';
 import { getBrandIdentityAsync } from '../config/brand';
 import { addressesMatch, isRegionCompatible } from '../domain/customer-address';
 import { resolveTaskLocationPrecedence } from '../domain/location-adequacy';
+import { resolveTaskNavCoords } from '../domain/task-navigation';
 import {
   STAFF_VERIFIED_LOCATION_LABEL,
   resolveLocationSource,
@@ -638,8 +639,15 @@ export class StaffReservationService {
             originName: clinicName,
             isFirst: true,
           };
-          const lat = addr?.lat ?? c?.lat;
-          const lng = addr?.lng ?? c?.lng;
+          // D5(a): waypoint itinerary memakai resolver koordinat yang sama dengan kartu.
+          const nav = resolveTaskNavCoords({
+            effectiveAddr: buildEffectiveTaskAddress(addr, c),
+            rawCard: addr,
+            customer: c,
+            isActive: isActiveReservation(r),
+          });
+          const lat = nav.lat;
+          const lng = nav.lng;
 
           if (typeof lat !== 'number' || typeof lng !== 'number') {
             // Tanpa koordinat: fallback distance_km, route tak berlanjut (waypoint diabaikan).
@@ -694,27 +702,37 @@ export class StaffReservationService {
       // Dikhususkan untuk Staff Terapis; tugas non-terapis/unassigned tidak dihitung telat.
       const therapistTasks = rows
         .filter((r) => isStaffTherapistRole((r as any).assigned_staff?.role))
-        .map((r) => ({
-          id: r.id,
-          staffId: (r as any).assigned_staff?.id || null,
-          staffBase: (r as any).assigned_staff
-            ? {
-                lat: (r as any).assigned_staff.base_lat,
-                lng: (r as any).assigned_staff.base_lng,
-                address: (r as any).assigned_staff.base_address,
-              }
-            : null,
-          customerLat: (r as any).customer_address?.lat ?? r.customer?.lat ?? null,
-          customerLng: (r as any).customer_address?.lng ?? r.customer?.lng ?? null,
-          address: (r as any).customer_address?.address || null,
-          patientName: r.customer?.name || null,
-          bookingDate: r.booking_date,
-          durationMinutes: (r as any).duration_minutes,
-          status: r.status,
-          arrivedAt: (r as any).arrived_at,
-          hasDeparted: Boolean((r as any).otw_sent_at),
-          hasArrived: Boolean((r as any).arrived_at),
-        }));
+        .map((r) => {
+          const cardAddr = (r as any).customer_address;
+          // D5(a): angka telat di HP bidan & banner admin memakai titik yang sama.
+          const nav = resolveTaskNavCoords({
+            effectiveAddr: buildEffectiveTaskAddress(cardAddr, r.customer),
+            rawCard: cardAddr,
+            customer: r.customer,
+            isActive: isActiveReservation(r),
+          });
+          return {
+            id: r.id,
+            staffId: (r as any).assigned_staff?.id || null,
+            staffBase: (r as any).assigned_staff
+              ? {
+                  lat: (r as any).assigned_staff.base_lat,
+                  lng: (r as any).assigned_staff.base_lng,
+                  address: (r as any).assigned_staff.base_address,
+                }
+              : null,
+            customerLat: nav.lat,
+            customerLng: nav.lng,
+            address: cardAddr?.address || null,
+            patientName: r.customer?.name || null,
+            bookingDate: r.booking_date,
+            durationMinutes: (r as any).duration_minutes,
+            status: r.status,
+            arrivedAt: (r as any).arrived_at,
+            hasDeparted: Boolean((r as any).otw_sent_at),
+            hasArrived: Boolean((r as any).arrived_at),
+          };
+        });
 
       const delayByReservationId = computeItineraryDelays({
         tasks: therapistTasks,
@@ -735,13 +753,20 @@ export class StaffReservationService {
         // koordinat (manual_staff tanpa pin) — bila begitu, label wajib turun
         // dari data customer (gps_pin shareloc), bukan dari alamat kosong.
         const locPrec = resolveTaskLocationPrecedence({ effectiveAddr, customer: cust });
-        const locationSource = locPrec.locationSource;
         const housePhotoUrl = locPrec.housePhotoUrl;
         const isFieldVerified = locPrec.isFieldVerified;
         const needsMoveConfirmation = Boolean((cust?.preferences as any)?.needs_move_confirmation);
-        const ownerAddr = locPrec.coordOwner === 'addr';
-        const lat = ownerAddr ? effectiveAddr?.lat : cust?.lat;
-        const lng = ownerAddr ? effectiveAddr?.lng : cust?.lng;
+        // D5(a): satu resolver navigasi (kartu/itinerary/watchdog) — pin profil
+        // lebih baru hanya menggeser KOORDINAT, teks alamat tetap A-015.
+        const nav = resolveTaskNavCoords({
+          effectiveAddr,
+          rawCard: addr,
+          customer: cust,
+          isActive: isActiveReservation(r),
+        });
+        const locationSource = nav.locationSource;
+        const lat = nav.lat;
+        const lng = nav.lng;
         const addressText = buildAddressText(effectiveAddr || {});
         const { mapsUrl, navigationUrl } = buildMapsUrls(lat, lng, locationSource, addressText);
 
@@ -793,8 +818,8 @@ export class StaffReservationService {
             landmark: (effectiveAddr as any)?.landmark || (cust?.preferences as any)?.landmark || null,
             addressDetail: (effectiveAddr as any)?.address || (cust?.preferences as any)?.address || (cust?.preferences as any)?.full_address || null,
             locationSource,
-            addressSource: (effectiveAddr as any)?.address_source ?? null,
-            addressUpdatedAt: (effectiveAddr as any)?.address_updated_at ?? null,
+            addressSource: nav.addressSource,
+            addressUpdatedAt: nav.addressUpdatedAt,
           },
           children: childrenList,
           pricing,
@@ -976,8 +1001,15 @@ export class StaffReservationService {
             originName: clinicName,
             isFirst: true,
           };
-          const lat = addr?.lat ?? c?.lat;
-          const lng = addr?.lng ?? c?.lng;
+          // D5(a): waypoint itinerary memakai resolver koordinat yang sama dengan kartu.
+          const nav = resolveTaskNavCoords({
+            effectiveAddr: buildEffectiveTaskAddress(addr, c),
+            rawCard: addr,
+            customer: c,
+            isActive: isActiveReservation(r),
+          });
+          const lat = nav.lat;
+          const lng = nav.lng;
 
           if (typeof lat !== 'number' || typeof lng !== 'number') {
             itineraryById.set(r.id, {
@@ -1036,13 +1068,20 @@ export class StaffReservationService {
         // koordinat (manual_staff tanpa pin) — bila begitu, label wajib turun
         // dari data customer (gps_pin shareloc), bukan dari alamat kosong.
         const locPrec = resolveTaskLocationPrecedence({ effectiveAddr, customer: cust });
-        const locationSource = locPrec.locationSource;
         const housePhotoUrl = locPrec.housePhotoUrl;
         const isFieldVerified = locPrec.isFieldVerified;
         const needsMoveConfirmation = Boolean((cust?.preferences as any)?.needs_move_confirmation);
-        const ownerAddr = locPrec.coordOwner === 'addr';
-        const lat = ownerAddr ? effectiveAddr?.lat : cust?.lat;
-        const lng = ownerAddr ? effectiveAddr?.lng : cust?.lng;
+        // D5(a): satu resolver navigasi (kartu/itinerary/watchdog) — pin profil
+        // lebih baru hanya menggeser KOORDINAT, teks alamat tetap A-015.
+        const nav = resolveTaskNavCoords({
+          effectiveAddr,
+          rawCard: addr,
+          customer: cust,
+          isActive: isActiveReservation(r),
+        });
+        const locationSource = nav.locationSource;
+        const lat = nav.lat;
+        const lng = nav.lng;
         const addressText = buildAddressText(effectiveAddr || {});
         const { mapsUrl, navigationUrl } = buildMapsUrls(lat, lng, locationSource, addressText);
 
@@ -1091,8 +1130,8 @@ export class StaffReservationService {
             landmark: (effectiveAddr as any)?.landmark || (cust?.preferences as any)?.landmark || null,
             addressDetail: (effectiveAddr as any)?.address || (cust?.preferences as any)?.address || (cust?.preferences as any)?.full_address || null,
             locationSource,
-            addressSource: (effectiveAddr as any)?.address_source ?? null,
-            addressUpdatedAt: (effectiveAddr as any)?.address_updated_at ?? null,
+            addressSource: nav.addressSource,
+            addressUpdatedAt: nav.addressUpdatedAt,
           },
           children: childrenList,
           pricing,
@@ -1212,13 +1251,21 @@ export class StaffReservationService {
         // koordinat (manual_staff tanpa pin) — bila begitu, label wajib turun
         // dari data customer (gps_pin shareloc), bukan dari alamat kosong.
         const locPrec = resolveTaskLocationPrecedence({ effectiveAddr, customer: cust });
-        const locationSource = locPrec.locationSource;
         const housePhotoUrl = locPrec.housePhotoUrl;
         const isFieldVerified = locPrec.isFieldVerified;
         const needsMoveConfirmation = Boolean((cust?.preferences as any)?.needs_move_confirmation);
-        const ownerAddr = locPrec.coordOwner === 'addr';
-        const lat = ownerAddr ? effectiveAddr?.lat : cust?.lat;
-        const lng = ownerAddr ? effectiveAddr?.lng : cust?.lng;
+        // D5(a): satu resolver navigasi (kartu/itinerary/watchdog) — pin profil
+        // lebih baru hanya menggeser KOORDINAT, teks alamat tetap A-015.
+        const nav = resolveTaskNavCoords({
+          effectiveAddr,
+          rawCard: addr,
+          customer: cust,
+          // Riwayat selesai: pin baru tidak boleh menggeser titik kunjungan yang sudah terjadi.
+          isActive: false,
+        });
+        const locationSource = nav.locationSource;
+        const lat = nav.lat;
+        const lng = nav.lng;
         const addressText = buildAddressText(effectiveAddr || {});
         const { mapsUrl, navigationUrl } = buildMapsUrls(lat, lng, locationSource, addressText);
 
@@ -1264,8 +1311,8 @@ export class StaffReservationService {
             landmark: (effectiveAddr as any)?.landmark || (cust?.preferences as any)?.landmark || null,
             addressDetail: (effectiveAddr as any)?.address || (cust?.preferences as any)?.address || (cust?.preferences as any)?.full_address || null,
             locationSource,
-            addressSource: (effectiveAddr as any)?.address_source ?? null,
-            addressUpdatedAt: (effectiveAddr as any)?.address_updated_at ?? null,
+            addressSource: nav.addressSource,
+            addressUpdatedAt: nav.addressUpdatedAt,
           },
           children: childrenList,
           pricing,

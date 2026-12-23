@@ -57,7 +57,8 @@ export async function syncActiveReservationsForCustomer(params: {
           customer_address: { select: { id: true, ongkir: true } },
         },
       });
-    } catch {
+    } catch (e: any) {
+      console.warn(JSON.stringify({ event: 'ADDR_SYNC_RESERVATIONS_FETCH_FAILED', tenantId, customerId, error: e?.message || String(e), timestamp: new Date().toISOString() }));
       return { synced: 0 };
     }
 

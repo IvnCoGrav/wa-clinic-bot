@@ -28,7 +28,7 @@ import { logBestEffortError } from '../utils/safe-catch';
 export { extractWahaEventMessageId };
 import { safeCompare } from '../utils/auth';
 import { isBypassLabelName } from '../utils/customer-bypass';
-import { locationIngestService, buildPinIncomingMessageFromCanonical } from '../services/location-ingest.service';
+import { locationIngestService, buildPinIncomingMessageFromCanonical, logLocationIngestResult, logLocationIngestThrown, logOutboundLocationNotIngested } from '../services/location-ingest.service';
 import {
   classifyStaleInbound,
   logInboundWithoutReply,
@@ -363,7 +363,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             const isOutboundAudio = outCanonical.type === 'audio' || outCanonical.type === 'voice_note';
             const isOutboundDocument = outCanonical.type === 'document';
             const isOutboundVideo = outCanonical.type === 'video';
-            const isOutboundLocation = outCanonical.type === 'location' || outCanonical.type === 'live_location';
+            if (outCanonical.type === 'location' || outCanonical.type === 'live_location') logOutboundLocationNotIngested(outCanonical.type, phone);
 
             const imageCaption =
               pAny.message?.imageMessage?.caption ||
@@ -1024,11 +1024,9 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             incomingMessage: buildPinIncomingMessageFromCanonical(canonical),
             tenantId: resolvedTenantId,
           });
-          if (gpsResult.status !== 'skipped') {
-            console.log(`[LOCATION INGEST] choke point ${gpsResult.status}: ${gpsResult.reason} (${phone})`);
-          }
+          logLocationIngestResult(gpsResult, phone, 'webhook');
         } catch (ingestErr: any) {
-          console.warn('[LOCATION INGEST] choke point error:', ingestErr?.message || ingestErr);
+          logLocationIngestThrown(ingestErr, phone, 'webhook');
         }
       }
 

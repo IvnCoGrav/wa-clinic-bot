@@ -414,8 +414,8 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
       // di bawah — kontrak tunggal location-ingest.service (idempoten + audit
       // LOCATION_INGEST_FAILED saat kegagalan tulis).
       if (msg.location && !isInternalStaff) {
+        const { locationIngestService, buildPinIncomingMessage, logLocationIngestResult, logLocationIngestThrown } = await import('../services/location-ingest.service');
         try {
-          const { locationIngestService, buildPinIncomingMessage } = await import('../services/location-ingest.service');
           const ingestCustomer =
             existingCustomer ||
             (await customerService.getOrCreateCustomer(msg.fromNumber, msg.contactName, tenantId, {
@@ -433,11 +433,9 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
             }),
             tenantId,
           });
-          if (gpsResult.status !== 'skipped') {
-            console.log(`[LOCATION INGEST] WABA choke point ${gpsResult.status}: ${gpsResult.reason} (${msg.fromNumber})`);
-          }
+          logLocationIngestResult(gpsResult, msg.fromNumber, 'waba_webhook');
         } catch (ingestErr: any) {
-          console.warn('[LOCATION INGEST] WABA choke point error:', ingestErr?.message || ingestErr);
+          logLocationIngestThrown(ingestErr, msg.fromNumber, 'waba_webhook');
         }
       }
 

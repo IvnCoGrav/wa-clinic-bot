@@ -29,7 +29,7 @@ import { formatClinicalAge } from '../../utils/clinicalAge';
 import { needsNavigationPreflight } from '../../utils/geoUtils';
 import { resolveTaskAction } from './taskAction';
 import { StaffTask } from './staffTaskTypes';
-import { AccuracyBadge, AddressUpdatedAtChip, getCategoryIcon } from './staffTaskDisplay';
+import { AccuracyBadge, AddressUpdatedAtChip, ProfileNewerPinChip, getCategoryIcon } from './staffTaskDisplay';
 import {
   chatLockedTitle,
   isChatWindowOpen,
@@ -270,6 +270,7 @@ export const StaffTodayTaskCard: React.FC<StaffTodayTaskCardProps> = ({
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <AccuracyBadge source={task.address.locationSource} />
                 <AddressUpdatedAtChip updatedAt={task.address.addressUpdatedAt} />
+                <ProfileNewerPinChip addressSource={task.address.addressSource} />
               </div>
             {task.address.distanceKm != null && (
               <p className="text-[10px] font-semibold text-accent mt-0.5 flex items-center gap-1">

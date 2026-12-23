@@ -24,6 +24,7 @@ import {
 import { Modal } from '../../components/ui/Modal';
 import { formatCoord } from '../../utils/geoUtils';
 import { StaffTask } from './staffTaskTypes';
+import { ProfileNewerPinChip } from './staffTaskDisplay';
 
 export interface LocationCoords {
   lat: number;
@@ -159,6 +160,7 @@ export const StaffLocationModal: React.FC<StaffLocationModalProps> = ({
               Alamat Tercatat:
             </span>
             <p className="text-xs text-ink font-medium leading-snug">{task.address.fullText}</p>
+            <ProfileNewerPinChip addressSource={task.address.addressSource} />
           </div>
 
           {/* Action Buttons */}
@@ -199,6 +201,7 @@ export const StaffLocationModal: React.FC<StaffLocationModalProps> = ({
               Alamat Tercatat:
             </span>
             <p className="text-xs text-ink font-medium leading-snug">{task.address.fullText}</p>
+            <ProfileNewerPinChip addressSource={task.address.addressSource} />
           </div>
 
           {/* Bagian 1: Koordinat GPS Otomatis */}

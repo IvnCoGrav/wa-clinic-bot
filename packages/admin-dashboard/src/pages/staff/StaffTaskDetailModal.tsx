@@ -25,7 +25,7 @@ import { formatRupiah } from '../../utils/money';
 import { formatPatientName, formatChildAgeText } from '../../utils/staffDisplayFormat';
 import { needsNavigationPreflight } from '../../utils/geoUtils';
 import { StaffTask } from './staffTaskTypes';
-import { AccuracyBadge, AddressUpdatedAtChip, getCategoryIcon } from './staffTaskDisplay';
+import { AccuracyBadge, AddressUpdatedAtChip, ProfileNewerPinChip, getCategoryIcon } from './staffTaskDisplay';
 
 export type DetailImageKind = 'house' | 'proof';
 
@@ -109,6 +109,7 @@ export const StaffTaskDetailModal: React.FC<StaffTaskDetailModalProps> = ({
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               <AccuracyBadge source={task.address.locationSource} />
               <AddressUpdatedAtChip updatedAt={task.address.addressUpdatedAt} />
+              <ProfileNewerPinChip addressSource={task.address.addressSource} />
             </div>
             {task.address.distanceKm != null && (
               <p className="text-[11px] font-semibold text-accent mt-1 flex items-center space-x-1">

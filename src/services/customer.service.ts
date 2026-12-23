@@ -696,9 +696,7 @@ export class CustomerService {
         if (hasLoc && (!preserveExactGps || hasExplicitAddressText)) {
           await this.syncSavedAddressFromLocation(existing, tenantId, writeLoc as any);
         }
-      } catch (syncErr) {
-        console.warn('[CustomerService] syncSavedAddressFromLocation failed (best-effort):', (syncErr as Error)?.message);
-      }
+      } catch (syncErr) { await this.logAddressSyncFailure('updateCustomerLocation', tenantId, customerId, syncErr); }
 
       // Seam kanonis: selaraskan jadwal aktif ke alamat terbaru (anti ghost-address).
       await this.syncActiveReservationsAfterLocationChange(customerId, tenantId);
@@ -845,9 +843,7 @@ export class CustomerService {
             if (hasLoc && (!preserveGps || hasExplicitAddressTextMem)) {
               await this.syncSavedAddressFromLocation(cust, tenantId, writeLoc as any);
             }
-          } catch (syncErr) {
-            console.warn('[CustomerService] sync (mem) failed (best-effort):', (syncErr as Error)?.message);
-          }
+          } catch (syncErr) { await this.logAddressSyncFailure('updateCustomerLocation:memory', tenantId, customerId, syncErr); }
           // Seam kanonis (jalur memori): selaraskan jadwal aktif.
           await this.syncActiveReservationsAfterLocationChange(customerId, tenantId);
           return cust;
@@ -1636,9 +1632,7 @@ export class CustomerService {
             ongkir: currentCustomer.ongkir,
             locationSource: currentCustomer.location_source,
           } as any);
-        } catch (syncErr) {
-          console.warn('[CustomerService] updateCustomer saved-address sync failed (best-effort):', (syncErr as Error)?.message);
-        }
+        } catch (syncErr) { await this.logAddressSyncFailure('updateCustomer', tenantId, customerId, syncErr); }
         // Tanpa throw (keputusan user 2026-10-18): kegagalan relink di-log keras;
         // drift tetap tertutup test unit (S-4) dan event pengganti lokal berikutnya.
         await this.syncActiveReservationsAfterLocationChange(customerId, tenantId);
@@ -1699,9 +1693,7 @@ export class CustomerService {
                 ongkir: cust.ongkir,
                 locationSource: cust.location_source,
               } as any);
-            } catch (syncErr) {
-              console.warn('[CustomerService] updateCustomer (mem) saved-address sync failed (best-effort):', (syncErr as Error)?.message);
-            }
+            } catch (syncErr) { await this.logAddressSyncFailure('updateCustomer:memory', tenantId, customerId, syncErr); }
             await this.syncActiveReservationsAfterLocationChange(customerId, tenantId);
           }
           return cust;
@@ -2242,6 +2234,14 @@ export class CustomerService {
     });
   }
 
+  /** 6F: kegagalan sinkron buku alamat WAJIB terlihat (event + audit best-effort). */
+  private async logAddressSyncFailure(scope: string, tenantId: string, customerId: string, err: unknown): Promise<void> {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(JSON.stringify({ event: 'CUSTOMER_ADDRESS_SYNC_FAILED', scope, error: msg, timestamp: new Date().toISOString() }));
+    const { auditService } = await import('./audit.service').catch(() => ({ auditService: null as any }));
+    await auditService?.logAdminAction({ apiKey: 'SYSTEM', adminIdentity: 'SYSTEM_ADDRESS_SYNC', action: 'CUSTOMER_ADDRESS_SYNC_FAILED', targetId: customerId, payload: { scope, error: msg }, tenantId } as any).catch((e: unknown) => logBestEffortError('customer.address_sync_audit', e));
+  }
+
   /**
    * Mengambil setting MQL untuk tenant
    */
@@ -2717,7 +2717,7 @@ export class CustomerService {
         stats,
       };
     } catch (error) {
-      let list = Array.from(memoryCustomers.values()).filter((c) => c.tenant_id === tenantId);
+      let list = Array.from(memoryCustomers.values()).filter((c) => c.tenant_id === tenantId && !c.is_sandbox_test && !c.is_internal_staff);
       if (!includeArchived) {
         list = list.filter((c) => !c.deleted_at);
       }

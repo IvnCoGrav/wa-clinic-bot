@@ -281,4 +281,29 @@ describe('Adversarial & Regression: syncActiveReservationsForCustomer (seam kano
     expect(res.synced).toBe(0);
     expect(reservationUpdate).not.toHaveBeenCalled();
   });
+
+  it('9. findMany gagal → event ADDR_SYNC_RESERVATIONS_FETCH_FAILED + tetap {synced:0}', async () => {
+    const phone = nextPhone();
+    const { customer } = await makeCustomerWithHouse1(phone);
+    reservationFindMany.mockRejectedValue(new Error('db down'));
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await syncActiveReservationsForCustomer({ tenantId: TENANT, customerId: customer.id });
+
+      expect(res.synced).toBe(0);
+      expect(reservationUpdate).not.toHaveBeenCalled();
+      const line = warnSpy.mock.calls
+        .map((c) => String(c[0]))
+        .find((l) => l.includes('ADDR_SYNC_RESERVATIONS_FETCH_FAILED'));
+      expect(line).toBeTruthy();
+      expect(JSON.parse(line!)).toMatchObject({
+        event: 'ADDR_SYNC_RESERVATIONS_FETCH_FAILED',
+        tenantId: TENANT,
+        customerId: customer.id,
+        error: 'db down',
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

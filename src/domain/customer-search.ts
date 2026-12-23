@@ -1,7 +1,7 @@
 ﻿import { Prisma } from '@prisma/client';
 
 /**
- * customer-search.ts �?" seam kanonis pencarian customer (Database Customer & LiveChat).
+ * customer-search.ts — seam kanonis pencarian customer (Database Customer & LiveChat).
  *
  * Murni (tanpa I/O) untuk builder/predikat; resolvePreferenceMatchedIds adalah
  * helper SQL parameterized (satu seam) agar tidak ada duplikasi query antar service.

@@ -21,7 +21,9 @@ import {
   etaMinutesTo,
   type OriginSource,
 } from '../domain/delay-watchdog';
-import { StaffReservationService } from './staff-reservation.service';
+import { StaffReservationService, buildEffectiveTaskAddress } from './staff-reservation.service';
+import { isActiveReservation } from '../domain/reservation-status';
+import { resolveTaskNavCoords } from '../domain/task-navigation';
 import { getGateway } from '../integrations/whatsapp';
 import { normalizePhoneID } from '../utils/phone-normalizer';
 import { auditService } from './audit.service';
@@ -122,6 +124,11 @@ export class StaffDepartureWatchdogService {
               name: true,
               lat: true,
               lng: true,
+              kelurahan: true,
+              kecamatan: true,
+              kota: true,
+              location_source: true,
+              preferences: true,
             },
           },
           customer_address: {
@@ -130,6 +137,12 @@ export class StaffDepartureWatchdogService {
               lat: true,
               lng: true,
               address: true,
+              kelurahan: true,
+              kecamatan: true,
+              kota: true,
+              location_source: true,
+              last_used_at: true,
+              created_at: true,
             },
           },
         },
@@ -149,27 +162,36 @@ export class StaffDepartureWatchdogService {
 
     // Satu seam domain (sama dengan kartu tugas staf) — anti-divergensi angka.
     const predictions = computeItineraryDelays({
-      tasks: therapistRows.map((r) => ({
-        id: r.id,
-        staffId: r.assigned_staff?.id || null,
-        staffBase: r.assigned_staff
-          ? {
-              lat: r.assigned_staff.base_lat,
-              lng: r.assigned_staff.base_lng,
-              address: r.assigned_staff.base_address,
-            }
-          : null,
-        customerLat: r.customer_address?.lat ?? r.customer?.lat ?? null,
-        customerLng: r.customer_address?.lng ?? r.customer?.lng ?? null,
-        address: r.customer_address?.address || null,
-        patientName: r.customer?.name || null,
-        bookingDate: r.booking_date,
-        durationMinutes: r.duration_minutes,
-        status: r.status,
-        arrivedAt: r.arrived_at,
-        hasDeparted: Boolean(r.otw_sent_at),
-        hasArrived: Boolean(r.arrived_at),
-      })),
+      tasks: therapistRows.map((r) => {
+        // D5(a): resolver navigasi yang sama dengan kartu tugas staf.
+        const nav = resolveTaskNavCoords({
+          effectiveAddr: buildEffectiveTaskAddress(r.customer_address, r.customer),
+          rawCard: r.customer_address,
+          customer: r.customer,
+          isActive: isActiveReservation(r),
+        });
+        return {
+          id: r.id,
+          staffId: r.assigned_staff?.id || null,
+          staffBase: r.assigned_staff
+            ? {
+                lat: r.assigned_staff.base_lat,
+                lng: r.assigned_staff.base_lng,
+                address: r.assigned_staff.base_address,
+              }
+            : null,
+          customerLat: nav.lat,
+          customerLng: nav.lng,
+          address: r.customer_address?.address || null,
+          patientName: r.customer?.name || null,
+          bookingDate: r.booking_date,
+          durationMinutes: r.duration_minutes,
+          status: r.status,
+          arrivedAt: r.arrived_at,
+          hasDeparted: Boolean(r.otw_sent_at),
+          hasArrived: Boolean(r.arrived_at),
+        };
+      }),
       clinicLocation: clinicLoc,
       now,
       toleranceMinutes: watchdogSettings.toleranceMinutes,
@@ -294,8 +316,32 @@ export class StaffDepartureWatchdogService {
       reservation = await prisma.reservation.findUnique({
         where: { id: reservationId },
         include: {
-          customer: { select: { id: true, name: true, lat: true, lng: true } },
-          customer_address: { select: { lat: true, lng: true } },
+          customer: {
+            select: {
+              id: true,
+              name: true,
+              lat: true,
+              lng: true,
+              kelurahan: true,
+              kecamatan: true,
+              kota: true,
+              location_source: true,
+              preferences: true,
+            },
+          },
+          customer_address: {
+            select: {
+              lat: true,
+              lng: true,
+              address: true,
+              kelurahan: true,
+              kecamatan: true,
+              kota: true,
+              location_source: true,
+              last_used_at: true,
+              created_at: true,
+            },
+          },
           assigned_staff: {
             select: {
               id: true,
@@ -404,10 +450,15 @@ export class StaffDepartureWatchdogService {
             address: reservation.assigned_staff.base_address,
           }
         : null;
-      const customerLat =
-        (reservation as any).customer_address?.lat ?? reservation.customer?.lat ?? null;
-      const customerLng =
-        (reservation as any).customer_address?.lng ?? reservation.customer?.lng ?? null;
+      // D5(a): titik ETA/draf pesan memakai resolver navigasi yang sama dengan kartu.
+      const nav = resolveTaskNavCoords({
+        effectiveAddr: buildEffectiveTaskAddress(reservation.customer_address, reservation.customer),
+        rawCard: reservation.customer_address,
+        customer: reservation.customer,
+        isActive: isActiveReservation(reservation),
+      });
+      const customerLat = nav.lat;
+      const customerLng = nav.lng;
       const origin = resolveLegOrigin({
         staffBase,
         clinicLocation,

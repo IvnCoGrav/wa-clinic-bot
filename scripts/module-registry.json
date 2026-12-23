@@ -1346,7 +1346,7 @@
     {
       "id": "customer.search_contract",
       "title": "Kontrak pencarian customer kanonis (DB + LiveChat)",
-      "description": "Seam murni tokenisasi/normalisasi/escape LIKE + builder where Prisma untuk pencarian customer (nama, HP varian, nama anak, pushname, alamat root/pending, kartu customer_addresses, tracking iklan, ID pref alamat JSON) dan predikat in-memory setara. resolvePreferenceMatchedIds adalah helper SQL parameterized (, ESCAPE !) satu seam untuk alamat JSON preferences (D7, tanpa migrasi). Dipakai customer.service dan conversation.service.",
+      "description": "Seam murni tokenisasi/normalisasi/escape LIKE + builder where Prisma untuk pencarian customer (nama, HP varian, nama anak, pushname, alamat root/pending, kartu customer_addresses, tracking iklan, ID pref alamat JSON) dan predikat in-memory setara. resolvePreferenceMatchedIds adalah helper SQL parameterized ($queryRaw, ESCAPE '!') satu seam untuk alamat JSON preferences (D7, tanpa migrasi). Dipakai customer.service dan conversation.service.",
       "canonical": "src/domain/customer-search.ts",
       "exports": [
         "tokenizeCustomerSearch",
@@ -1385,6 +1385,24 @@
         "src/domain/location-evidence.ts"
       ],
       "test": "tests/unit/location-evidence-seam.test.ts"
+    },
+    {
+      "id": "location.task_navigation",
+      "title": "Resolver navigasi tugas tunggal (pin GPS profil lebih baru)",
+      "description": "Satu resolver koordinat navigasi kartu tugas staf, itinerary berantai, dan departure watchdog: pin GPS profil terverifikasi yang lebih baru dari kartu boleh dipakai untuk NAVIGASI (penanda profile_newer_pin) tanpa me-relink alamat booking maupun tagihan (A-015).",
+      "canonical": "src/domain/task-navigation.ts",
+      "exports": [
+        "resolveTaskNavCoords",
+        "TaskNavResolution",
+        "TaskAddressSource"
+      ],
+      "forbiddenDeclarations": [
+        "resolveTaskNavCoords"
+      ],
+      "allowedFiles": [
+        "src/domain/task-navigation.ts"
+      ],
+      "test": "tests/unit/task-nav-pin-precedence.test.ts"
     }
   ]
 }
