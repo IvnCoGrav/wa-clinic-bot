@@ -9,6 +9,9 @@ export interface WhatsAppLocationPayload {
   longitude: number;
   name?: string;
   address?: string;
+  /** Defensif: Meta Cloud API belum mengirim live location. */
+  isLive?: boolean;
+  accuracy?: number;
 }
 
 export interface WhatsAppTextPayload {
@@ -20,7 +23,7 @@ export interface WhatsAppIncomingMessage {
   from: string; // Nomor HP pengirim (format internasional tanpa +, misal: 628123456789)
   chatId?: string; // JID chat WAHA asli (misal phone@c.us / phone@lid) — dipakai utk label lifecycle
   timestamp: string;
-  type: 'text' | 'location' | 'image' | 'interactive' | 'button' | 'reaction' | 'audio' | 'document' | 'video' | 'sticker' | 'contacts' | 'order' | 'system' | 'unsupported' | 'unknown';
+  type: 'text' | 'location' | 'live_location' | 'image' | 'interactive' | 'button' | 'reaction' | 'audio' | 'document' | 'video' | 'sticker' | 'contacts' | 'order' | 'system' | 'unsupported' | 'unknown';
   text?: WhatsAppTextPayload;
   location?: WhatsAppLocationPayload;
   image?: {

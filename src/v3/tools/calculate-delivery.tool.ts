@@ -7,8 +7,9 @@ import { clinicConfig } from '../../config/clinic';
 import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { getCoverageCities, getInsideRegions, getOutsideCities } from '../../config/coverage';
 import { TEMPLATES } from '../../config/persona';
-import { extractGoogleMapsUrls, resolveGoogleMapsUrl } from '../../utils/google-maps-url-resolver';
-import { extractPinCoordinates } from '../../utils/pin-coordinates';
+import { extractLocationEvidence } from '../../domain/location-evidence';
+import { resolveLocationFromEvidence } from '../../services/location-resolver.service';
+import { extractAddressQueryFromUrlString } from '../../utils/google-maps-url-resolver';
 import { isLocationConfirmationAffirmative } from '../state/location-helpers';
 import { resolveZipcode } from '../../utils/gazetteer-zipcode-resolver';
 
@@ -235,6 +236,17 @@ export interface CalculateDeliveryOutput {
     lat?: number;
     lng?: number;
     zipcode?: string;
+  };
+  /**
+   * Internal-only: bukti koordinat presisi dari PESAN customer turn ini (URL Maps/geo/pin teks).
+   * Dipakai tool-pipeline untuk persist ke profil customer; DIHAPUS dari payload LLM (prefix `__internal`).
+   */
+  __internalPinEvidence?: {
+    lat: number;
+    lng: number;
+    kind: 'url_coords' | 'geo_coords' | 'pin_text';
+    rawEvidence: string;
+    isLive?: boolean;
   };
 }
 
@@ -534,13 +546,27 @@ export async function executeCalculateDelivery(input: CalculateDeliveryInput): P
   // dipakai calculateDelivery({lat, lng}, undefined, tenantId) sesuai API riil
   // (preseden: human-background-enrichment.service.ts).
   try {
-    const mapsUrls = extractGoogleMapsUrls(compositeQuery);
-    if (mapsUrls.length > 0) {
-      const resolvedCoords = await resolveGoogleMapsUrl(mapsUrls[0]);
-      if (resolvedCoords.success && resolvedCoords.lat != null && resolvedCoords.lng != null) {
+    const urlEvidence = extractLocationEvidence(compositeQuery).find((e) => e.kind === 'maps_url');
+    if (urlEvidence) {
+      const resolvedCoords = await resolveLocationFromEvidence(urlEvidence, tenantId, { addressTextHint: compositeQuery });
+      // Hanya sumber GPS presisi yang boleh membuka nominal; hasil geocode teks
+      // (`url_text_geocoded`) tetap diperlakukan sebagai perkiraan seperti dulu.
+      const isGpsEvidenceSource =
+        resolvedCoords.source === 'url_coords' ||
+        resolvedCoords.source === 'geo_coords' ||
+        resolvedCoords.source === 'pin_coords';
+      if (resolvedCoords.success && isGpsEvidenceSource && resolvedCoords.lat != null && resolvedCoords.lng != null) {
         const lat = resolvedCoords.lat;
         const lng = resolvedCoords.lng;
-        const reversed = await geocodingService.reverseGeocode(lat, lng, { addressTextHint: compositeQuery }, tenantId).catch(() => null);
+        // reverseGeocode sudah dilakukan seam resolver dengan hint yang sama;
+        // pakai hasilnya agar tidak ada panggilan ganda.
+        const reversed = {
+          kelurahan: resolvedCoords.kelurahan,
+          kecamatan: resolvedCoords.kecamatan,
+          kota: resolvedCoords.kota,
+          formattedAddress: resolvedCoords.formattedAddress,
+          zipcode: resolvedCoords.zipcode,
+        };
         const deliveryResult = await deliveryService.calculateDelivery({ lat, lng }, undefined, tenantId);
         const distanceKm = deliveryResult.distanceKm;
         const ongkirNormal = deliveryResult.normalPrice;
@@ -600,6 +626,14 @@ export async function executeCalculateDelivery(input: CalculateDeliveryInput): P
           isOutOfCoverage,
           suggestedTemplateReply: urlTemplate,
           message: urlMessage,
+          // Bukti pin presisi dari pesan turn ini (6C.1) — internal-only, di-strip
+          // dari payload LLM oleh buildLlmSafeToolPayload (prefix `__internal`).
+          __internalPinEvidence: {
+            lat,
+            lng,
+            kind: resolvedCoords.source === 'geo_coords' ? 'geo_coords' : 'url_coords',
+            rawEvidence: urlEvidence.raw,
+          },
           __internalZipcode: reversed?.zipcode || resolveZipcodeForLocation({
             kelurahan: reversed?.kelurahan,
             kecamatan: reversed?.kecamatan,
@@ -613,11 +647,12 @@ export async function executeCalculateDelivery(input: CalculateDeliveryInput): P
       // membawa teks alamat (?q=...) → gantikan query mentah dengan teks
       // alamatnya agar geocoding teks di bawah memprosesnya transparan.
       // Raw URL Maps DILARANG dilempar ke geocodingService.geocodeText().
-      if (resolvedCoords.addressQuery) {
+      const addressQuery = resolvedCoords.addressQueryUsed || extractAddressQueryFromUrlString(urlEvidence.url || '');
+      if (addressQuery) {
         compositeQuery = streetDetail
-          ? `${resolvedCoords.addressQuery} ${streetDetail}`
-          : resolvedCoords.addressQuery;
-        console.log(JSON.stringify({ event: 'V3_TOOL_DELIVERY_URL_ADDRESS_FALLBACK', tenantId, addressQuery: resolvedCoords.addressQuery, timestamp: new Date().toISOString() }));
+          ? `${addressQuery} ${streetDetail}`
+          : addressQuery;
+        console.log(JSON.stringify({ event: 'V3_TOOL_DELIVERY_URL_ADDRESS_FALLBACK', tenantId, addressQuery, timestamp: new Date().toISOString() }));
       }
     }
   } catch (urlErr: any) {
@@ -634,9 +669,9 @@ export async function executeCalculateDelivery(input: CalculateDeliveryInput): P
   // padahal koordinat sudah di tangan. Cabang ini menghitung jarak/ongkir
   // langsung dari koordinat, cermin cabang URL Maps di atas.
   try {
-    const pinCoords = extractPinCoordinates(locationText);
-    if (pinCoords) {
-      const { lat, lng } = pinCoords;
+    const pinEvidence = extractLocationEvidence(locationText).find((e) => e.kind === 'pin_coords');
+    if (pinEvidence && pinEvidence.lat != null && pinEvidence.lng != null) {
+      const { lat, lng } = { lat: pinEvidence.lat, lng: pinEvidence.lng };
       const [reversed, deliveryResult] = await Promise.all([
         geocodingService.reverseGeocode(lat, lng, { addressTextHint: locationText }, tenantId).catch(() => null),
         deliveryService.calculateDelivery({ lat, lng }, { lat: clinicConfig.lat, lng: clinicConfig.lng }, tenantId),
@@ -671,6 +706,9 @@ export async function executeCalculateDelivery(input: CalculateDeliveryInput): P
         : `Area ${kelurahan} masuk dalam area jangkauan layanan homecare Bidan kami (${distanceKm} km).`;
       const pinMessage = pinRecap ? `${pinMessageBase}\n\n${pinRecap.block}` : pinMessageBase;
       console.log(JSON.stringify({ event: 'V3_TOOL_DELIVERY_PIN_RESOLVED', tenantId, lat, lng, distanceKm, timestamp: new Date().toISOString() }));
+      // Penanda mesin (bukan pola kalimat): normalizer menulis prefix kanonis
+      // `[LIVE_LOCATION: ...]` untuk live location. Dipakai sebagai flag provenance.
+      const isLivePin = /\[live_location\b/i.test(locationText);
       const pinOutput: CalculateDeliveryOutput = {
         success: true,
         isPrecise: true,
@@ -684,6 +722,14 @@ export async function executeCalculateDelivery(input: CalculateDeliveryInput): P
         isOutOfCoverage,
         suggestedTemplateReply: pinTemplateWithRecap,
         message: pinMessage,
+        // Bukti pin presisi dari pesan turn ini (6C.1) — internal-only.
+        __internalPinEvidence: {
+          lat,
+          lng,
+          kind: 'pin_text',
+          rawEvidence: pinEvidence.raw,
+          ...(isLivePin ? { isLive: true } : {}),
+        },
         __internalZipcode: reversed?.zipcode || resolveZipcodeForLocation({
           kelurahan: reversed?.kelurahan,
           kecamatan: reversed?.kecamatan,

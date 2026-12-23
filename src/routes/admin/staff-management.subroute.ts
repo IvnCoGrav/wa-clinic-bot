@@ -289,6 +289,7 @@ export async function staffManagementAdminRoutes(fastify: FastifyInstance) {
           const { customerService } = await import('../../services/customer.service');
           customerService.invalidateStaffPhoneCache(tenantId);
           if (phone !== undefined || active !== undefined) {
+            // [AG][S-3] Fail-closed: sinkronisasi flag staf adalah aksi mutasi; DB error harus terlihat, bukan diasumsikan aman.
             const stillActiveOldPhone = await customerService.isStaffPhoneInTenant(existing.phone, tenantId);
             if (!stillActiveOldPhone) {
               await customerService.syncInternalStaffCustomerFlag(existing.phone, false, tenantId);
@@ -352,6 +353,7 @@ export async function staffManagementAdminRoutes(fastify: FastifyInstance) {
         try {
           const { customerService } = await import('../../services/customer.service');
           customerService.invalidateStaffPhoneCache(tenantId);
+          // [AG][S-3] Fail-closed: sinkronisasi flag staf adalah aksi mutasi; DB error harus terlihat, bukan diasumsikan aman.
           const stillActive = await customerService.isStaffPhoneInTenant(existing.phone, tenantId);
           if (!stillActive) {
             await customerService.syncInternalStaffCustomerFlag(existing.phone, false, tenantId);

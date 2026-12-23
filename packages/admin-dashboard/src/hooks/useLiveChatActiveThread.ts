@@ -218,10 +218,11 @@ export function useLiveChatActiveThread({
 
         loadedThreadConvIdRef.current = conversationId;
         if (effectiveFocus) {
+          const resolvedFocus = (res as any)?.focusResolvedMessageId || effectiveFocus;
           pendingFocusMessageIdRef.current = null;
-          setHighlightedMsgId(effectiveFocus);
-          setTimeout(() => scrollToMessage(effectiveFocus, true), 80);
-          setTimeout(() => scrollToMessage(effectiveFocus, true), 350);
+          setHighlightedMsgId(resolvedFocus);
+          setTimeout(() => scrollToMessage(resolvedFocus, true), 80);
+          setTimeout(() => scrollToMessage(resolvedFocus, true), 350);
         }
       }
     } catch (err: any) {

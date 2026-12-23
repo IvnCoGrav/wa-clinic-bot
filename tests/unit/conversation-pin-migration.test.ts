@@ -46,6 +46,26 @@ const pinStateChangedMigration = fs.existsSync(pinStateChangedMigrationPath)
   ? fs.readFileSync(pinStateChangedMigrationPath, 'utf8')
   : '';
 
+// Diperbarui Fase 2 loyalty auto-apply (2026-12-22): migrasi integritas ledger terbaru.
+const LOYALTY_INTEGRITY_MIGRATION_DIR_NAME = '20261222120000_loyalty_auto_apply_integrity';
+// Diperbarui Fase 3 (2026-12-22): migrasi birth_date_source anak.
+const CHILD_BIRTH_DATE_SOURCE_MIGRATION_DIR_NAME = '20261222121000_child_birth_date_source';
+const childBirthDateSourceMigrationPath = path.join(root, 'prisma/migrations', CHILD_BIRTH_DATE_SOURCE_MIGRATION_DIR_NAME, 'migration.sql');
+const childBirthDateSourceMigration = fs.existsSync(childBirthDateSourceMigrationPath)
+  ? fs.readFileSync(childBirthDateSourceMigrationPath, 'utf8')
+  : '';
+const loyaltyIntegrityMigrationPath = path.join(root, 'prisma/migrations', LOYALTY_INTEGRITY_MIGRATION_DIR_NAME, 'migration.sql');
+const loyaltyIntegrityMigration = fs.existsSync(loyaltyIntegrityMigrationPath)
+  ? fs.readFileSync(loyaltyIntegrityMigrationPath, 'utf8')
+  : '';
+
+// Diperbarui Fase 6 (2026-12-23): partial unique index slot loyalty (anti race klaim ganda).
+const NEW_LATEST_MIGRATION_DIR_NAME = '20261223120000_loyalty_slot_unique_index';
+const loyaltySlotMigrationPath = path.join(root, 'prisma/migrations', NEW_LATEST_MIGRATION_DIR_NAME, 'migration.sql');
+const loyaltySlotMigration = fs.existsSync(loyaltySlotMigrationPath)
+  ? fs.readFileSync(loyaltySlotMigrationPath, 'utf8')
+  : '';
+
 const PIN_SYNC_MIGRATION_DIR_NAME = '20261214110000_add_tenant_sync_pin_whatsapp';
 const pinSyncMigrationPath = path.join(root, 'prisma/migrations', PIN_SYNC_MIGRATION_DIR_NAME, 'migration.sql');
 const pinSyncMigration = fs.existsSync(pinSyncMigrationPath)
@@ -95,13 +115,13 @@ describe('Migrasi kolom pin percakapan (P0)', () => {
 
     expect(
       last,
-      `Migrasi baru "${last}" ditemukan. Perbarui LATEST_MIGRATION_DIR_NAME di test ini ` +
+      `Migrasi baru "${last}" ditemukan. Perbarui konstanta migrasi terbaru di test ini ` +
         `dan tambahkan assertion DDL-nya — jangan hanya menghapus assertion.`
-    ).toBe(LATEST_MIGRATION_DIR_NAME);
+    ).toBe(NEW_LATEST_MIGRATION_DIR_NAME);
 
     // Migrasi pin kolom percakapan tetap ada dan mendahului migrasi terbaru.
     expect(dirs).toContain(MIGRATION_DIR_NAME);
-    expect(MIGRATION_DIR_NAME < LATEST_MIGRATION_DIR_NAME).toBe(true);
+    expect(MIGRATION_DIR_NAME < NEW_LATEST_MIGRATION_DIR_NAME).toBe(true);
   });
 });
 
@@ -139,6 +159,39 @@ describe('Migrasi kontrol outage follow-up (#388, Phase 2)', () => {
   });
 });
 
+describe('Migrasi integritas loyalty auto-apply (Fase 2, 2026-12-22)', () => {
+  it('menambah kolom pre_loyalty_discount_amount + counts_for_loyalty secara aditif', () => {
+    expect(loyaltyIntegrityMigration, `migrasi belum ada: ${LOYALTY_INTEGRITY_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(loyaltyIntegrityMigration).toMatch(
+      /ALTER TABLE reservations ADD COLUMN IF NOT EXISTS pre_loyalty_discount_amount INTEGER/i
+    );
+    expect(loyaltyIntegrityMigration).toMatch(
+      /ALTER TABLE reservations ADD COLUMN IF NOT EXISTS counts_for_loyalty BOOLEAN NOT NULL DEFAULT true/i
+    );
+  });
+
+  it('schema.prisma mendeklarasikan kedua kolom pada model Reservation', () => {
+    const reservationModel = schema.match(/model Reservation \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(reservationModel).toMatch(/\bpre_loyalty_discount_amount\s+Int\?/);
+    expect(reservationModel).toMatch(/\bcounts_for_loyalty\s+Boolean\s+@default\(true\)/);
+  });
+});
+
+describe('Migrasi birth_date_source anak (Fase 3, 2026-12-22)', () => {
+  it('menambah kolom birth_date_source TEXT secara idempoten (tanpa backfill)', () => {
+    expect(childBirthDateSourceMigration, `migrasi belum ada: ${CHILD_BIRTH_DATE_SOURCE_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(childBirthDateSourceMigration).toMatch(
+      /ALTER TABLE "children" ADD COLUMN IF NOT EXISTS "birth_date_source" TEXT/i
+    );
+    expect(childBirthDateSourceMigration).not.toMatch(/UPDATE\s+"?children/i);
+  });
+
+  it('schema.prisma mendeklarasikan birth_date_source pada model Child', () => {
+    const childModel = schema.match(/model Child \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(childModel).toMatch(/\bbirth_date_source\s+String\?/);
+  });
+});
+
 describe('Migrasi pin_state_changed_at percakapan (pin-reverse-sync Fase 1)', () => {
   it('menambah kolom pin_state_changed_at secara idempoten dan terdaftar di schema', () => {
     expect(pinStateChangedMigration, `migrasi belum ada: ${LATEST_MIGRATION_DIR_NAME}`).not.toBe('');
@@ -146,5 +199,14 @@ describe('Migrasi pin_state_changed_at percakapan (pin-reverse-sync Fase 1)', ()
       /ALTER TABLE "conversations" ADD COLUMN IF NOT EXISTS "pin_state_changed_at" TIMESTAMP\(3\)/i
     );
     expect(conversationModel).toMatch(/\bpin_state_changed_at\s+DateTime\?/);
+  });
+});
+
+describe('Migrasi partial unique index slot loyalty (Fase 6, 2026-12-23)', () => {
+  it('membuat partial unique index slot aktif (PENDING/CONFIRMED, reservation_id NOT NULL) secara idempoten', () => {
+    expect(loyaltySlotMigration, `migrasi belum ada: ${NEW_LATEST_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(loyaltySlotMigration).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS\s+"?loyalty_redemptions_active_slot_uidx"?/i);
+    expect(loyaltySlotMigration).toMatch(/ON\s+"?loyalty_redemptions"?\s*\(\s*"?tenant_id"?\s*,\s*"?customer_id"?\s*,\s*"?cycle_number"?\s*,\s*"?treatment_number"?\s*\)/i);
+    expect(loyaltySlotMigration).toMatch(/WHERE\s+"?status"?\s+IN\s*\(\s*'PENDING'\s*,\s*'CONFIRMED'\s*\)\s+AND\s+"?reservation_id"?\s+IS\s+NOT\s+NULL/i);
   });
 });

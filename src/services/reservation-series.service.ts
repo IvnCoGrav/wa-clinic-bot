@@ -445,9 +445,11 @@ class ReservationSeriesService {
             where: { customer_id: customerId, name: { equals: nm, mode: 'insensitive' } },
           });
           if (existingChild) {
-            const updateData: any = { raw_age_text: b.ageText || existingChild.raw_age_text, last_reservation_id: lastResId };
-            if (newBirthDate) {
+            const updateData: any = { raw_age_text: b.ageText || existingChild.raw_age_text, reservation_id: lastResId, last_reservation_id: lastResId };
+            // [AG] Fase 3: birth_date 'confirmed' (admin) tidak ditimpa estimasi teks usia.
+            if (newBirthDate && existingChild.birth_date_source !== 'confirmed') {
               updateData.birth_date = newBirthDate;
+              updateData.birth_date_source = 'estimated';
               updateData.age_months_at_registration = monthsBetween(newBirthDate, new Date());
             }
             await prisma.child.update({ where: { id: existingChild.id }, data: updateData });
@@ -458,10 +460,14 @@ class ReservationSeriesService {
                 customer_id: customerId,
                 name: nm,
                 name_norm: nm.trim().toLowerCase(),
+                // [ISU-1B] Pointer awal = sesi pertama seri ini (paralel first_reservation_id);
+                // update berikutnya memindahkan pointer ke reservasi terbaru.
+                reservation_id: firstResId,
                 first_reservation_id: firstResId,
                 last_reservation_id: lastResId,
                 raw_age_text: b.ageText || '',
                 birth_date: newBirthDate,
+                birth_date_source: newBirthDate ? 'estimated' : null,
                 age_months_at_registration: newBirthDate ? monthsBetween(newBirthDate, new Date()) : null,
               },
             });
@@ -483,6 +489,18 @@ class ReservationSeriesService {
     // bypass lifecycle → follow-up H-1/H+1 & notifikasi penugasan staf hilang
     // senyap). Best-effort: kegagalan satu sesi tidak menggagalkan series.
     for (const r of result.reservations) {
+      // [AG] Fase 2: loyalty otomatis per sesi (manual = discount_amount sesi).
+      try {
+        const { loyaltyService } = await import('./loyalty.service');
+        await loyaltyService.applyAutoLoyaltyForReservation({
+          tenantId,
+          reservationId: r.id,
+          manualDiscountAmount: discountAmount ? Math.round(discountAmount / totalSessions) : undefined,
+          trigger: 'series_create',
+        });
+      } catch (autoErr: any) {
+        logBestEffortError('reservation_series.loyalty_auto_apply', autoErr, { reservationId: r.id, tenantId });
+      }
       try {
         const { reservationLifecycleService } = await import('./reservation-lifecycle.service');
         // Kontrak lifecycle memakai BabyDetail { name, age }. Series menerima
@@ -645,14 +663,57 @@ class ReservationSeriesService {
     }
 
     // Sinkronkan jadwal ulang ke follow-up (reminder) dan Google Calendar.
-    if (data.bookingDate !== undefined && updated.booking_date) {
+    // [AG] Fase 2: onReservationRescheduled kini juga merekonsiliasi loyalty
+    // otomatis (trigger 'reschedule') di satu titik kanonis follow-up-lifecycle.
+    const didReschedule = data.bookingDate !== undefined && !!updated.booking_date;
+    const willComplete = data.status === 'completed';
+    if (didReschedule) {
       try {
         const { followUpService } = await import('./follow-up.service');
         const { googleCalendarService } = await import('./google-calendar.service');
-        await followUpService.onReservationRescheduled(updated.id, updated.booking_date, tenantId);
+        // [Fase 7][D] Bila reschedule+completed bersamaan, skip loyalty di reschedule;
+        // onReservationCompleted di bawah jadi satu jalur kanonis (recompute+confirm).
+        await followUpService.onReservationRescheduled(updated.id, updated.booking_date as Date, tenantId, { skipLoyalty: willComplete });
         await (googleCalendarService as any).updateEvent?.(updated)?.catch?.((_scErr2: unknown) => logBestEffortError('reservation_series.google_calendar', _scErr2));
       } catch (e: any) {
         console.warn('[RESERVATION SERIES] error rescheduling follow-up/gcal on updateSession:', e?.message);
+      }
+    }
+
+    // [AG] Fase 2: transisi status sesi memicu seam loyalty yang sama.
+    if (data.status === 'completed') {
+      try {
+        const { reservationLifecycleService } = await import('./reservation-lifecycle.service');
+        await reservationLifecycleService.onReservationCompleted({
+          customerId: updated.customer_id,
+          reservationId: updated.id,
+          bookingDate: updated.booking_date ?? null,
+          treatmentCategory: updated.treatment_category,
+          tenantId,
+        });
+      } catch (e: any) {
+        logBestEffortError('reservation_series.loyalty_completed', e, { reservationId: updated.id, tenantId });
+      }
+    } else if (data.status === 'cancelled') {
+      try {
+        const { followUpService } = await import('./follow-up.service');
+        await followUpService.onReservationCancelled(updated.id, tenantId);
+      } catch (e: any) {
+        logBestEffortError('reservation_series.loyalty_cancelled', e, { reservationId: updated.id, tenantId });
+      }
+    } else if ((data.status === 'confirmed' || data.status === 'pending') && !didReschedule) {
+      // [Fase 6][S-6] Jika reschedule sudah terjadi, onReservationRescheduled sudah
+      // merekonsiliasi loyalty; hindari double applyAuto.
+      try {
+        const { loyaltyService } = await import('./loyalty.service');
+        await loyaltyService.applyAutoLoyaltyForReservation({
+          tenantId,
+          reservationId: updated.id,
+          recomputePending: true,
+          trigger: 'update',
+        });
+      } catch (e: any) {
+        logBestEffortError('reservation_series.loyalty_auto_apply', e, { reservationId: updated.id, tenantId });
       }
     }
 
@@ -686,11 +747,40 @@ class ReservationSeriesService {
       }
     });
 
+    // [AG][S-6] Void klaim PENDING (bukan CONFIRMED) agar voucher tidak terkunci saat pause.
+    // Klaim akan dibuat ulang saat resume via applyAuto.
+    for (const r of pendingReservations) {
+      try {
+        const { loyaltyService } = await import('./loyalty.service');
+        await loyaltyService.voidLoyaltyForReservation(tenantId, r.id, 'series_paused', ['PENDING']);
+        // [Fase 6][K-2] Legacy = pct ada DAN tidak ada ledger sama sekali. Reservasi Fase-2
+        // (termasuk tanpa manual, pre_loyalty null) punya ledger -> BUKAN legacy, metadata dibersihkan
+        // agar resume bisa klaim ulang bersih. Legacy asli (tanpa ledger) tidak disentuh.
+        const hasLedger = await loyaltyService.hasAnyLoyaltyLedger(tenantId, r.id);
+        const isLegacy = r.loyalty_discount_pct != null && !hasLedger;
+        if (!isLegacy && (r.loyalty_discount_pct != null || (r as any).pre_loyalty_discount_amount != null)) {
+          const manualBase = (r as any).pre_loyalty_discount_amount;
+          const capped = manualBase != null ? Math.max(0, Math.round(Number(manualBase))) : null;
+          await prisma.reservation.update({
+            where: { id: r.id },
+            data: {
+              discount_amount: capped,
+              loyalty_discount_pct: null,
+              loyalty_redemption_type: null,
+              pre_loyalty_discount_amount: null,
+            },
+          }).catch((_e) => logBestEffortError('reservation_series.pause_loyalty_clear', _e, { reservationId: r.id }));
+        }
+      } catch (e: any) {
+        logBestEffortError('reservation_series.pause_loyalty_void', e, { reservationId: r.id, tenantId });
+      }
+    }
+
     return { pausedCount: pendingReservations.length };
   }
 
   /**
-   * Resume a paused series (set remaining sessions back to pending).
+   * Resume a paused series (set remaining sessions back to confirmed).
    */
   async resumeSeries(seriesId: string, tenantId: string = DEFAULT_TENANT_ID) {
     const series = await prisma.reservationSeries.findFirst({
@@ -713,6 +803,21 @@ class ReservationSeriesService {
         });
       }
     });
+
+    // [AG][S-6] Rekonsiliasi loyalty setelah resume (klaim PENDING yang di-void saat pause dibuat ulang).
+    for (const r of pausedReservations) {
+      try {
+        const { loyaltyService } = await import('./loyalty.service');
+        await loyaltyService.applyAutoLoyaltyForReservation({
+          tenantId,
+          reservationId: r.id,
+          recomputePending: true,
+          trigger: 'series_resume',
+        });
+      } catch (e: any) {
+        logBestEffortError('reservation_series.resume_loyalty_apply', e, { reservationId: r.id, tenantId });
+      }
+    }
 
     return { resumedCount: pausedReservations.length };
   }

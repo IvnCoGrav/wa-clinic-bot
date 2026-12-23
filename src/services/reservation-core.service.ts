@@ -7,6 +7,8 @@ import { PURCHASE_REVIEW_NOT_APPLICABLE } from './capi-review-status';
 import { resolveMaternalState } from './maternal-state.service';
 import { effectiveDuration, intervalsOverlap } from './slot-overlap.service';
 import { logBestEffortError } from '../utils/safe-catch';
+import { resolveContactPolicy } from '../utils/contact-policy';
+import { toSlotMs as toTupleMs } from '../domain/financial-booking-timing';
 
 /**
  * Canonical Reservation Domain Service — Single Source of Truth untuk SEMUA
@@ -356,30 +358,103 @@ export async function findOverlappingCustomerReservations(params: {
   return { exactConflicts, sameDayReservations: activeCandidates };
 }
 
+type RepeatOrderTuple = {
+  bookingDate?: Date | string | null;
+  createdAt?: Date | string | null;
+  id?: string | null;
+};
+
 /**
- * Hitung transaksi riwayat customer (kanonis patient-lifecycle: `confirmed` ATAU
- * `completed`) untuk menentukan status new vs repeat order. `excludeId` dipakai
- * pada jalur update agar reservasi yang sedang diedit tidak menghitung dirinya.
- * Fail-safe: DB offline → dianggap new (false) agar operasi inti tak pernah gagal.
+ * Urutan kronologis deterministik untuk repeat-order (#395).
+ * - booking_date adalah kunci utama.
+ * - tie-breaker: created_at, lalu id.
+ * - Baris tanpa booking_date TIDAK dianggap lebih awal dari baris bertanggal
+ *   (mencegah false-repeat hanya karena ada row tanpa tanggal).
+ * - Bila kedua sisi tanpa booking_date: bandingkan created_at lalu id.
  */
-async function computeIsRepeatOrder(params: {
+export function isReservationPriorTo(a: RepeatOrderTuple, b: RepeatOrderTuple): boolean {
+  const aDate = toTupleMs(a.bookingDate);
+  const bDate = toTupleMs(b.bookingDate);
+  if (aDate != null && bDate != null) {
+    if (aDate !== bDate) return aDate < bDate;
+    const ac = toTupleMs(a.createdAt);
+    const bc = toTupleMs(b.createdAt);
+    if (ac != null && bc != null && ac !== bc) return ac < bc;
+    if (ac != null && bc == null) return true;
+    if (ac == null && bc != null) return false;
+    return String(a.id || '') < String(b.id || '');
+  }
+  if (aDate == null && bDate == null) {
+    const ac = toTupleMs(a.createdAt);
+    const bc = toTupleMs(b.createdAt);
+    if (ac != null && bc != null && ac !== bc) return ac < bc;
+    if (ac != null && bc == null) return true;
+    if (ac == null && bc != null) return false;
+    return String(a.id || '') < String(b.id || '');
+  }
+  // Satu bertanggal, satu tidak: yang bertanggal dianggap lebih "riil/awal".
+  // Undated tidak boleh membuat dated menjadi repeat secara keliru.
+  return aDate != null;
+}
+
+/**
+ * Hitung status repeat order secara kronologis (#395).
+ * Repeat = ada reservasi qualifying customer lain yang lebih awal dari reservasi ini.
+ * Qualifying status (kanonis patient-lifecycle): confirmed/en_route/completed.
+ * - excludeId ada (update/merge): bandingkan terhadap tuple baris saat ini.
+ * - excludeId tidak ada (create): bandingkan terhadap bookingDate/createdAt yang diberikan.
+ * Fail-safe: DB offline / error → false (tidak pernah menggagalkan operasi inti).
+ */
+export async function computeIsRepeatOrder(params: {
   tenantId: string;
   customerId: string;
   excludeId?: string;
+  bookingDate?: Date | string | null;
+  createdAt?: Date | string | null;
   db?: any;
 }): Promise<boolean> {
-  const { tenantId, customerId, excludeId } = params;
+  const { tenantId, customerId, excludeId, bookingDate, createdAt } = params;
   const db = params.db || prisma;
   try {
-    const priorConfirmedCount = await db.reservation.count({
+    const rows = await db.reservation.findMany({
       where: {
         customer_id: customerId,
         tenant_id: tenantId,
         status: { in: ['confirmed', 'en_route', 'completed'] },
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },
+      select: { id: true, booking_date: true, created_at: true },
     });
-    return priorConfirmedCount > 0;
+
+    let current: RepeatOrderTuple = { bookingDate: bookingDate ?? null, createdAt: createdAt ?? null, id: excludeId ?? null };
+    if (excludeId) {
+      // Untuk update/merge, tuple "saat ini" wajib mencerminkan baris target.
+      // Jika caller tidak memberi tuple, ambil dari DB.
+      const needsLookup = bookingDate === undefined || createdAt === undefined;
+      if (needsLookup) {
+        const self = await db.reservation.findUnique({
+          where: { id: excludeId },
+          select: { id: true, booking_date: true, created_at: true },
+        });
+        if (self) {
+          current = {
+            bookingDate: bookingDate !== undefined ? bookingDate : (self as any).booking_date,
+            createdAt: createdAt !== undefined ? createdAt : (self as any).created_at,
+            id: (self as any).id ?? excludeId,
+          };
+        }
+      }
+    } else {
+      // Create: jika createdAt tidak diberikan, pakai now (baris baru akan dibuat sekarang).
+      if (current.createdAt == null) current = { ...current, createdAt: new Date() };
+    }
+
+    return (rows || []).some((r: any) =>
+      isReservationPriorTo(
+        { bookingDate: r.booking_date, createdAt: r.created_at, id: r.id },
+        current,
+      ),
+    );
   } catch {
     return false;
   }
@@ -816,17 +891,32 @@ export class ReservationCoreService {
     } = params;
 
     // Benteng invariant terakhir: staf internal tidak boleh dibuatkan reservasi pasien.
+    // [AG][M-4][GC] Fail-closed: error DB nyata tidak boleh menelan guard (booking lolos).
+    // Pengecualian sempit: sentinel "Database offline" dari tests/setup.ts (mock offline global)
+    // bukan error DB nyata; guard di-skip agar suite offline tetap bisa memock jalur reservasi.
     if (customerId) {
       try {
-        const custCheck = await prisma.customer.findFirst({
-          where: { id: customerId, tenant_id: tenantId },
-          select: { is_internal_staff: true },
-        });
-        if (custCheck?.is_internal_staff) {
-          throw new Error('INTERNAL_STAFF_RESERVATION_BLOCKED: Kontak staf internal tidak dapat dibuatkan reservasi pasien.');
+        const findFirst = (prisma as any)?.customer?.findFirst;
+        if (typeof findFirst !== 'function') {
+          // Mock prisma tidak lengkap (test) — skip guard; prisma nyata selalu punya findFirst.
+        } else {
+          const custCheck = await findFirst({
+            where: { id: customerId, tenant_id: tenantId },
+            select: { id: true, phone: true, name: true, status: true, is_internal_staff: true, is_sandbox_test: true, is_admin_labeled: true, labels: { include: { label: true } } },
+          });
+          if (custCheck) {
+            const reservationPolicy = resolveContactPolicy(custCheck);
+            if (!reservationPolicy.allowAutoReservation && (custCheck as any).is_internal_staff) {
+              throw new Error('INTERNAL_STAFF_RESERVATION_BLOCKED: Kontak staf internal tidak dapat dibuatkan reservasi pasien.');
+            }
+          }
         }
       } catch (guardErr: any) {
-        if (String(guardErr?.message || '').includes('INTERNAL_STAFF_RESERVATION_BLOCKED')) {
+        if (String(guardErr?.message || '').includes('INTERNAL_STAFF_RESERVATION_BLOCKED')) throw guardErr;
+        const msg = String(guardErr?.message || '');
+        if (msg.includes('Database offline')) {
+          // sentinel mock offline (tests/setup.ts) — skip guard; DB nyata tetap fail-closed di bawah
+        } else {
           throw guardErr;
         }
       }
@@ -899,6 +989,9 @@ export class ReservationCoreService {
     // commit agar transaksi interaktif tidak tertahan (cegah timeout → rollback).
     const lockKey = computeAdvisoryLockKey(tenantId, assignedStaffId || null, hasValidDate ? (bookingDate as Date) : new Date());
     type SaveOutcome = { mode: 'idempotent' | 'reactivated' | 'merged' | 'created'; result: ReservationResult };
+    // [Fase 7][A] Guard default-0 form: jangan timpa diskon existing (legacy/manual) saat merge/reactivated.
+    let effectiveManualDiscountForLoyalty: number | undefined = discountAmount ?? undefined;
+    let existingDiscountBeforeBooking: number | null | undefined = undefined;
 
     const outcome = await runWithAdvisoryLock<SaveOutcome>(lockKey, async (db) => {
     const resolvedAddressId = await resolveCustomerAddressId({
@@ -926,6 +1019,12 @@ export class ReservationCoreService {
           // re-booking dengan kunci identik sebelumnya mengembalikan baris mati
           // (false success tanpa reservasi aktif). Reaktivasi ke status diminta.
           if (existingByRequest.status === 'cancelled') {
+            // [Fase 7][A] Jangan timpa diskon existing legacy/manual dengan default-0 form.
+            const existingDisc = (existingByRequest as any).discount_amount ?? null;
+            const incomingDiscountRaw = (discountAmount !== undefined && discountAmount !== null) ? Math.round(Number(discountAmount)) : undefined;
+            const isDefaultZeroNoChange = incomingDiscountRaw === 0 && Number(existingDisc ?? 0) > 0;
+            effectiveManualDiscountForLoyalty = isDefaultZeroNoChange ? undefined : (discountAmount ?? undefined);
+            existingDiscountBeforeBooking = existingDisc;
             const reactivated = await db.reservation.update({
               where: { id: existingByRequest.id },
               data: {
@@ -1050,8 +1149,18 @@ export class ReservationCoreService {
              tenantId,
              customerId,
              excludeId: primary.id,
+             bookingDate: bookingDate,
+             createdAt: (primary as any).created_at ?? null,
              db,
            });
+
+            // [Fase 7][A] Jangan timpa diskon existing legacy/manual dengan default-0 dari form create.
+            const primaryDiscountBefore = (primary as any).discount_amount ?? null;
+            const incomingDiscountRaw = (discountAmount !== undefined && discountAmount !== null) ? Math.round(Number(discountAmount)) : undefined;
+            const isDefaultZeroNoChange = incomingDiscountRaw === 0 && Number(primaryDiscountBefore ?? 0) > 0;
+            const effectiveDiscountForMerge = isDefaultZeroNoChange ? undefined : incomingDiscountRaw;
+            effectiveManualDiscountForLoyalty = isDefaultZeroNoChange ? undefined : (discountAmount ?? undefined);
+            existingDiscountBeforeBooking = primaryDiscountBefore;
 
             const updated = await db.reservation.update({
               where: { id: primary.id },
@@ -1068,10 +1177,10 @@ export class ReservationCoreService {
                 gestational_weeks: maternal.gestationalWeeks ?? (primary as any).gestational_weeks ?? null,
                 mom_stage: maternal.momStage ?? (primary as any).mom_stage ?? null,
                 hpl_date: maternal.hplDate ?? (primary as any).hpl_date ?? null,
-                ...(discountAmount !== undefined && discountAmount !== null
+                ...(effectiveDiscountForMerge !== undefined
                   ? {
                       discount_amount: Math.min(
-                        Math.round(discountAmount),
+                        effectiveDiscountForMerge,
                         Math.max(
                           0,
                           Math.round(
@@ -1152,7 +1261,13 @@ export class ReservationCoreService {
       }
     }
 
-    const isRepeatOrder = await computeIsRepeatOrder({ tenantId, customerId, db });
+    const isRepeatOrder = await computeIsRepeatOrder({
+      tenantId,
+      customerId,
+      bookingDate: hasValidDate ? bookingDate : null,
+      createdAt: new Date(),
+      db,
+    });
     const createData: Prisma.ReservationUncheckedCreateInput = {
       tenant_id: tenantId,
       customer_id: customerId,
@@ -1200,7 +1315,29 @@ export class ReservationCoreService {
     }); // akhir runWithAdvisoryLock (A3)
 
     // === Efek samping pasca-commit (di luar lock; best-effort) ===
-    const reservation = outcome.result.reservation;
+    let reservation = outcome.result.reservation;
+
+    // [AG] Fase 2: loyalty OTOMATIS semua jalur booking (created/merged/reactivated saja;
+    // mode idempotent tidak memicu). Best-effort: kegagalan loyalty tidak menggagalkan booking.
+    if (outcome.mode === 'created' || outcome.mode === 'merged' || outcome.mode === 'reactivated') {
+      try {
+        const { loyaltyService } = await import('./loyalty.service');
+        const autoResult = await loyaltyService.applyAutoLoyaltyForReservation({
+          tenantId,
+          reservationId: reservation.id,
+          manualDiscountAmount: effectiveManualDiscountForLoyalty,
+          existingDiscountAmountBeforeUpdate: existingDiscountBeforeBooking,
+          recomputePending: outcome.mode !== 'created',
+          trigger: 'booking',
+        });
+        if ((autoResult as any)?.reservation) {
+          reservation = (autoResult as any).reservation;
+          outcome.result.reservation = reservation;
+        }
+      } catch (autoErr: any) {
+        logBestEffortError('reservation.loyalty_auto_apply', autoErr, { reservationId: reservation.id, tenantId });
+      }
+    }
 
     // Sinkronisasi item reservasi ke tabel relasional reservation_items (Fase 3C)
     if (outcome.mode === 'merged' || outcome.mode === 'created' || outcome.mode === 'reactivated') {

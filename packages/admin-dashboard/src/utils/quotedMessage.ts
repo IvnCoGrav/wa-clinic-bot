@@ -28,6 +28,19 @@ const MESSAGE_CONTEXT_KEYS = [
 ] as const;
 
 /**
+ * Kunci lompatan ke pesan asli untuk kutipan, urutan prioritas: ID internal
+ * DB (`id`, cocok dengan anchor bubble `msg-<id>`) lalu `wa_message_id`
+ * (fallback untuk pesan SSE/riwayat yang belum ter-resolve backend).
+ * Murni & deterministik: trim, buang kosong, hilangkan duplikat.
+ */
+export function resolveQuotedJumpKeys(q: { id?: string | null; wa_message_id?: string | null }): string[] {
+  const keys: string[] = [];
+  if (typeof q?.id === 'string' && q.id.trim()) keys.push(q.id.trim());
+  if (typeof q?.wa_message_id === 'string' && q.wa_message_id.trim() && !keys.includes(q.wa_message_id.trim())) keys.push(q.wa_message_id.trim());
+  return keys;
+}
+
+/**
  * Sanitasi wa_message_id agar ID sementara (temp_*) atau UUID internal DB
  * tidak dianggap sebagai WhatsApp message ID resmi provider.
  */

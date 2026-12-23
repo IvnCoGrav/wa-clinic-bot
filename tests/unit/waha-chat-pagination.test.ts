@@ -3,6 +3,9 @@ import axios from 'axios';
 import { WahaClient } from '../../src/integrations/waha/client';
 import {
   collectAllChats,
+  collectAllChatsWithMeta,
+  collectAllChatsStrict,
+  collectAllChatsStrictWithMeta,
   type WahaChatPageOptions,
 } from '../../src/integrations/waha/chat-pagination';
 
@@ -217,5 +220,56 @@ describe('WahaClient.getChats — parameter wajib dikirim ke WAHA', () => {
     const result = await client.getAllChats({ pageSize: 200, pageDelayMs: 0 });
 
     expect(result).toHaveLength(250);
+  });
+});
+
+describe('S5 pagination truncated meta', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('maxChats=5, 3 halaman -> truncated true, chats length 5', async () => {
+    const fetchPage = vi.fn(async (opts: WahaChatPageOptions) => {
+      const limit = opts.limit ?? 2;
+      const offset = opts.offset ?? 0;
+      const all = makeChats(10, '6285');
+      return all.slice(offset, offset + limit);
+    });
+
+    const result = await collectAllChatsWithMeta(fetchPage, { pageSize: 2, maxChats: 5, pageDelayMs: 0 });
+    expect(result.truncated).toBe(true);
+    expect(result.chats).toHaveLength(5);
+    expect(result.maxChats).toBe(5);
+  });
+
+  it('halaman habis sebelum cap -> truncated false', async () => {
+    const all = makeChats(4, '6286');
+    const fetchPage = pagingFetch(all);
+    const result = await collectAllChatsWithMeta(fetchPage, { pageSize: 2, maxChats: 10, pageDelayMs: 0 });
+    expect(result.truncated).toBe(false);
+    expect(result.chats).toHaveLength(4);
+  });
+
+  it('wrapper lama collectAllChats tetap mengembalikan array', async () => {
+    const all = makeChats(3, '6287');
+    const fetchPage = pagingFetch(all);
+    const result = await collectAllChats(fetchPage, { pageSize: 2, maxChats: 10, pageDelayMs: 0 });
+    expect(Array.isArray(result)).toBe(true);
+    expect(result).toHaveLength(3);
+  });
+
+  it('strict wrapper lama tetap throw saat error halaman', async () => {
+    const fetchPage = vi.fn(async () => [] as any[]);
+    const getError = () => new Error('network fail');
+    const setError = vi.fn();
+    await expect(collectAllChatsStrict(fetchPage, getError, setError, { pageSize: 2, pageDelayMs: 0 })).rejects.toThrow('network fail');
+  });
+
+  it('strictWithMeta mengembalikan meta saat sukses', async () => {
+    const all = makeChats(3, '6288');
+    const fetchPage = pagingFetch(all);
+    const result = await collectAllChatsStrictWithMeta(fetchPage, () => null, () => {}, { pageSize: 2, maxChats: 10, pageDelayMs: 0 });
+    expect(result.truncated).toBe(false);
+    expect(result.chats).toHaveLength(3);
   });
 });

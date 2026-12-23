@@ -21,7 +21,7 @@ export const CustomerLoyaltyCard: React.FC<CustomerLoyaltyCardProps> = ({
   const [editing, setEditing] = useState(false);
   const [offsetInput, setOffsetInput] = useState('0');
   const [notesInput, setNotesInput] = useState('');
-  const [usedSlots, setUsedSlots] = useState<number[]>([]);
+  const [usedSlots, setUsedSlots] = useState<Array<{ discountPct: number; treatmentNumber: number; redemptionType: 'milestone' | 'birthday' }>>([]);
   const [saving, setSaving] = useState(false);
 
   if (!customerId || (loading && !summary)) return null;
@@ -50,8 +50,12 @@ export const CustomerLoyaltyCard: React.FC<CustomerLoyaltyCardProps> = ({
     setEditing((prev) => !prev);
   };
 
-  const toggleUsedSlot = (pct: number) => {
-    setUsedSlots((prev) => (prev.includes(pct) ? prev.filter((p) => p !== pct) : [...prev, pct]));
+  const toggleUsedSlot = (slot: { discountPct: number; treatmentNumber: number; redemptionType: 'milestone' | 'birthday' }) => {
+    setUsedSlots((prev) =>
+      prev.some((p) => p.discountPct === slot.discountPct && p.treatmentNumber === slot.treatmentNumber)
+        ? prev.filter((p) => !(p.discountPct === slot.discountPct && p.treatmentNumber === slot.treatmentNumber))
+        : [...prev, slot]
+    );
   };
 
   const handleSaveBaseline = async (e: React.FormEvent) => {
@@ -66,7 +70,7 @@ export const CustomerLoyaltyCard: React.FC<CustomerLoyaltyCardProps> = ({
       await adjustBaseline({
         offset: parsedOffset,
         notes: notesInput.trim() || null,
-        usedOfflineSlots: usedSlots.map((pct) => ({ discountPct: pct, redemptionType: 'milestone' })),
+        usedOfflineSlots: usedSlots,
       });
       toast('Baseline kartu loyalty offline disimpan.', 'success');
       setEditing(false);
@@ -102,6 +106,9 @@ export const CustomerLoyaltyCard: React.FC<CustomerLoyaltyCardProps> = ({
         </span>
         <span>Ultah: {s.birthdayDisplay || '-'}</span>
       </div>
+      {summary.referenceDateBasis === 'current_month' && (
+        <div className="text-[10px] text-ink-3 italic">Status ultah berdasarkan bulan saat ini (belum ada booking mendatang).</div>
+      )}
 
       {s.nextDiscount && (
         <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2.5 py-1.5">
@@ -146,16 +153,19 @@ export const CustomerLoyaltyCard: React.FC<CustomerLoyaltyCardProps> = ({
               Tandai voucher yang sudah dipakai di kartu fisik:
             </span>
             <div className="flex flex-wrap gap-2">
-              {[10, 20, 30].map((pct) => (
-                <label key={pct} className="inline-flex items-center gap-1 text-[11px] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={usedSlots.includes(pct)}
-                    onChange={() => toggleUsedSlot(pct)}
-                  />
-                  <span>{pct}%</span>
-                </label>
-              ))}
+              {(s.milestones ?? []).map((m) => {
+                const slot = { discountPct: m.discountPct, treatmentNumber: m.treatmentNumber, redemptionType: 'milestone' as const };
+                return (
+                  <label key={`${m.treatmentNumber}-${m.discountPct}`} className="inline-flex items-center gap-1 text-[11px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={usedSlots.some((p) => p.discountPct === m.discountPct && p.treatmentNumber === m.treatmentNumber)}
+                      onChange={() => toggleUsedSlot(slot)}
+                    />
+                    <span>{m.discountPct}% (ke-{m.treatmentNumber})</span>
+                  </label>
+                );
+              })}
             </div>
           </div>
           <div>

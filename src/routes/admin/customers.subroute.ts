@@ -50,13 +50,14 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           segment?: 'all' | 'purchased' | 'mql' | 'prospect';
           sortBy?: string;
           sortOrder?: 'asc' | 'desc';
+          includeArchived?: string;
         };
       }>,
       reply: FastifyReply
     ) => {
       try {
         const tenantId = tenantOf(request);
-        const { search, page, pageSize, mqlOnly, segment, sortBy, sortOrder } = request.query || {};
+        const { search, page, pageSize, mqlOnly, segment, sortBy, sortOrder, includeArchived } = request.query || {};
         const result = await customerService.listCustomersWithLtvAndAdClick(tenantId, {
           search,
           page: parseInt(page || '1', 10) || 1,
@@ -65,6 +66,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           segment,
           sortBy,
           sortOrder,
+          includeArchived: includeArchived === 'true',
         });
         return reply
           .header('Cache-Control', 'private, max-age=5, stale-while-revalidate=30')
@@ -756,7 +758,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
   /**
    * PUT /api/admin/customers/:id & PATCH /api/admin/customers/:id
    * Update field dasar customer (nama, phone, alamat, koordinat, landmark, dan data anak).
-   * Body: { name?, phone?, address?, kelurahan?, kecamatan?, kota?, zipcode?, landmark?, lat?, lng?, children? }
+   * Body: { name?, phone?, address?, kelurahan?, kecamatan?, kota?, zipcode?, landmark?, lat?, lng?, children?, removed_child_ids? }
    */
   const handleUpdateCustomer = async (
     request: FastifyRequest<{
@@ -779,13 +781,20 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           raw_age_text?: string;
           birthDate?: string | null;
         }>;
+        removed_child_ids?: string[];
       };
     }>,
     reply: FastifyReply
   ) => {
     const { id } = request.params;
-    const { name, phone, address, kelurahan, kecamatan, kota, zipcode, landmark, lat, lng, children } =
+    const { name, phone, address, kelurahan, kecamatan, kota, zipcode, landmark, lat, lng, children, removed_child_ids } =
       request.body || {};
+
+    // [ISU-1/D2] Penghapusan anak HANYA lewat daftar eksplisit ini, bukan omission dari `children`.
+    // Bukan array / berisi non-string -> dianggap tidak ada permintaan hapus (fail-safe: tidak menghapus).
+    const removedChildIds: string[] | undefined = Array.isArray(removed_child_ids)
+      ? Array.from(new Set(removed_child_ids.map((v) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean))).slice(0, 100)
+      : undefined;
 
     // Validasi minimal ada satu field yang diupdate
     if (
@@ -799,7 +808,8 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
       landmark === undefined &&
       lat === undefined &&
       lng === undefined &&
-      children === undefined
+      children === undefined &&
+      (!removedChildIds || removedChildIds.length === 0)
     ) {
       return reply.status(400).send({ success: false, error: 'Minimal satu field harus diisi untuk update.' });
     }
@@ -814,7 +824,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
 
       const updatedCustomer = await customerService.updateCustomer(
         id,
-        { name, phone, address, kelurahan, kecamatan, kota, zipcode, landmark, lat, lng, children },
+        { name, phone, address, kelurahan, kecamatan, kota, zipcode, landmark, lat, lng, children, removed_child_ids: removedChildIds },
         tenantId
       );
 
@@ -823,7 +833,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
         adminIdentity: (request as any).adminIdentity,
         action: 'UPDATE_CUSTOMER_PROFILE',
         targetId: id,
-        payload: { name, phone, address, kelurahan, kecamatan, kota, zipcode, landmark, lat, lng, childrenCount: children?.length },
+        payload: { name, phone, address, kelurahan, kecamatan, kota, zipcode, landmark, lat, lng, childrenCount: children?.length, removedChildIdsCount: removedChildIds?.length ?? 0 },
         ipAddress: request.ip,
         tenantId,
       });
@@ -849,9 +859,22 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
   fastify.get('/api/admin/customers/:id/loyalty', async (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = request.params as { id: string };
     const tenantId = tenantOf(request);
+    // [AG] Fase 2: bulan acuan ulang tahun = bulan booking_date dari form.
+    const bookingDateParam = (request.query as any)?.bookingDate;
+    let referenceDate: Date | undefined = undefined;
+    if (bookingDateParam !== undefined) {
+      if (typeof bookingDateParam !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(bookingDateParam)) {
+        return reply.status(400).send({ success: false, error: 'bookingDate harus format YYYY-MM-DD.' });
+      }
+      const parsedRef = new Date(`${bookingDateParam}T12:00:00+07:00`);
+      if (Number.isNaN(parsedRef.getTime())) {
+        return reply.status(400).send({ success: false, error: 'bookingDate tidak valid.' });
+      }
+      referenceDate = parsedRef;
+    }
     try {
       const { loyaltyService } = await import('../../services/loyalty.service');
-      const summary = await loyaltyService.getCustomerLoyaltySummary(tenantId, id);
+      const summary = await loyaltyService.getCustomerLoyaltySummary(tenantId, id, { referenceDate });
       if (!summary) {
         return reply.status(404).send({ success: false, error: 'Customer tidak ditemukan.' });
       }
@@ -903,6 +926,10 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
 
       return reply.status(200).send({ success: true, data: summary });
     } catch (err: any) {
+      // [AG] Fase 2: LoyaltyInputError (validasi slot terhadap config) -> 400, bukan 500.
+      if (err?.statusCode === 400 || err?.code === 'LOYALTY_INPUT_INVALID') {
+        return reply.status(400).send({ success: false, error: err?.message || 'Input baseline loyalty tidak valid.' });
+      }
       logRouteError(request, err, 'admin.customers');
       return reply.status(500).send({ success: false, error: err?.message || 'Gagal menyimpan baseline loyalty.' });
     }

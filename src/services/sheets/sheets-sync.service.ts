@@ -8,6 +8,7 @@ import {
   TEMPLATE_SHEET_NOT_FOUND,
 } from './sheets-client';
 import { logBestEffortError } from '../../utils/safe-catch';
+import { selectTaskChildren } from '../../domain/child-display';
 
 /**
  * sheets-sync.service.ts — orkestrasi sinkronisasi reservasi → Google Sheets.
@@ -71,6 +72,15 @@ export interface ReservationForSheets {
     ongkir: number | null;
     adClick?: any;
     hasAds?: boolean | null;
+    /** [ISU-1B] Anak profil customer — fallback bila reservasi lama belum
+     *  mengaitkan anak (`reservation_id` kosong); dipilih via select customer. */
+    children?: Array<{
+      name: string | null;
+      raw_age_text: string | null;
+      age_months_at_registration: number | null;
+      birth_date?: Date | string | null;
+      created_at?: Date | string | null;
+    }> | null;
   } | null;
   customer_address?: {
     kelurahan: string | null;
@@ -78,7 +88,13 @@ export interface ReservationForSheets {
     kota: string | null;
     ongkir: number | null;
   } | null;
-  children: Array<{ name: string | null; raw_age_text: string | null; age_months_at_registration: number | null }>;
+  children: Array<{
+    name: string | null;
+    raw_age_text: string | null;
+    age_months_at_registration: number | null;
+    birth_date?: Date | string | null;
+    created_at?: Date | string | null;
+  }>;
   assigned_staff: { name: string | null } | null;
 }
 
@@ -250,7 +266,9 @@ export class SheetsSyncService {
       templateSheetName: config.template_sheet_name,
     });
 
-    const child = reservation.children && reservation.children[0] ? reservation.children[0] : null;
+    // [ISU-1B] Anak reservasi = kebenaran; reservasi lama tanpa tautan anak
+    // jatuh ke anak profil customer (seam kanonis yang sama dengan kartu tugas).
+    const child = selectTaskChildren(reservation.children, (reservation.customer as any)?.children)[0] ?? null;
     const row = formatReservationToRow({
       reservation,
       customer: reservation.customer,
@@ -479,6 +497,9 @@ export class PrismaSheetsSyncStore implements SheetsSyncStore {
             adClick: {
               select: { id: true, utmSource: true, utmCampaign: true, fbclid: true, ctwa_clid: true },
             },
+            // [ISU-1B] Fallback baca anak profil untuk reservasi tanpa tautan anak.
+            // birth_date+created_at dipakai selectTaskChildren untuk hitung current_age deterministik.
+            children: { select: { name: true, raw_age_text: true, age_months_at_registration: true, birth_date: true, created_at: true } },
           },
         },
         customer_address: {
@@ -490,7 +511,7 @@ export class PrismaSheetsSyncStore implements SheetsSyncStore {
           },
         },
         children: {
-          select: { name: true, raw_age_text: true, age_months_at_registration: true },
+          select: { name: true, raw_age_text: true, age_months_at_registration: true, birth_date: true, created_at: true },
         },
         assigned_staff: { select: { name: true } },
       },

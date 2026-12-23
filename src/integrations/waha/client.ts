@@ -16,7 +16,7 @@ import {
   type WahaMessageCandidateOptions,
 } from './message-candidates';
 import { logBestEffortError } from '../../utils/safe-catch';
-import { collectAllChatsStrict, normalizeChatPage, type WahaAllChatsOptions, type WahaChatPageOptions } from './chat-pagination';
+import { collectAllChatsStrict, collectAllChatsStrictWithMeta, normalizeChatPage, type WahaAllChatsOptions, type WahaAllChatsResult, type WahaChatPageOptions } from './chat-pagination';
 dotenv.config();
 
 export interface WahaChat {
@@ -1090,9 +1090,9 @@ export class WahaClient implements IWahaClient {
   }
 
   /** Seluruh chat via paginasi — WAHA default hanya 20/halaman. Insiden 2026-12-14. */
-  public async getAllChats(options: WahaAllChatsOptions = {}): Promise<WahaChat[]> {
-    return collectAllChatsStrict((o) => this.getChats(o), () => this.lastChatsPageError, (e) => { this.lastChatsPageError = e; }, options);
-  }
+  /** Seluruh chat via paginasi + meta truncated; wrapper getAllChats tetap array-only. */
+  public async getAllChatsWithMeta(options: WahaAllChatsOptions = {}): Promise<WahaAllChatsResult> { return collectAllChatsStrictWithMeta((o) => this.getChats(o), () => this.lastChatsPageError, (e) => { this.lastChatsPageError = e; }, options); }
+  public async getAllChats(options: WahaAllChatsOptions = {}): Promise<WahaChat[]> { return (await this.getAllChatsWithMeta(options)).chats; }
 
   /**
    * Baca status pin WAHA secara targeted untuk daftar chat id tertentu

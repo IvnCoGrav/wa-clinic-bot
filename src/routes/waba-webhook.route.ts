@@ -396,7 +396,7 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
 
       const isInternalStaff =
         Boolean((existingCustomer as any)?.is_internal_staff) ||
-        (await customerService.isStaffPhoneInTenant(msg.fromNumber, tenantId));
+        (await customerService.isStaffPhoneInTenant(msg.fromNumber, tenantId, { failOpenOnDbError: true }));
 
       // ING-10: bypass admin/Skip memakai seam bersama WAHA.
       const isBypass =
@@ -423,7 +423,14 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
             }));
           const gpsResult = await locationIngestService.ingestGpsPin({
             customer: ingestCustomer,
-            incomingMessage: buildPinIncomingMessage({ latitude: msg.location.latitude, longitude: msg.location.longitude, address: msg.location.address, name: msg.location.name }),
+            incomingMessage: buildPinIncomingMessage({
+              latitude: msg.location.latitude,
+              longitude: msg.location.longitude,
+              address: msg.location.address,
+              name: msg.location.name,
+              isLive: msg.type === 'live_location' || msg.location.isLive === true,
+              accuracyM: msg.location.accuracy ?? null,
+            }),
             tenantId,
           });
           if (gpsResult.status !== 'skipped') {
@@ -591,7 +598,13 @@ export async function wabaWebhookRoutes(fastify: FastifyInstance) {
         buttonPayload: (msg as any).buttonPayload,
         originalText: (msg as any).originalText || msg.text,
         location: msg.location
-          ? { latitude: msg.location.latitude, longitude: msg.location.longitude }
+          ? {
+              latitude: msg.location.latitude,
+              longitude: msg.location.longitude,
+              ...(msg.location.address ? { address: msg.location.address } : {}),
+              ...(msg.location.name ? { name: msg.location.name } : {}),
+              ...(msg.type === 'live_location' || msg.location.isLive === true ? { isLive: true } : {}),
+            }
           : undefined,
         _data: { notifyName: msg.contactName },
         _provider: 'WABA',

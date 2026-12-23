@@ -78,6 +78,8 @@ import {
 } from '../../utils/mediaExtractor';
 import { formatWibTime } from '../../utils/dateWib';
 import { formatWib, formatWibClock } from '../../utils/dateWib';
+import { resolveQuotedJumpKeys, type QuotedMessageData } from '../../utils/quotedMessage';
+import { centerElementInScrollContainer, CHAT_SCROLL_CONTAINER_ATTR } from '../../utils/livechatScroll';
 
 export interface LiveChatMessagePaneProps {
   mobileView: 'list' | 'chat';
@@ -319,6 +321,46 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
   };
 
   const effectiveInChatQuery = inChatSearchQuery.trim();
+
+  // Klik kutipan: coba kunci DOM yang sudah termuat (ID DB lalu wa_message_id);
+  // bila target belum di jendela saat ini, muat focus-window-nya dulu
+  // (`loadThread` menyelesaikan wa_message_id → ID DB via focusResolvedMessageId),
+  // lalu beri tahu bila pesan asli memang tidak ditemukan/dihapus.
+  const handleJumpToQuoted = async (quoted: QuotedMessageData) => {
+    const keys = resolveQuotedJumpKeys(quoted);
+    for (const k of keys) {
+      const el = document.getElementById(`msg-${k}`);
+      if (el) {
+        const container = el.closest(`[${CHAT_SCROLL_CONTAINER_ATTR}="true"]`) as HTMLElement | null;
+        centerElementInScrollContainer(container, el, 'smooth');
+        el.classList.add('ring-2', 'ring-accent');
+        setTimeout(() => el.classList.remove('ring-2', 'ring-accent'), 1200);
+        return;
+      }
+    }
+    const focusKey = quoted.id || quoted.wa_message_id;
+    if (!focusKey || !selectedId) { toast('Pesan asli tidak ditemukan (mungkin sudah dihapus).', 'info'); return; }
+    const loadedIds = new Set(messages.map((m) => m.id));
+    const loadedWa = new Set(messages.map((m) => (m as any).wa_message_id).filter(Boolean));
+    if (loadedIds.has(focusKey) || loadedWa.has(focusKey as string)) {
+      const resolved = loadedIds.has(focusKey) ? focusKey : messages.find((m) => (m as any).wa_message_id === focusKey)?.id;
+      if (resolved) {
+        const el = document.getElementById(`msg-${resolved}`);
+        if (el) { centerElementInScrollContainer(chatContainerRef.current, el, 'smooth'); return; }
+      }
+    }
+    const highlightedBefore = document.querySelector('[id^="msg-"][class*="ring-warning"]')?.id;
+    await loadThread(selectedId, focusKey);
+    setTimeout(() => {
+      const anyKeyFound = [quoted.id, quoted.wa_message_id].filter(Boolean).some((k) => document.getElementById(`msg-${k}`));
+      // Jalur SSE: `quoted.id` bisa masih wa_message_id mentah, sedangkan bubble
+      // memakai ID DB hasil resolusi focus-window — buktinya bubble ter-highlight
+      // berubah oleh hook (`focusResolvedMessageId`), bukan DOM key lama.
+      const highlightedAfter = document.querySelector('[id^="msg-"][class*="ring-warning"]')?.id;
+      const highlightMoved = !!highlightedAfter && highlightedAfter !== highlightedBefore;
+      if (!anyKeyFound && !highlightMoved) toast('Pesan asli tidak ditemukan atau sudah dihapus.', 'info');
+    }, 600);
+  };
 
   return (
           <div
@@ -1277,6 +1319,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                                   quotedMsg={quotedMsg}
                                   customerName={selectedChat?.customerName}
                                   isCustomer={isCustomer}
+                                  onJump={handleJumpToQuoted}
                                 />
                               )}
 

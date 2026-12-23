@@ -34,6 +34,7 @@ import {
 } from '../domain/daily-baseline';
 import { escapeCsvCell } from '../utils/spreadsheet-escape';
 import { logBestEffortError } from '../utils/safe-catch';
+import { classifyBookingTiming } from '../domain/financial-booking-timing';
 
 export { escapeCsvCell };
 
@@ -96,9 +97,9 @@ function isCancelledStatus(status: unknown): boolean {
 export interface MonthlyKpiSummary {
   /** Omset bulan penuh (realisasi + jadwal yang belum terjadi), non-cancelled. */
   totalRevenue: number;
-  /** Omset yang sudah terjadi (hari booking <= hari ini WIB), non-cancelled. */
+  /** Omset yang sudah terjadi: completed ATAU slot booking <= now (granularitas jam, #394), non-cancelled. */
   realizedRevenue: number;
-  /** Omset terjadwal (hari booking > hari ini WIB), non-cancelled. */
+  /** Omset terjadwal yang belum terealisasi (slot > now / tanpa tanggal, belum completed), non-cancelled. */
   scheduledRevenue: number;
   /** Nilai layanan bruto (sebelum diskon, tanpa ongkir), non-cancelled. */
   grossRevenue: number;
@@ -108,7 +109,7 @@ export interface MonthlyKpiSummary {
   discountTotal: number;
   /** Nilai layanan bersih (setelah diskon, tanpa ongkir) sebulan penuh. */
   serviceRevenue: number;
-  /** Nilai layanan bersih (setelah diskon, tanpa ongkir) s/d hari ini. */
+  /** Nilai layanan bersih (setelah diskon, tanpa ongkir) yang sudah terealisasi (granularitas jam, #394). */
   realizedServiceRevenue: number;
   lunasRevenue: number;
   pendingRevenue: number;
@@ -123,9 +124,9 @@ export interface MonthlyKpiSummary {
   realizedBookings: number;
   scheduledBookings: number;
   completedBookings: number;
-  /** Reservasi masa depan yang belum selesai (pipeline nyata). */
+  /** Reservasi masa depan / tanpa tanggal yang belum selesai (pipeline nyata). */
   upcomingBookings: number;
-  /** Reservasi lampau yang belum selesai & belum batal (perlu ditindaklanjuti). */
+  /** Reservasi lampau (slot < now) yang belum selesai & belum batal (perlu ditindaklanjuti). */
   overdueBookings: number;
   cancelledBookings: number;
   cancellationRate: number;
@@ -534,6 +535,7 @@ export class FinancialAnalyticsService {
     const transactions: TransactionLedgerItem[] = [];
 
     const nowMs = Date.now();
+    const now = new Date(nowMs);
     const nowWibMs = nowMs + WIB_OFFSET_MS;
     // Satu cache per-batch: treatment_detail berulang tidak resolve katalog berkali-kali.
     const catalogPriceCache: CatalogPriceCache = new Map();
@@ -551,20 +553,19 @@ export class FinancialAnalyticsService {
       const deliveryFee = rev.deliveryFee;
       const totalFee = rev.bookingValue;
 
-      const isCompleted = (r.status || '').toLowerCase() === 'completed';
       const isCancelled = isCancelledStatus(r.status);
       const isLunas = rev.isPaid;
       // Seam kanonis: completed-tanpa-bayar ditampilkan sebagai
       // SELESAI_BELUM_VERIFIKASI, bukan "Tagih di Tempat" (menyesatkan).
       const paymentDisplayStatus = getPaymentDisplayStatus(r as any);
-      // "Sudah terjadi" = hari booking (WIB) <= hari ini WIB. Sama dengan
-      // isPastOrToday di dailyTrend agar KPI dan kurva akumulasi satu definisi.
-      const bookingMs = r.booking_date ? new Date(r.booking_date).getTime() : NaN;
-      const bookingWib = Number.isFinite(bookingMs) ? new Date(bookingMs + WIB_OFFSET_MS) : null;
-      const bookingDayStartWibMs = bookingWib
-        ? Date.UTC(bookingWib.getUTCFullYear(), bookingWib.getUTCMonth(), bookingWib.getUTCDate())
-        : nowWibMs;
-      const hasHappened = bookingDayStartWibMs <= nowWibMs;
+      // #394: isPastOrToday = granularitas hari WIB (bucket/trend). isRealized/isOverdue
+      // = granularitas jam (slot aktual vs now) agar booking "hari ini jam depan" tidak
+      // dihitung realized/overdue. completed tetap realized.
+      const timing = classifyBookingTiming({
+        bookingDate: r.booking_date as Date | string | null | undefined,
+        status: r.status,
+        now,
+      });
 
       if (isCancelled) {
         cancelledBookings++;
@@ -576,7 +577,7 @@ export class FinancialAnalyticsService {
         serviceRevenue += treatmentNet;
         totalDeliveryFee += deliveryFee;
 
-        if (hasHappened) {
+        if (timing.isRealized) {
           realizedBookings++;
           realizedRevenue += totalFee;
           realizedServiceRevenue += treatmentNet;
@@ -587,16 +588,16 @@ export class FinancialAnalyticsService {
 
         if (isLunas) {
           lunasRevenue += totalFee;
-          if (hasHappened) realizedLunasRevenue += totalFee;
+          if (timing.isRealized) realizedLunasRevenue += totalFee;
         } else {
           pendingRevenue += totalFee;
-          if (hasHappened) realizedPendingRevenue += totalFee;
+          if (timing.isRealized) realizedPendingRevenue += totalFee;
         }
 
-        if (isCompleted) {
+        if (timing.isCompleted) {
           completedBookings++;
-        } else if (hasHappened) {
-          // Lampau tapi belum selesai: bukan pipeline, tapi pekerjaan tertunda.
+        } else if (timing.isOverdue) {
+          // Slot sudah lewat tapi belum selesai: pekerjaan tertunda (bukan pipeline masa depan).
           overdueBookings++;
         } else {
           upcomingBookings++;
@@ -663,7 +664,7 @@ export class FinancialAnalyticsService {
         const staffRole = r.assigned_staff?.role || 'Terapis';
         const staffEntry = staffMap.get(staffId) || { name: staffName, role: staffRole, total: 0, completed: 0, revenue: 0 };
         staffEntry.total += 1;
-        if (isCompleted) staffEntry.completed += 1;
+        if (timing.isCompleted) staffEntry.completed += 1;
         staffEntry.revenue += totalFee;
         staffMap.set(staffId, staffEntry);
 

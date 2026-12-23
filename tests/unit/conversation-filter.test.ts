@@ -76,13 +76,25 @@ describe('conversationService.listConversations — server-side filter', () => {
     await conversationService.listConversations(DEFAULT_TENANT_ID, 50, 0, 'real', 'sari', undefined, 'unread');
     const where = lastWhere();
     expect(where.OR).toBeUndefined();
-    expect(where.AND.length).toBe(2); // [searchOR, unreadOR]
-    const hasSearch = where.AND.some((c: any) =>
-      c.OR?.some((o: any) => o.customer?.name?.contains === 'sari')
-    );
-    const hasUnread = where.AND.some((c: any) => c.OR?.some((o: any) => o.is_manual_unread === true));
-    expect(hasSearch).toBe(true);
-    expect(hasUnread).toBe(true);
+    expect(where.AND.length).toBe(2); // [search per token, unread]
+
+    // Klausa pencarian kanonis (seam src/domain/customer-search.ts): satu AND per
+    // token, berisi OR cabang customer (semua field) + cabang isi pesan.
+    const searchClause = where.AND.find((c: any) => c.OR?.some((o: any) => o.customer));
+    expect(searchClause).toBeTruthy();
+    const customerBranch = searchClause.OR.find((o: any) => o.customer);
+    // Bentuk kanonis saat ini { customer: { is: { OR: [...] } } }; toleran bila
+    // kelak Prisma memakai shorthand tanpa `is`, tetapi field wajib di cabang customer.
+    const customerOr = customerBranch?.customer?.is?.OR ?? customerBranch?.customer?.OR;
+    expect(Array.isArray(customerOr)).toBe(true);
+    expect(customerOr.some((f: any) => f?.name?.contains === 'sari')).toBe(true);
+    const messagesBranch = searchClause.OR.find((o: any) => o.messages);
+    expect(messagesBranch?.messages?.some?.content?.contains).toBe('sari');
+
+    // Unread tetap berdampingan (tidak tertimpa OR pencarian).
+    const unreadClause = where.AND.find((c: any) => c.OR?.some((o: any) => o.is_manual_unread === true));
+    expect(unreadClause).toBeTruthy();
+    expect(unreadClause.OR).toContainEqual({ messages: { some: { direction: 'INBOUND', read_at: null } } });
   });
 
   it('filter=reservation tidak menimpa isolasi sandbox (satu objek customer)', async () => {

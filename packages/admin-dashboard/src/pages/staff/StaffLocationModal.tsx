@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { Modal } from '../../components/ui/Modal';
+import { formatCoord } from '../../utils/geoUtils';
 import { StaffTask } from './staffTaskTypes';
 
 export interface LocationCoords {
@@ -132,7 +133,7 @@ export const StaffLocationModal: React.FC<StaffLocationModalProps> = ({
                 </a>
               </div>
               <p className="text-xs font-mono text-ink bg-white/80 px-2.5 py-1.5 rounded-xl border border-accent/20">
-                {task.address.lat.toFixed(6)}, {task.address.lng.toFixed(6)}
+                {formatCoord(task.address.lat)}, {formatCoord(task.address.lng)}
               </p>
             </div>
           ) : (
@@ -246,7 +247,7 @@ export const StaffLocationModal: React.FC<StaffLocationModalProps> = ({
                     )}
                   </div>
                   <div className="font-mono text-[11px] text-ink-2 mt-0.5">
-                    {coords.lat.toFixed(6)}, {coords.lng.toFixed(6)}
+                    {formatCoord(coords.lat)}, {formatCoord(coords.lng)}
                     {coords.accuracy ? ` (Akurasi: ±${coords.accuracy}m)` : ''}
                   </div>
                 </div>

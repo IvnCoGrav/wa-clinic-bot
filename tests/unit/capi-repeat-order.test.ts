@@ -52,9 +52,10 @@ describe('Reservation is_repeat_order otomasi (root cause: sebelumnya di-set ole
   };
   const slot = new Date('2026-09-09T02:30:00.000Z'); // 09:30 WIB
 
-  it('transaksi pertama customer → is_repeat_order=false (new)', async () => {
-    vi.mocked(prisma.reservation.findMany).mockResolvedValueOnce([]); // tidak ada konflik hari itu
-    vi.mocked(prisma.reservation.count).mockResolvedValueOnce(0); // tidak ada riwayat confirmed/completed
+  it('transaksi pertama customer -> is_repeat_order=false (new)', async () => {
+    vi.mocked(prisma.reservation.findMany)
+      .mockResolvedValueOnce([]) // konflik hari itu
+      .mockResolvedValueOnce([]); // riwayat repeat-order (kosong)
     vi.mocked(prisma.reservation.create).mockResolvedValue({ id: 'new-1', is_repeat_order: false } as any);
 
     await reservationCoreService.saveReservation({ ...base, bookingDate: slot });
@@ -64,9 +65,13 @@ describe('Reservation is_repeat_order otomasi (root cause: sebelumnya di-set ole
     );
   });
 
-  it('transaksi kedua+ customer → is_repeat_order=true (repeat)', async () => {
-    vi.mocked(prisma.reservation.findMany).mockResolvedValueOnce([]);
-    vi.mocked(prisma.reservation.count).mockResolvedValueOnce(2); // sudah ada 2 transaksi confirmed/completed
+  it('transaksi kedua+ customer -> is_repeat_order=true (repeat)', async () => {
+    vi.mocked(prisma.reservation.findMany)
+      .mockResolvedValueOnce([]) // konflik hari itu
+      .mockResolvedValueOnce([
+        { id: 'old-1', booking_date: new Date('2026-09-01T02:30:00.000Z'), created_at: new Date('2026-09-01T00:00:00Z') },
+        { id: 'old-2', booking_date: new Date('2026-09-05T02:30:00.000Z'), created_at: new Date('2026-09-05T00:00:00Z') },
+      ] as any); // riwayat qualifying lebih awal
     vi.mocked(prisma.reservation.create).mockResolvedValue({ id: 'new-2', is_repeat_order: true } as any);
 
     await reservationCoreService.saveReservation({ ...base, bookingDate: slot });
@@ -77,24 +82,23 @@ describe('Reservation is_repeat_order otomasi (root cause: sebelumnya di-set ole
   });
 
   it('menghitung riwayat HANYA dari status confirmed/completed (bukan cancelled/hold)', async () => {
-    vi.mocked(prisma.reservation.findMany).mockResolvedValueOnce([]);
-    vi.mocked(prisma.reservation.count).mockResolvedValueOnce(0);
+    vi.mocked(prisma.reservation.findMany)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
     vi.mocked(prisma.reservation.create).mockResolvedValue({ id: 'new-3', is_repeat_order: false } as any);
 
     await reservationCoreService.saveReservation({ ...base, bookingDate: slot });
 
-    expect(prisma.reservation.count).toHaveBeenCalledWith({
-      where: {
-        customer_id: 'cust-repeat-1',
-        tenant_id: 'default-tenant',
-        status: { in: ['confirmed', 'en_route', 'completed'] },
-      },
-    });
+    const repeatCall = vi.mocked(prisma.reservation.findMany).mock.calls[1]?.[0] as any;
+    expect(repeatCall.where.status).toEqual({ in: ['confirmed', 'en_route', 'completed'] });
+    expect(repeatCall.where.customer_id).toBe('cust-repeat-1');
+    expect(repeatCall.where.tenant_id).toBe('default-tenant');
   });
 
-  it('DB offline (count gagal) → fail-safe menjadi new (false), tidak melempar', async () => {
-    vi.mocked(prisma.reservation.findMany).mockResolvedValueOnce([]);
-    vi.mocked(prisma.reservation.count).mockRejectedValueOnce(new Error('Database offline'));
+  it('DB offline (query riwayat gagal) -> fail-safe menjadi new (false), tidak melempar', async () => {
+    vi.mocked(prisma.reservation.findMany)
+      .mockResolvedValueOnce([]) // konflik hari itu
+      .mockRejectedValueOnce(new Error('Database offline')); // riwayat repeat-order gagal
     vi.mocked(prisma.reservation.create).mockResolvedValue({ id: 'new-4', is_repeat_order: false } as any);
 
     await expect(
@@ -107,13 +111,16 @@ describe('Reservation is_repeat_order otomasi (root cause: sebelumnya di-set ole
   });
 
   it('jalur idempotent merge (update) ikut memutakhirkan is_repeat_order', async () => {
-    vi.mocked(prisma.reservation.findMany).mockResolvedValueOnce([
-      { id: 'existing-1', booking_date: slot, duration_minutes: 60, treatment_category: 'BABY', treatment_detail: 'lama', purchase_value: 160000, assigned_staff_id: null } as any,
-    ]);
+    vi.mocked(prisma.reservation.findMany)
+      .mockResolvedValueOnce([
+        { id: 'existing-1', booking_date: slot, duration_minutes: 60, treatment_category: 'BABY', treatment_detail: 'lama', purchase_value: 160000, assigned_staff_id: null, created_at: new Date('2026-09-01T00:00:00Z') } as any,
+      ]) // conflict/same-day check
+      .mockResolvedValueOnce([
+        { id: 'older-1', booking_date: new Date('2026-09-01T02:30:00.000Z'), created_at: new Date('2026-09-01T00:00:00Z') },
+      ] as any); // riwayat repeat-order
     vi.mocked(prisma.reservation.update).mockResolvedValueOnce({ id: 'existing-1', is_repeat_order: true } as any);
-    vi.mocked(prisma.reservation.count).mockResolvedValueOnce(3);
 
-    // P2-4: merge idempoten hanya bila treatment SAMA (slot+treatment key) — test lama pakai 'baru' vs 'lama' (beda) sehingga tidak merge.
+    // P2-4: merge idempoten hanya bila treatment SAMA (slot+treatment key)
     const res = await reservationCoreService.saveReservation({
       ...base, source: 'WEBHOOK', bookingDate: slot, treatmentDetail: 'lama',
     });
@@ -124,6 +131,7 @@ describe('Reservation is_repeat_order otomasi (root cause: sebelumnya di-set ole
     );
   });
 });
+
 
 /**
  * Injeksi payload Meta CAPI standard `Purchase`: event_name TIDAK berubah,

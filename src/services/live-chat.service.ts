@@ -292,6 +292,7 @@ export class LiveChatService {
     hasMore: boolean;
     hasNewer: boolean;
     newestCursor: string | null;
+    focusResolvedMessageId?: string | null;
     pinnedMessage?: any;
   }> {
     const page = await messageThreadService.getRecentMessagesWithHasMore(

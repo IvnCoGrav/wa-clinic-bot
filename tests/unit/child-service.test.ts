@@ -157,6 +157,43 @@ describe('ChildService — persistensi anak per customer (atomik name_norm)', ()
     expect(children).toEqual([]);
   });
 
+  it('[ISU-1B] repeat order: update memindahkan reservation_id & last_reservation_id, first_reservation_id abadi', async () => {
+    upsertMock.mockResolvedValue({ id: 'c1' });
+    findManyMock.mockResolvedValue([
+      { id: 'c1', name: 'Rara', name_norm: 'rara', birth_date_source: 'estimated' },
+    ]);
+
+    await childService.upsertChildrenFromBabies({
+      customerId: 'cust-1',
+      reservationId: 'res-repeat-2',
+      tenantId: 'default-tenant',
+      babies: [{ name: 'Rara', age: '7 bulan' }],
+    });
+
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    const call = upsertMock.mock.calls[0][0];
+    expect(call.update.reservation_id).toBe('res-repeat-2');
+    expect(call.update.last_reservation_id).toBe('res-repeat-2');
+    expect(call.update.first_reservation_id).toBeUndefined();
+  });
+
+  it('[ISU-1B] upsert tanpa reservationId: reservation_id tidak dikosongkan (undefined)', async () => {
+    upsertMock.mockResolvedValue({ id: 'c1' });
+    findManyMock.mockResolvedValue([]);
+
+    await childService.upsertChildrenFromBabies({
+      customerId: 'cust-1',
+      reservationId: null,
+      tenantId: 'default-tenant',
+      babies: [{ name: 'Rara', age: '7 bulan' }],
+    });
+
+    const call = upsertMock.mock.calls[0][0];
+    expect(call.create.reservation_id).toBeNull();
+    expect(call.update.reservation_id).toBeUndefined();
+    expect(call.update.last_reservation_id).toBeUndefined();
+  });
+
   it('placeholder form formulir (Bayi 1, Bayi 2, Bayi 3, Anak 1) ditolak dari tabel children', async () => {
     await childService.upsertChildrenFromBabies({
       customerId: 'cust-1',

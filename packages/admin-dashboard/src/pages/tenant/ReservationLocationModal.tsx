@@ -21,7 +21,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { Modal } from '../../components/ui/Modal';
-import { getGoogleMapsDirectionUrl } from '../../utils/geoUtils';
+import { getGoogleMapsDirectionUrl, formatCoord } from '../../utils/geoUtils';
 import { Reservation } from '../../types';
 
 interface ReservationLocationModalProps {
@@ -272,7 +272,7 @@ export const ReservationLocationModal: React.FC<ReservationLocationModalProps> =
             <div className="p-2.5 bg-bubble-out/70 border border-accent/40 rounded-xl flex items-center justify-between text-xs text-accent">
               <div className="flex items-center space-x-1.5 font-mono font-bold">
                 <CheckCircle2 size={14} className="text-accent shrink-0" />
-                <span>Titik: {parseFloat(lat).toFixed(6)}, {parseFloat(lng).toFixed(6)}</span>
+                <span>Titik: {formatCoord(Number(lat))}, {formatCoord(Number(lng))}</span>
                 {gpsAccuracy && <span className="text-[10px] text-ink-2">(±{gpsAccuracy}m)</span>}
               </div>
               <button

@@ -213,6 +213,64 @@ describe('Financial Analytics — kontrak KPI realisasi vs pipeline', () => {
     expect(res.forecastSummary.method).toBe('NOT_APPLICABLE');
   });
 
+  it('#394: booking hari ini yang jamnya belum tiba tidak dihitung realized/overdue', async () => {
+    // now = 2026-12-08T05:00:00Z (12:00 WIB) dari beforeEach
+    vi.spyOn(prisma.reservation, 'findMany').mockImplementation(async (args?: any) => {
+      if (args?.where?.status?.notIn) return [] as any[];
+      if (args?.where?.tenant_id !== 'tenant-today-slot') return [] as any[];
+      return [
+        {
+          id: 'res-today-future-hour',
+          booking_date: new Date('2026-12-08T07:00:00Z'), // 14:00 WIB, sekarang 12:00 WIB (belum tiba)
+          status: 'pending',
+          purchase_occurred_at: null,
+          payment_method: null,
+          purchase_value: 150000,
+          discount_amount: 0,
+          delivery_fee: 0,
+          treatment_detail: 'Baby Spa',
+          treatment_category: 'BABY',
+          is_repeat_order: false,
+          customer: { name: 'E', phone: '08123456783', ongkir: 0, kelurahan: 'X' },
+          assigned_staff: null,
+          items: [{ custom_name: 'Baby Spa', price: 150000 }],
+        },
+        {
+          id: 'res-today-past-hour',
+          booking_date: new Date('2026-12-07T23:00:00Z'), // 06:00 WIB hari ini, sudah lewat
+          status: 'pending',
+          purchase_occurred_at: null,
+          payment_method: null,
+          purchase_value: 100000,
+          discount_amount: 0,
+          delivery_fee: 0,
+          treatment_detail: 'Baby Massage',
+          treatment_category: 'BABY',
+          is_repeat_order: false,
+          customer: { name: 'F', phone: '08123456784', ongkir: 0, kelurahan: 'X' },
+          assigned_staff: null,
+          items: [{ custom_name: 'Baby Massage', price: 100000 }],
+        },
+      ] as any[];
+    });
+
+    const res = await FinancialAnalyticsService.getMonthlyAnalytics('tenant-today-slot', 2026, 12);
+    const kpi = res.kpi;
+
+    // Jam depan hari ini: pipeline (upcoming), bukan realized/overdue.
+    expect(kpi.realizedRevenue).toBe(100000);
+    expect(kpi.scheduledRevenue).toBe(150000);
+    expect(kpi.realizedBookings).toBe(1);
+    expect(kpi.scheduledBookings).toBe(1);
+    expect(kpi.upcomingBookings).toBe(1);
+    expect(kpi.overdueBookings).toBe(1);
+    expect(kpi.completedBookings).toBe(0);
+    expect(kpi.cancelledBookings).toBe(0);
+    expect(
+      kpi.completedBookings + kpi.upcomingBookings + kpi.overdueBookings + kpi.cancelledBookings,
+    ).toBe(kpi.totalBookings);
+  });
+
   it('cache bulanan terpisah antar mode baseline', () => {
     const base = {
       months: 6,

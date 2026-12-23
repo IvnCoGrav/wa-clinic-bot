@@ -18,6 +18,7 @@ export interface MessageThreadPage {
   hasMore: boolean;
   hasNewer: boolean;
   newestCursor: string | null;
+  focusResolvedMessageId?: string | null;
 }
 
 interface ThreadCursor {
@@ -63,6 +64,67 @@ function sortByCreatedAtThenId(a: any, b: any): number {
 }
 
 class MessageThreadService {
+  /**
+   * Isi `payload_raw.quoted_message.id` (ID internal DB) untuk kutipan WAHA
+   * yang hanya menyimpan `wa_message_id`, agar klik kutipan di dashboard bisa
+   * melompat ke bubble `msg-<id>` — termasuk pesan lama dan target di luar
+   * jendela halaman. Satu query `in` per batch, scoped tenant+conversation;
+   * DB adalah otoritas, store memori hanya mengisi celah saat DB tak terjangkau
+   * (jalur fallback memori memakai seam yang sama). Best-effort: gagal → rows asli.
+   */
+  private async withResolvedQuotedIds(rows: any[], tenantId: string, conversationId: string): Promise<any[]> {
+    if (!Array.isArray(rows) || rows.length === 0) return rows;
+    const refs: Array<{ idx: number; waId: string }> = [];
+    rows.forEach((m, idx) => {
+      const q = m?.payload_raw?.quoted_message;
+      if (q && typeof q === 'object' && !q.id && typeof q.wa_message_id === 'string' && q.wa_message_id) {
+        refs.push({ idx, waId: q.wa_message_id });
+      }
+    });
+    if (refs.length === 0) return rows;
+    const uniq = Array.from(new Set(refs.map((r) => r.waId)));
+    const byWa = new Map<string, string>();
+    try {
+      const found = await prisma.message.findMany({
+        where: { tenant_id: tenantId, conversation_id: conversationId, wa_message_id: { in: uniq } },
+        select: { id: true, wa_message_id: true },
+      });
+      for (const f of found as any[]) {
+        if (f?.wa_message_id && f?.id) byWa.set(f.wa_message_id, f.id);
+      }
+    } catch (e) {
+      console.warn('[message-thread] resolve quoted id gagal (best-effort):', (e as any)?.message || e);
+    }
+    if (byWa.size < uniq.length) {
+      const wanted = new Set(uniq);
+      for (const m of memoryMessages as any[]) {
+        if (!m || m.tenant_id !== tenantId || m.conversation_id !== conversationId) continue;
+        const wa = m.wa_message_id;
+        if (typeof wa === 'string' && wa && wanted.has(wa) && m.id && !byWa.has(wa)) {
+          byWa.set(wa, String(m.id));
+        }
+      }
+    }
+    if (byWa.size === 0) return rows;
+    const out = rows.slice();
+    for (const ref of refs) {
+      const targetId = byWa.get(ref.waId);
+      if (!targetId) continue;
+      out[ref.idx] = {
+        ...out[ref.idx],
+        payload_raw: {
+          ...(out[ref.idx].payload_raw || {}),
+          quoted_message: { ...out[ref.idx].payload_raw.quoted_message, id: targetId },
+        },
+      };
+    }
+    return out;
+  }
+
+  private async projectMessages(rows: any[], tenantId: string, conversationId: string): Promise<any[]> {
+    return (await this.withResolvedQuotedIds(rows, tenantId, conversationId)).map(enrichLiveChatMessage);
+  }
+
   /**
    * Varian paged: mengambil `limit` pesan + flag hasMore (take limit+1).
    * Backward-compatible: tanpa `before` hasilnya identik dengan 50 pesan terakhir.
@@ -153,10 +215,11 @@ class MessageThreadService {
             hasNewer = newerCount > 0;
           }
           return {
-            messages: messages.map(enrichLiveChatMessage),
+            messages: await this.projectMessages(messages, tenantId, conversationId),
             hasMore,
             hasNewer,
             newestCursor: newest ? encodeMessageCursor(newest.created_at, newest.id) : null,
+            focusResolvedMessageId: (target as any).id,
           };
         }
       } catch (_) {
@@ -176,10 +239,11 @@ class MessageThreadService {
         const newest = window.length > 0 ? (window[window.length - 1] as any) : null;
         const hasNewer = newest ? memAll.some((m) => isMessageNewerThan(m, newest)) : false;
         return {
-          messages: window.map(enrichLiveChatMessage),
+          messages: await this.projectMessages(window, tenantId, conversationId),
           hasMore: start > 0,
           hasNewer,
           newestCursor: newest ? encodeMessageCursor(newest.created_at, newest.id) : null,
+          focusResolvedMessageId: (memAll[targetIdx] as any).id,
         };
       }
       // Target tak ditemukan → lanjut ke path normal di bawah
@@ -210,7 +274,7 @@ class MessageThreadService {
       const page = rows.slice(0, limit);
       const newest = page.length > 0 ? (page[page.length - 1] as any) : null;
       return {
-        messages: page.reverse().map(enrichLiveChatMessage),
+        messages: await this.projectMessages(page.reverse(), tenantId, conversationId),
         hasMore,
         hasNewer: false,
         newestCursor: newest ? encodeMessageCursor(newest.created_at, newest.id) : null,
@@ -235,7 +299,7 @@ class MessageThreadService {
       const page = all.slice(0, limit).reverse();
       const newest = page.length > 0 ? (page[page.length - 1] as any) : null;
       return {
-        messages: page.map(enrichLiveChatMessage),
+        messages: await this.projectMessages(page, tenantId, conversationId),
         hasMore: all.length > limit,
         hasNewer: false,
         newestCursor: newest ? encodeMessageCursor(newest.created_at, newest.id) : null,
@@ -264,7 +328,7 @@ class MessageThreadService {
       const messages = rows.slice(0, limit);
       const newest = messages.length > 0 ? (messages[messages.length - 1] as any) : null;
       return {
-        messages: messages.map(enrichLiveChatMessage),
+        messages: await this.projectMessages(messages, tenantId, conversationId),
         hasMore,
         hasNewer: hasMore,
         newestCursor: newest ? encodeMessageCursor(newest.created_at, newest.id) : null,
@@ -278,7 +342,7 @@ class MessageThreadService {
       const messages = all.slice(0, limit);
       const newest = messages.length > 0 ? (messages[messages.length - 1] as any) : null;
       return {
-        messages: messages.map(enrichLiveChatMessage),
+        messages: await this.projectMessages(messages, tenantId, conversationId),
         hasMore: all.length > limit,
         hasNewer: all.length > limit,
         newestCursor: newest ? encodeMessageCursor(newest.created_at, newest.id) : null,

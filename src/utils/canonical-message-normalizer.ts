@@ -342,6 +342,8 @@ export function parseCanonicalInboundMessage(
     const locMsg = pAny._data?.message?.locationMessage || msgObj?.locationMessage || pAny._data?.message?.liveLocationMessage || msgObj?.liveLocationMessage;
     const address = pAny.location?.address || locMsg?.address || undefined;
     const name = pAny.location?.name || locMsg?.name || undefined;
+    const accuracyRaw = pAny.location?.accuracy ?? locMsg?.accuracyInMeters;
+    const accuracyM = typeof accuracyRaw === 'number' && Number.isFinite(accuracyRaw) ? accuracyRaw : undefined;
 
     const prefix = isLive ? 'LIVE_LOCATION' : 'LOCATION';
     const content = `[${prefix}: Lat ${locResult.rawLat}, Lng ${locResult.rawLng}${address ? ` | ${address}` : ''}]`;
@@ -355,6 +357,7 @@ export function parseCanonicalInboundMessage(
         isLive,
         address,
         name,
+        ...(accuracyM !== undefined ? { accuracyM } : {}),
       },
       ...(quoted ? { quoted } : {}),
     };

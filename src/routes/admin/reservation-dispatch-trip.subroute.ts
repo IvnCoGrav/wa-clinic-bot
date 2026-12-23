@@ -14,6 +14,7 @@ import { reservationArchiveService } from '../../services/reservation-archive.se
 import { isStaffTherapistRole } from '../../domain/staff-role';
 import { logRouteError } from '../shared/route-error-logger';
 import { logBestEffortError } from '../../utils/safe-catch';
+import { selectTaskChildren } from '../../domain/child-display';
 
 export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
   /**
@@ -176,7 +177,8 @@ export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
             },
           },
           treatmentDetail: reservation.treatment_detail || null,
-          children: reservation.children || [],
+          // [ISU-1B] Fallback kanonis: anak reservasi, lalu anak profil customer.
+          children: selectTaskChildren(reservation.children, reservation.customer?.children),
           remainingKm,
           etaMinutes,
           isStalledOutsideTarget,

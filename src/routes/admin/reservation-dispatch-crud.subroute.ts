@@ -369,41 +369,9 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
           updateData.discount_amount = d === null ? null : Math.min(d, Math.max(0, gross));
         }
 
-        // [AG] Klaim atau lepas metadata diskon loyalty saat update reservasi
-        const rawLoyaltyPct = (body as any)?.loyaltyDiscountPct ?? (body as any)?.loyalty_discount_pct;
-        const rawLoyaltyType = (body as any)?.loyaltyRedemptionType ?? (body as any)?.loyalty_redemption_type;
-        if (rawLoyaltyPct !== undefined) {
-          const { loyaltyService } = await import('../../services/loyalty.service');
-          const pct = rawLoyaltyPct === null ? 0 : Math.round(Number(rawLoyaltyPct));
-          if (pct > 0) {
-            const gross = purchaseValue !== undefined ? Number(purchaseValue) : Number(existing.purchase_value || 0);
-            const claim = await loyaltyService.claimLoyaltyForReservation({
-              tenantId,
-              customerId: existing.customer_id,
-              reservationId: id,
-              treatmentSubtotalRp: gross,
-              requestedPct: pct,
-              requestedType: typeof rawLoyaltyType === 'string' ? rawLoyaltyType : null,
-              status: existing.status === 'completed' ? 'CONFIRMED' : 'PENDING',
-            });
-            if (!claim.ok) {
-              return reply.status(409).send({
-                success: false,
-                code: 'LOYALTY_CLAIM_CONFLICT',
-                error: claim.error || 'Gagal mengklaim voucher loyalty.',
-              });
-            }
-            updateData.loyalty_discount_pct = claim.discountPct;
-            updateData.loyalty_redemption_type = claim.redemptionType;
-            if (discountAmount === undefined) {
-              updateData.discount_amount = Math.min(claim.discountAmount, Math.max(0, gross));
-            }
-          } else {
-            await loyaltyService.voidLoyaltyForReservation(tenantId, id, 'admin_removed_discount');
-            updateData.loyalty_discount_pct = null;
-            updateData.loyalty_redemption_type = null;
-          }
-        }
+        // [AG] Fase 2: klaim loyalty manual berbasis body dihapus. Loyalty otomatis
+        // direkonsiliasi setelah update sukses (trigger 'update' di bawah);
+        // body loyaltyDiscountPct diabaikan.
         if (status !== undefined) {
           const targetBookingDate = bookingDate !== undefined
             ? (bookingDate ? new Date(bookingDate) : null)
@@ -630,20 +598,23 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
           }
         }
         if (isBecomingCompleted) {
+          // [AG][Fase 6][S-6] Satu jalur: lifecycle melakukan recompute PENDING + confirm.
+          // manualDiscountAmount diteruskan agar nominal manual yang berubah ikut dihitung.
           const targetBookingDate = parsedBookingDate || existing.booking_date;
-          if (targetBookingDate) {
-            try {
-              const { reservationLifecycleService } = await import('../../services/reservation-lifecycle.service');
-              await reservationLifecycleService.onReservationCompleted({
-                customerId: existing.customer_id,
-                reservationId: id,
-                bookingDate: targetBookingDate,
-                treatmentCategory: updated.treatment_category,
-                tenantId: existing.tenant_id || tenantId,
-              });
-            } catch (fuErr: any) {
-              console.warn('[Admin API] Failed to sync follow-ups on becoming completed:', fuErr.message);
-            }
+          try {
+            const { reservationLifecycleService } = await import('../../services/reservation-lifecycle.service');
+            await reservationLifecycleService.onReservationCompleted({
+              customerId: existing.customer_id,
+              reservationId: id,
+              bookingDate: targetBookingDate ?? null,
+              treatmentCategory: updated.treatment_category,
+              tenantId: existing.tenant_id || tenantId,
+              manualDiscountAmount: discountAmount !== undefined ? discountAmount : undefined,
+              existingDiscountAmountBeforeUpdate:
+                discountAmount !== undefined ? ((existing as any).discount_amount ?? null) : undefined,
+            });
+          } catch (fuErr: any) {
+            console.warn('[Admin API] Failed to sync follow-ups on becoming completed:', fuErr.message);
           }
         }
         if (isBecomingCancelled) {
@@ -776,9 +747,11 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
             const newBirthDate = b.ageText ? parseAgeTextToBirthDate(b.ageText, new Date()) : null;
             const existingChild = existing.customer?.children?.find((c: any) => c.name.toLowerCase() === nm.toLowerCase());
             if (existingChild) {
-              const updateData: any = { raw_age_text: b.ageText || existingChild.raw_age_text, last_reservation_id: id };
-              if (newBirthDate) {
+              const updateData: any = { raw_age_text: b.ageText || existingChild.raw_age_text, reservation_id: id, last_reservation_id: id };
+              // [AG] Fase 3: birth_date 'confirmed' (admin) tidak ditimpa estimasi teks usia.
+              if (newBirthDate && existingChild.birth_date_source !== 'confirmed') {
                 updateData.birth_date = newBirthDate;
+                updateData.birth_date_source = 'estimated';
                 updateData.age_months_at_registration = monthsBetween(newBirthDate, new Date());
               }
               await prisma.child.update({ where: { id: existingChild.id }, data: updateData });
@@ -789,10 +762,12 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
                   customer_id: existing.customer_id,
                   name: nm,
                   name_norm: nm.trim().toLowerCase(),
+                  reservation_id: id,
                   first_reservation_id: id,
                   last_reservation_id: id,
                   raw_age_text: b.ageText || '',
                   birth_date: newBirthDate,
+                  birth_date_source: newBirthDate ? 'estimated' : null,
                   age_months_at_registration: newBirthDate ? monthsBetween(newBirthDate, new Date()) : null,
                 },
               });
@@ -812,7 +787,9 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
         if (parsedBookingDate) {
           try {
             const { followUpService } = await import('../../services/follow-up.service');
-            await followUpService.onReservationRescheduled(id, parsedBookingDate, existing.tenant_id || tenantId);
+            // [Fase 6][S-6] Loyalty direkonsiliasi sekali di blok applyAuto di bawah
+            // (membawa manualDiscountAmount). Hindari double-apply.
+            await followUpService.onReservationRescheduled(id, parsedBookingDate, existing.tenant_id || tenantId, { skipLoyalty: true });
           } catch (fuErr: any) {
             console.warn('[Admin API] Failed to reschedule follow-ups on reservation edit:', fuErr.message);
           }
@@ -839,6 +816,34 @@ export async function reservationDispatchCrudRoutes(fastify: FastifyInstance) {
             await customerService.recalculateCustomerLtv(existing.customer_id, existing.tenant_id || tenantId);
           } catch (ltvErr: any) {
             console.warn('[Admin API] Failed to recalculate ltv_cache on reservation edit:', ltvErr.message);
+          }
+        }
+
+        // [AG] Fase 2: rekonsiliasi loyalty otomatis setelah update sukses bila
+        // perubahan relevan (tanggal/nilai/diskon/status) dan bukan cancelled.
+        // Best-effort: kegagalan loyalty tidak menggagalkan edit reservasi.
+        // [S-4] Bila menjadi completed, applyAuto sudah dijalankan sebelum lifecycle (recompute+confirm).
+        {
+          const relevantChange =
+            bookingDate !== undefined || purchaseValue !== undefined || discountAmount !== undefined || status !== undefined;
+          const effectiveStatus = status !== undefined ? status : updated.status;
+          if (relevantChange && effectiveStatus !== 'cancelled' && !isBecomingCompleted) {
+            try {
+              const { loyaltyService } = await import('../../services/loyalty.service');
+              await loyaltyService.applyAutoLoyaltyForReservation({
+                tenantId: existing.tenant_id || tenantId,
+                reservationId: id,
+                manualDiscountAmount:
+                  discountAmount !== undefined ? discountAmount : undefined,
+                // Baseline SEBELUM mutasi DB (route sudah menulis discount_amount di atas).
+                existingDiscountAmountBeforeUpdate:
+                  discountAmount !== undefined ? ((existing as any).discount_amount ?? null) : undefined,
+                recomputePending: true,
+                trigger: 'update',
+              });
+            } catch (autoErr: any) {
+              logBestEffortError('reservation_dispatch_crud.loyalty_auto_apply', autoErr, { reservationId: id, tenantId });
+            }
           }
         }
 

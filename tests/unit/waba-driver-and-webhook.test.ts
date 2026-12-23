@@ -224,7 +224,7 @@ describe('normalizeWabaPayload', () => {
               from: '628123',
               timestamp: '1691000001',
               type: 'location',
-              location: { latitude: -7.3, longitude: 112.7, name: 'Rumah', address: 'Jl. Test' },
+              location: { latitude: -7.3, longitude: 112.7, name: 'Rumah', address: 'Jl. Test', isLive: true, accuracy: 12 },
             }],
           },
         }],
@@ -235,6 +235,10 @@ describe('normalizeWabaPayload', () => {
     expect(result[0].type).toBe('location');
     expect(result[0].location?.latitude).toBe(-7.3);
     expect(result[0].location?.name).toBe('Rumah');
+    expect(result[0].location?.address).toBe('Jl. Test');
+    // Field defensif (Meta belum mengirim live location) tetap diteruskan bila ada.
+    expect(result[0].location?.isLive).toBe(true);
+    expect(result[0].location?.accuracy).toBe(12);
   });
 
   it('should handle empty payload', () => {

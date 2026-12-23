@@ -44,6 +44,10 @@ export async function executeGetLoyaltyStatus(input: GetLoyaltyStatusInput) {
   }
 
   const s = summary.state;
+  const referenceDateBasis = summary.referenceDateBasis ?? 'current_month';
+  const basisNote = referenceDateBasis === 'current_month'
+    ? ' Catatan: status ulang tahun dihitung berdasarkan bulan saat ini (belum ada booking mendatang).'
+    : '';
   return {
     success: true,
     enabled: true,
@@ -56,7 +60,9 @@ export async function executeGetLoyaltyStatus(input: GetLoyaltyStatusInput) {
     birthdayDisplay: s.birthdayDisplay,
     nextDiscount: s.nextDiscount,
     trackingPath: summary.trackingPath,
+    referenceDateBasis,
     instruction:
-      'Informasikan progress treatment Bunda dengan ramah berdasarkan data di atas (jangan mengarang diskon di luar nextDiscount). Sertakan link trackingPath agar Bunda bisa memantau kartu loyalty-nya.',
+      'Informasikan progress treatment Bunda dengan ramah berdasarkan data di atas (jangan mengarang diskon di luar nextDiscount). Sertakan link trackingPath agar Bunda bisa memantau kartu loyalty-nya.' +
+      basisNote,
   };
 }

@@ -294,10 +294,9 @@
       "name": "LoyaltyDiscountBanner",
       "layer": "pattern",
       "path": "src/components/loyalty/LoyaltyDiscountBanner.tsx",
-      "whenToUse": "[AG] Banner 1-klik terapkan diskon loyalty/ulang tahun pada modal buat/edit reservasi.",
+      "whenToUse": "[AG] Banner read-only informatif hak diskon loyalty/ulang tahun pada modal buat/edit reservasi (klaim otomatis backend, max(manual, loyalty)).",
       "states": [
-        "default",
-        "applied"
+        "default"
       ],
       "reviewed": true
     },
@@ -322,6 +321,44 @@
         "loading"
       ],
       "reviewed": true
+    },
+    {
+      "name": "LiveChatRightSidebar",
+      "layer": "domain",
+      "path": "src/components/livechat/LiveChatRightSidebar.tsx",
+      "whenToUse": "Sidebar kanan Live Chat: detail percakapan, panel customer, aksi operasional (dispatch/resolve) dan tab pendukung dalam konteks chat aktif.",
+      "states": [
+        "default",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "reviewed": false
+    },
+    {
+      "name": "LiveChatStaffTimelineTab",
+      "layer": "domain",
+      "path": "src/components/livechat/LiveChatStaffTimelineTab.tsx",
+      "whenToUse": "Tab timeline staf di Live Chat untuk menampilkan riwayat/aktivitas penanganan staf secara kontekstual tanpa membuat halaman baru.",
+      "states": [
+        "default",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "reviewed": false
+    },
+    {
+      "name": "CustomerDetailPanel",
+      "layer": "domain",
+      "path": "src/components/livechat/CustomerDetailPanel.tsx",
+      "whenToUse": "Panel detail customer di Live Chat (identitas, kontak, konteks loyalitas/reservasi) untuk dipakai staf saat menangani percakapan.",
+      "states": [
+        "default",
+        "loading",
+        "empty"
+      ],
+      "reviewed": false
     },
     {
       "name": "ToggleSwitch",

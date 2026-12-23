@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Navigation, RefreshCw, AlertTriangle, Copy, Check } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { computeMapView, tileUrl, shouldPulseTherapistMarker, type LatLng } from '../../utils/dispatchMap';
+import { formatCoord } from '../../utils/geoUtils';
 
 /**
  * Modal peta ringan untuk CS: membandingkan titik motor Bidan (hijau) vs titik
@@ -34,7 +35,7 @@ export const DispatchMapModal: React.FC<DispatchMapModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   const handleCopyCoord = () => {
-    const targetCoord = customer ? `${customer.lat.toFixed(6)}, ${customer.lng.toFixed(6)}` : null;
+    const targetCoord = customer ? `${formatCoord(customer.lat)}, ${formatCoord(customer.lng)}` : null;
     if (!targetCoord) return;
     navigator.clipboard.writeText(targetCoord);
     setCopied(true);
@@ -75,11 +76,11 @@ export const DispatchMapModal: React.FC<DispatchMapModalProps> = ({
   );
   const routeUrl =
     therapist && customer
-      ? `https://www.google.com/maps/dir/?api=1&origin=${therapist.lat.toFixed(5)},${therapist.lng.toFixed(5)}&destination=${customer.lat.toFixed(5)},${customer.lng.toFixed(5)}`
+      ? `https://www.google.com/maps/dir/?api=1&origin=${therapist.lat},${therapist.lng}&destination=${customer.lat},${customer.lng}`
       : therapist
-        ? `https://www.google.com/maps/search/?api=1&query=${therapist.lat.toFixed(5)},${therapist.lng.toFixed(5)}`
+        ? `https://www.google.com/maps/search/?api=1&query=${therapist.lat},${therapist.lng}`
         : customer
-          ? `https://www.google.com/maps/search/?api=1&query=${customer.lat.toFixed(5)},${customer.lng.toFixed(5)}`
+          ? `https://www.google.com/maps/search/?api=1&query=${customer.lat},${customer.lng}`
           : '#';
 
   return (

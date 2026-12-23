@@ -9,7 +9,7 @@
 import type { WahaChat } from './client';
 
 export interface WahaChatPageOptions {
-  /** Jumlah chat per halaman. WAHA default 20 bila tidak diisi — selalu kirim eksplisit. */
+  /** Jumlah chat per halaman. WAHA default 20 bila tidak diisi �?" selalu kirim eksplisit. */
   limit?: number;
   /** Offset halaman (default 0). */
   offset?: number;
@@ -24,8 +24,14 @@ export interface WahaAllChatsOptions {
   pageDelayMs?: number;
   /** Callback progres: (jumlah terkumpul, offset berikutnya). */
   onPage?: (collected: number, nextOffset: number) => void;
-  /** Callback pembatalan: return false → loop berhenti rapi. */
+  /** Callback pembatalan: return false �+' loop berhenti rapi. */
   shouldContinue?: () => boolean;
+}
+
+export interface WahaAllChatsResult {
+  chats: WahaChat[];
+  truncated: boolean;
+  maxChats: number;
 }
 
 function finiteInt(raw: number | undefined, fallback: number): number {
@@ -50,17 +56,17 @@ export function normalizeChatPage(options: WahaChatPageOptions): { limit: number
 }
 
 /**
- * Varian strict: bila fetchPage mengembalikan [] tetapi error terakhir ada,
- * lempar error — "gagal jaringan" tidak boleh disamarkan sebagai "daftar habis".
+ * Varian strict + meta: bila fetchPage mengembalikan [] tetapi error terakhir ada,
+ * lempar error �?" "gagal jaringan" tidak boleh disamarkan sebagai "daftar habis".
  */
-export async function collectAllChatsStrict(
+export async function collectAllChatsStrictWithMeta(
   fetchPage: (options: WahaChatPageOptions) => Promise<WahaChat[]>,
   getError: () => unknown,
   setError: (error: unknown) => void,
   options: WahaAllChatsOptions = {}
-): Promise<WahaChat[]> {
+): Promise<WahaAllChatsResult> {
   setError(null);
-  return collectAllChats(async (pageOptions) => {
+  return collectAllChatsWithMeta(async (pageOptions) => {
     const page = await fetchPage(pageOptions);
     if (page.length === 0 && getError()) {
       const err = getError();
@@ -72,14 +78,29 @@ export async function collectAllChatsStrict(
 }
 
 /**
+ * Varian strict: bila fetchPage mengembalikan [] tetapi error terakhir ada,
+ * lempar error �?" "gagal jaringan" tidak boleh disamarkan sebagai "daftar habis".
+ * Wrapper kompatibel yang mengembalikan array chats saja.
+ */
+export async function collectAllChatsStrict(
+  fetchPage: (options: WahaChatPageOptions) => Promise<WahaChat[]>,
+  getError: () => unknown,
+  setError: (error: unknown) => void,
+  options: WahaAllChatsOptions = {}
+): Promise<WahaChat[]> {
+  const result = await collectAllChatsStrictWithMeta(fetchPage, getError, setError, options);
+  return result.chats;
+}
+
+/**
  * Ambil seluruh chat dengan memanggil `fetchPage` berurutan.
  * Berhenti bila: halaman kosong, halaman tidak penuh, provider mengembalikan
  * halaman duplikat (added === 0), `shouldContinue` false, atau mencapai `maxChats`.
  */
-export async function collectAllChats(
+export async function collectAllChatsWithMeta(
   fetchPage: (options: WahaChatPageOptions) => Promise<WahaChat[]>,
   options: WahaAllChatsOptions = {}
-): Promise<WahaChat[]> {
+): Promise<WahaAllChatsResult> {
   const pageSize = clampPageSize(options.pageSize);
   const maxChats = clampMaxChats(options.maxChats, pageSize);
   const pageDelayMs = Math.max(finiteInt(options.pageDelayMs, 100), 0);
@@ -110,7 +131,7 @@ export async function collectAllChats(
     offset += page.length;
     options.onPage?.(collected.length, offset);
 
-    // Provider mengabaikan offset / mengembalikan halaman duplikat → berhenti,
+    // Provider mengabaikan offset / mengembalikan halaman duplikat �+' berhenti,
     // jangan pernah infinite loop.
     if (added === 0) break;
     if (page.length < pageSize) break;
@@ -118,8 +139,19 @@ export async function collectAllChats(
   }
 
   if (hitCap) {
-    console.warn(`[WAHA CHAT PAGINATION] maxChats=${maxChats} tercapai — daftar chat mungkin terpotong.`);
+    console.warn(`[WAHA CHAT PAGINATION] maxChats=${maxChats} tercapai �?" daftar chat mungkin terpotong.`);
   }
 
-  return collected;
+  return { chats: collected, truncated: hitCap, maxChats };
+}
+
+/**
+ * Wrapper kompatibel: mengembalikan array chats saja.
+ */
+export async function collectAllChats(
+  fetchPage: (options: WahaChatPageOptions) => Promise<WahaChat[]>,
+  options: WahaAllChatsOptions = {}
+): Promise<WahaChat[]> {
+  const result = await collectAllChatsWithMeta(fetchPage, options);
+  return result.chats;
 }

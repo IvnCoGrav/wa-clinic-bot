@@ -6,6 +6,7 @@ import { GRAPH_API_VERSION, GRAPH_API_BASE_URL } from '../integrations/whatsapp/
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { isDummyOrTestContact } from '../utils/dummy-filter';
 import { hasBypassLabel, checkCustomerBypass } from '../utils/customer-bypass';
+import { resolveContactPolicy } from '../utils/contact-policy';
 import { prisma } from '../db/client';
 import { maskPhoneWithTenantSuffix } from '../utils/pii-masker';
 import { normalizePhoneToE164 } from '../utils/phone-normalizer';
@@ -470,18 +471,16 @@ export class CapiService {
     //    Pengecualian: PageView adalah sinyal WEB anonim (BEACON, tanpa nomor WA),
     //    tidak boleh dipalatkan filter dummy-contact nomor HP.
     const isPageViewEvent = eventName === 'PageView';
-    if (
-      !isPageViewEvent && (
-      customer?.is_sandbox_test ||
-      customer?.is_internal_staff ||
-      isDummyOrTestContact(customer?.phone, customer?.name, customer?.is_sandbox_test) ||
-      customer?.is_admin_labeled === true ||
-      hasBypassLabel(customer) ||
-      (await checkCustomerBypass({ customerId: customer?.id, phone: customer?.phone, tenantId }))
-      )
-    ) {
-      console.log(`[CAPI GUARD] Skipped sending ${eventName} to Meta CAPI for sandbox/dummy/bypass/internal-staff contact (skip/admin cs): ${maskPhoneWithTenantSuffix(customer?.phone)}`);
-      return { success: false, message: 'Skipped: Sandbox, dummy test, or non-customer bypass contact (skip/admin cs)' };
+    if (!isPageViewEvent) {
+      const capiPolicy = customer ? resolveContactPolicy(customer) : null;
+      const blockedByPolicy = capiPolicy ? !capiPolicy.allowAdAttributionAndCapi : false;
+      const blockedByNonPolicy =
+        isDummyOrTestContact(customer?.phone, customer?.name, customer?.is_sandbox_test) ||
+        (await checkCustomerBypass({ customerId: customer?.id, phone: customer?.phone, tenantId }));
+      if (blockedByPolicy || blockedByNonPolicy) {
+        console.log(`[CAPI GUARD] Skipped sending ${eventName} to Meta CAPI for sandbox/dummy/bypass/internal-staff contact (skip/admin cs): ${maskPhoneWithTenantSuffix(customer?.phone)}`);
+        return { success: false, message: 'Skipped: Sandbox, dummy test, or non-customer bypass contact (skip/admin cs)' };
+      }
     }
 
     // 1b. Centralized Event Cooldown Guard (Anti-Burst & Idempotency)

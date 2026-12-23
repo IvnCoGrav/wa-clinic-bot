@@ -4,13 +4,14 @@ import { LocationSource } from '@prisma/client';
 import { getCustomerRepository } from '../repositories/customer.repository';
 import { pickGpsTier, type GpsCandidate } from '../domain/gps-tier';
 import { STAFF_VERIFIED_LOCATION_LABEL } from '../domain/location-source';
+import { extractLocationEvidence } from '../domain/location-evidence';
 import { logBestEffortError } from '../utils/safe-catch';
 
 export interface RefreshCustomerLocationResult {
   success: boolean;
   data?: {
     customerId: string;
-    source: 'bidan_shareloc' | 'customer_shareloc' | 'db_coords' | 'geocoding' | 'url_coords' | 'url_text_geocoded' | 'manual_staff';
+    source: 'bidan_shareloc' | 'customer_shareloc' | 'db_coords' | 'geocoding' | 'url_coords' | 'url_text_geocoded' | 'manual_staff' | 'geo_coords' | 'pin_coords';
     sourceLabel: string;
     lat: number;
     lng: number;
@@ -83,24 +84,14 @@ export async function refreshCustomerLocationAndOngkir(
       return null;
     };
 
-    const extractFromText = (text: string): { lat: number; lng: number; detail: string } | null => {
+    const extractFromText = (text: string): { lat?: number; lng?: number; url?: string; detail: string } | null => {
       if (!text) return null;
-      // [LOCATION SHARE: Lat -7.x, Lng 112.x] or [Shared Location: -7.x, 112.x]
-      const re1 = /\[LOCATION\s+SHARE:\s*Lat\s*(-?\d+\.\d+)\s*,\s*Lng\s*(-?\d+\.\d+)\s*\]/i;
-      const m1 = text.match(re1);
-      if (m1) return { lat: parseFloat(m1[1]), lng: parseFloat(m1[2]), detail: 'text [LOCATION SHARE]' };
-      const re2 = /\[Shared\s+Location:\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*\]/i;
-      const m2 = text.match(re2);
-      if (m2) return { lat: parseFloat(m2[1]), lng: parseFloat(m2[2]), detail: 'text [Shared Location]' };
-      // Try Google Maps URL extraction (sync part)
-      try {
-        const { extractGoogleMapsUrls, extractCoordinatesFromUrlString } = require('../utils/google-maps-url-resolver');
-        const urls: string[] = extractGoogleMapsUrls(text);
-        for (const u of urls) {
-          const c = extractCoordinatesFromUrlString(u);
-          if (c) return { lat: c.lat, lng: c.lng, detail: `url ${u.slice(0, 40)}` };
-        }
-      } catch { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
+      // Satu seam bukti lokasi (link Maps / geo: URI / pin koordinat teks).
+      const evidences = extractLocationEvidence(text);
+      const withCoords = evidences.find((e) => e.lat != null && e.lng != null);
+      if (withCoords) return { lat: withCoords.lat, lng: withCoords.lng, detail: `text ${withCoords.kind}` };
+      const withUrl = evidences.find((e) => !!e.url);
+      if (withUrl) return { url: withUrl.url, detail: `text ${withUrl.kind} (url)` };
       return null;
     };
 
@@ -113,19 +104,17 @@ export async function refreshCustomerLocationAndOngkir(
       const content: string = msg.content || '';
       const payloadCoords = extractFromPayloadRaw(msg);
       const textCoords = !payloadCoords ? extractFromText(content) : null;
-      let coords = payloadCoords || textCoords;
-      // Try async shortlink resolve if still no coords but contains google maps url
-      if (!coords && content && /maps\.app\.goo\.gl|google\.[a-z.]+\/maps/i.test(content)) {
+      let coords: any = payloadCoords || (textCoords && textCoords.lat != null && textCoords.lng != null
+        ? { lat: textCoords.lat, lng: textCoords.lng, detail: textCoords.detail }
+        : null);
+      // Bukti ber-URL tanpa koordinat sinkron (shortlink) → resolve async via seam.
+      if (!coords && textCoords?.url) {
         try {
-          const { extractGoogleMapsUrls, resolveLocationFromUrl } = await import('./location-resolver.service');
-          const urls = extractGoogleMapsUrls(content);
-          for (const u of urls) {
-            const res = await resolveLocationFromUrl(u, tenantId);
-            if (res.success && res.lat != null && res.lng != null) {
-              coords = { lat: res.lat, lng: res.lng, detail: `resolved ${u.slice(0, 40)}` };
-              (coords as any).resolverResult = res;
-              break;
-            }
+          const { resolveLocationFromUrl } = await import('./location-resolver.service');
+          const res = await resolveLocationFromUrl(textCoords.url, tenantId);
+          if (res.success && res.lat != null && res.lng != null) {
+            coords = { lat: res.lat, lng: res.lng, detail: `resolved ${textCoords.url.slice(0, 40)}` };
+            (coords as any).resolverResult = res;
           }
         } catch (_scErr3) { logBestEffortError('customer_location_refresh.best_effort', _scErr3); }
       }
@@ -160,7 +149,7 @@ export async function refreshCustomerLocationAndOngkir(
       if (tier1Candidate && tier2Candidate) break;
     }
 
-    let chosen: { lat: number; lng: number; source: 'bidan_shareloc' | 'customer_shareloc' | 'db_coords' | 'geocoding' | 'url_coords' | 'url_text_geocoded' | 'manual_staff'; sourceLabel: string; detail: string } | null = null;
+    let chosen: { lat: number; lng: number; source: 'bidan_shareloc' | 'customer_shareloc' | 'db_coords' | 'geocoding' | 'url_coords' | 'url_text_geocoded' | 'manual_staff' | 'geo_coords' | 'pin_coords'; sourceLabel: string; detail: string } | null = null;
 
     const tierCandidates: GpsCandidate[] = [];
     if (tier1Candidate) {
@@ -250,7 +239,7 @@ export async function refreshCustomerLocationAndOngkir(
       refreshedAt: nowIso,
     };
 
-    const isCustomerPin = chosen.source === 'customer_shareloc' || chosen.source === 'url_coords';
+    const isCustomerPin = chosen.source === 'customer_shareloc' || chosen.source === 'url_coords' || chosen.source === 'geo_coords' || chosen.source === 'pin_coords';
     const isStaffPin = chosen.source === 'bidan_shareloc';
     const isPinSourceChosen = isCustomerPin || isStaffPin; // presisi (D4), tapi bukan konfirmasi customer
 

@@ -11,6 +11,7 @@ import { isGenericCustomerName } from '../utils/name-sanitizer';
 import { logBestEffortError } from '../utils/safe-catch';
 import { parseProviderTimestamp } from './ingress/inbound-guard.service';
 import { resolveChatIdentity } from '../domain/waha-chat-identity';
+import { extractWahaLocation, type WahaLocationParseResult } from '../utils/waha-location-parser';
 
 export interface WahaHistorySyncResult {
   success: boolean;
@@ -20,6 +21,7 @@ export interface WahaHistorySyncResult {
   totalChats: number;
   nextOffset: number;
   hasMore: boolean;
+  truncated?: boolean;
   error?: string;
 }
 
@@ -32,6 +34,7 @@ export interface BackgroundSyncProgress {
   totalChats: number;
   currentChatName?: string;
   currentOffset: number;
+  truncated?: boolean;
   error?: string;
   startedAt?: Date;
   completedAt?: Date;
@@ -83,7 +86,10 @@ function isMediaOrNonText(m: any): boolean {
     type === 'video' ||
     type === 'document' ||
     type === 'sticker' ||
-    type === 'location'
+    type === 'location' ||
+    type === 'live_location' ||
+    type === 'livelocation' ||
+    type === 'live_location_message'
   );
 }
 
@@ -95,7 +101,48 @@ function resolveMediaPlaceholder(msgType: string): string {
   if (t === 'video') return '[VIDEO]';
   if (t === 'document') return '[DOCUMENT]';
   if (t === 'location') return '[LOCATION]';
+  if (t === 'live_location' || t === 'livelocation' || t === 'live_location_message') return '[LIVE_LOCATION]';
   return '[MEDIA]';
+}
+
+interface HistoryLocationInfo {
+  parse: WahaLocationParseResult;
+  isLive: boolean;
+  address?: string;
+  name?: string;
+  accuracyM: number | null;
+}
+
+/**
+ * [FASE 6D] Baca lokasi dari satu pesan history WAHA memakai parser kanonis
+ * (`extractWahaLocation`) + metadata alamat/akurasi bila tersedia. Tidak ada
+ * regex koordinat baru; bentuk payload history bisa top-level maupun `_data.message`.
+ */
+function readHistoryLocation(msg: any): HistoryLocationInfo {
+  const parse = extractWahaLocation(msg);
+  const locMsg =
+    msg?._data?.message?.locationMessage ||
+    msg?.message?.locationMessage ||
+    msg?._data?.message?.liveLocationMessage ||
+    msg?.message?.liveLocationMessage ||
+    null;
+  const rawType = String(msg?.type || '').toLowerCase();
+  const isLive = Boolean(
+    msg?._data?.message?.liveLocationMessage ||
+      msg?.message?.liveLocationMessage ||
+      rawType === 'live_location' ||
+      rawType === 'livelocation' ||
+      rawType === 'live_location_message'
+  );
+  const pickText = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const accuracyRaw = msg?.location?.accuracy ?? locMsg?.accuracyInMeters;
+  return {
+    parse,
+    isLive,
+    address: pickText(msg?.location?.address) || pickText(locMsg?.address),
+    name: pickText(msg?.location?.name) || pickText(locMsg?.name),
+    accuracyM: typeof accuracyRaw === 'number' && Number.isFinite(accuracyRaw) ? accuracyRaw : null,
+  };
 }
 
 /**
@@ -227,7 +274,7 @@ export class WahaHistorySyncService {
         }
 
         // WAHA default limit=20 → WAJIB paginasi agar seluruh chat terbaca.
-        const chats = await client.getAllChats({
+        const chatsResult = await client.getAllChatsWithMeta({
           pageSize: 200,
           shouldContinue: () => this.syncRunTokens.get(tenantId) === runToken,
           onPage: (collected) => {
@@ -236,8 +283,10 @@ export class WahaHistorySyncService {
             this.publishProgress(tenantId, initialProgress);
           },
         });
+        const chats = chatsResult.chats;
         const totalChats = chats.length;
         initialProgress.totalChats = totalChats;
+        initialProgress.truncated = chatsResult.truncated === true;
         this.publishProgress(tenantId, initialProgress);
 
         // Dibatalkan saat masih mengambil daftar chat → tutup rapi, jangan lanjut.
@@ -284,7 +333,7 @@ export class WahaHistorySyncService {
 
             const rawMessages = await client.getMessages(targetChatId, messagesPerChat);
             const validMessages = (rawMessages || [])
-              .filter((m) => (m.body && typeof m.body === 'string' && m.body.trim().length > 0) || isMediaOrNonText(m))
+              .filter((m) => (m.body && typeof m.body === 'string' && m.body.trim().length > 0) || isMediaOrNonText(m) || extractWahaLocation(m).isLocationMsgType)
               .sort((a, b) => ((a as any).timestamp || 0) - ((b as any).timestamp || 0));
 
             // Jangan buat customer/conversation kosong untuk chat tanpa pesan valid.
@@ -351,14 +400,32 @@ export class WahaHistorySyncService {
 
               let content = typeof msg.body === 'string' ? msg.body.trim() : '';
               const msgType = String((msg as any).type || '').toLowerCase();
-              const isMedia = isMediaOrNonText(msg);
+              // [FASE 6D] Lokasi history dibaca parser kanonis & disimpan koordinatnya,
+              // bukan dibuang jadi placeholder media.
+              const locInfo = readHistoryLocation(msg as any);
+              const locParse = locInfo.parse;
+              const isLocationMsg =
+                locParse.hasRealLocation || locParse.isLocationMsgType || /^(live_?location|location)$/i.test(msgType);
+              const isMedia = isMediaOrNonText(msg) && !isLocationMsg;
 
               if (!content) {
-                content = resolveMediaPlaceholder(msgType);
+                content = resolveMediaPlaceholder(locInfo.isLive ? 'live_location' : msgType);
               }
 
               let payloadRaw: any = undefined;
-              if (isMedia) {
+              if (locParse.hasRealLocation) {
+                payloadRaw = {
+                  id: msg.id,
+                  type: locInfo.isLive ? 'live_location' : 'location',
+                  location: {
+                    latitude: locParse.rawLat,
+                    longitude: locParse.rawLng,
+                    ...(locInfo.isLive ? { isLive: true } : {}),
+                    ...(locInfo.address ? { address: locInfo.address } : {}),
+                    ...(locInfo.name ? { name: locInfo.name } : {}),
+                  },
+                };
+              } else if (isMedia) {
                 try {
                   const { mediaService } = await import('./media.service');
                   const buffer = await client.downloadMedia(msg.id, targetChatId);
@@ -414,6 +481,31 @@ export class WahaHistorySyncService {
                 payloadRaw,
               });
               chatSynced++;
+              // [FASE 6D/D8] Ingest GPS history lewat seam kanonis. Guard timestamp
+              // ada di ingestGpsPin; TIDAK memanggil markShareLocationSent/notifikasi.
+              if (!msg.fromMe && locParse.hasRealLocation) {
+                try {
+                  const { locationIngestService, buildPinIncomingMessage } = await import('./location-ingest.service');
+                  await locationIngestService.ingestGpsPin({
+                    customer,
+                    incomingMessage: buildPinIncomingMessage({
+                      latitude: locParse.rawLat,
+                      longitude: locParse.rawLng,
+                      address: locInfo.address,
+                      name: locInfo.name,
+                      isLive: locInfo.isLive,
+                      accuracyM: locInfo.accuracyM,
+                    }),
+                    tenantId,
+                    source: 'history',
+                    messageTimestamp: msgDate ?? undefined,
+                  });
+                } catch (e: any) {
+                  console.warn(
+                    JSON.stringify({ event: 'HISTORY_LOCATION_INGEST_ERROR', waMessageId: msg.id, error: e?.message || String(e) })
+                  );
+                }
+              }
             }
 
             if (latestMsgDate) {
@@ -499,8 +591,11 @@ export class WahaHistorySyncService {
 
       // Paginasi penuh: batch offset/limit tetap dipotong di bawah, tetapi
       // daftar sumbernya tidak lagi dibatasi 20 chat oleh WAHA.
-      const chats = await client.getAllChats({ pageSize: 200 });
+      // [AG][M-3] Bawa metadata truncated apa adanya (cap WAHA) agar UI tidak klaim selesai penuh.
+      const chatsMeta = await client.getAllChatsWithMeta({ pageSize: 200 });
+      const chats = chatsMeta.chats;
       const totalChats = chats.length;
+      const truncated = chatsMeta.truncated === true;
       const batch = chats.slice(offset, offset + limit);
 
       let syncedChats = 0;
@@ -534,7 +629,7 @@ export class WahaHistorySyncService {
 
         const rawMessages = await client.getMessages(targetChatId, messagesPerChat);
         const validMessages = (rawMessages || [])
-          .filter((m) => (m.body && typeof m.body === 'string' && m.body.trim().length > 0) || isMediaOrNonText(m))
+          .filter((m) => (m.body && typeof m.body === 'string' && m.body.trim().length > 0) || isMediaOrNonText(m) || extractWahaLocation(m).isLocationMsgType)
           .sort((a, b) => ((a as any).timestamp || 0) - ((b as any).timestamp || 0));
 
         // Jangan buat customer/conversation kosong untuk chat tanpa pesan valid.
@@ -601,14 +696,32 @@ export class WahaHistorySyncService {
 
           let content = typeof msg.body === 'string' ? msg.body.trim() : '';
           const msgType = String((msg as any).type || '').toLowerCase();
-          const isMedia = isMediaOrNonText(msg);
+          // [FASE 6D] Lokasi history dibaca parser kanonis & disimpan koordinatnya,
+          // bukan dibuang jadi placeholder media.
+          const locInfo = readHistoryLocation(msg as any);
+          const locParse = locInfo.parse;
+          const isLocationMsg =
+            locParse.hasRealLocation || locParse.isLocationMsgType || /^(live_?location|location)$/i.test(msgType);
+          const isMedia = isMediaOrNonText(msg) && !isLocationMsg;
 
           if (!content) {
-            content = resolveMediaPlaceholder(msgType);
+            content = resolveMediaPlaceholder(locInfo.isLive ? 'live_location' : msgType);
           }
 
           let payloadRaw: any = undefined;
-          if (isMedia) {
+          if (locParse.hasRealLocation) {
+            payloadRaw = {
+              id: msg.id,
+              type: locInfo.isLive ? 'live_location' : 'location',
+              location: {
+                latitude: locParse.rawLat,
+                longitude: locParse.rawLng,
+                ...(locInfo.isLive ? { isLive: true } : {}),
+                ...(locInfo.address ? { address: locInfo.address } : {}),
+                ...(locInfo.name ? { name: locInfo.name } : {}),
+              },
+            };
+          } else if (isMedia) {
             try {
               const { mediaService } = await import('./media.service');
               const buffer = await client.downloadMedia(msg.id, targetChatId);
@@ -664,6 +777,31 @@ export class WahaHistorySyncService {
             payloadRaw,
           });
           chatSynced++;
+          // [FASE 6D/D8] Ingest GPS history lewat seam kanonis. Guard timestamp
+          // ada di ingestGpsPin; TIDAK memanggil markShareLocationSent/notifikasi.
+          if (!msg.fromMe && locParse.hasRealLocation) {
+            try {
+              const { locationIngestService, buildPinIncomingMessage } = await import('./location-ingest.service');
+              await locationIngestService.ingestGpsPin({
+                customer,
+                incomingMessage: buildPinIncomingMessage({
+                  latitude: locParse.rawLat,
+                  longitude: locParse.rawLng,
+                  address: locInfo.address,
+                  name: locInfo.name,
+                  isLive: locInfo.isLive,
+                  accuracyM: locInfo.accuracyM,
+                }),
+                tenantId,
+                source: 'history',
+                messageTimestamp: msgDate ?? undefined,
+              });
+            } catch (e: any) {
+              console.warn(
+                JSON.stringify({ event: 'HISTORY_LOCATION_INGEST_ERROR', waMessageId: msg.id, error: e?.message || String(e) })
+              );
+            }
+          }
         }
 
         // Sinkronkan waktu percakapan (last_message_at & updated_at) dengan waktu asli pesan terakhir WhatsApp
@@ -703,10 +841,11 @@ export class WahaHistorySyncService {
         totalChats,
         nextOffset: offset + batch.length,
         hasMore: offset + batch.length < totalChats,
+        truncated,
       };
     } catch (err: any) {
       console.error('[WAHA SYNC] History sync failed:', err.message);
-      return { success: false, syncedChats: 0, skippedChats: 0, syncedMessages: 0, totalChats: 0, nextOffset: offset, hasMore: false, error: err.message };
+      return { success: false, syncedChats: 0, skippedChats: 0, syncedMessages: 0, totalChats: 0, nextOffset: offset, hasMore: false, truncated: false, error: err.message };
     }
   }
 }

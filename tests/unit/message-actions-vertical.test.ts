@@ -155,6 +155,54 @@ describe('Vertical Message Operations Hardening (KNOWN #358 Fase 2)', () => {
       );
     });
 
+    it('S4/GB (audit by-design): soft-delete mempertahankan teks asli di DB + SSE, hanya menandai is_revoked', async () => {
+      vi.spyOn(responseCacheService, 'invalidatePrefix').mockResolvedValue(undefined as any);
+      const publishSpy = vi.spyOn(getLiveChatHub(), 'publish').mockResolvedValue(undefined as any);
+
+      const updateManySpy = vi.fn().mockResolvedValue({ count: 1 });
+      (prisma.message as any).findFirst = vi.fn().mockResolvedValue({
+        id: 'msg-audit-1',
+        tenant_id: TENANT,
+        conversation_id: 'conv-audit-1',
+        wa_message_id: '3EB0AUDIT1',
+        content: 'Teks asli sensitif yang harus tetap audit-able',
+        payload_raw: { source: 'live' },
+      });
+      (prisma.message as any).updateMany = updateManySpy;
+      (prisma.conversation as any).findFirst = vi.fn().mockResolvedValue({ id: 'conv-audit-1', session_data: {} });
+
+      const ok = await messageService.markMessageDeleted('3EB0AUDIT1', TENANT, 'CUSTOMER');
+      expect(ok).toBe(true);
+
+      // Teks asli TIDAK ditimpa placeholder hapus; tetap tersimpan untuk audit staf.
+      expect(updateManySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'msg-audit-1', tenant_id: TENANT },
+          data: expect.objectContaining({
+            content: 'Teks asli sensitif yang harus tetap audit-able',
+            is_revoked: true,
+            revoked_by: 'CUSTOMER',
+            payload_raw: expect.objectContaining({
+              is_revoked: true,
+              revoked_by: 'CUSTOMER',
+            }),
+          }),
+        })
+      );
+
+      // SSE juga membawa content asli agar bubble abu-abu LiveChat tetap bisa menampilkan audit.
+      expect(publishSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'message.updated',
+          payload: expect.objectContaining({
+            messageId: 'msg-audit-1',
+            content: 'Teks asli sensitif yang harus tetap audit-able',
+            isRevoked: true,
+          }),
+        })
+      );
+    });
+
     it('A-008: file migrasi backfill kolom is_revoked tersedia dan idempoten', () => {
       expect(fs.existsSync(BACKFILL_MIGRATION_PATH)).toBe(true);
       const sql = fs.readFileSync(BACKFILL_MIGRATION_PATH, 'utf8');

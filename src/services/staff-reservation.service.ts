@@ -20,7 +20,12 @@ import {
 import { getRollingFollowUpMessage, getRollingVariant } from '../config/followup-templates';
 import { sanitizeCustomerNameForGreeting } from '../utils/name-sanitizer';
 import { ensureStaffSignature } from '../utils/staff-signature';
-import { computeCurrentAge } from '../utils/age-calculator';
+import { selectTaskChildren, type StaffTaskChild } from '../domain/child-display';
+
+// [ISU-1B] Seam anak kanonis dipindah ke domain/child-display agar Sheets/trip
+// bisa memakai tanpa siklus import; ekspor lama dipertahankan dari sini.
+export { selectTaskChildren };
+export type { StaffTaskChild, SelectableChild } from '../domain/child-display';
 import { getBrandIdentityAsync } from '../config/brand';
 import { addressesMatch, isRegionCompatible } from '../domain/customer-address';
 import { resolveTaskLocationPrecedence } from '../domain/location-adequacy';
@@ -34,13 +39,6 @@ import { computeItineraryDelays } from '../domain/delay-watchdog';
 import { isStaffTherapistRole } from '../domain/staff-role';
 import { getDelayWatchdogSettings } from '../config/delay-watchdog-config';
 import { logBestEffortError } from '../utils/safe-catch';
-
-export interface StaffTaskChild {
-  name: string;
-  rawAgeText: string | null;
-  birthDate: string | null;
-  currentAge?: string;
-}
 
 export interface StaffTaskAddress {
   kelurahan: string | null;
@@ -178,57 +176,6 @@ async function buildStaffTaskPricing(
  * Dedupe teknis non-semantik: kelurahan tidak diulang bila sudah terkandung
  * di teks alamat lengkap (data lama sempat mencemari kolom kelurahan).
  */
-type SelectableChild = {
-  name?: string | null;
-  raw_age_text?: string | null;
-  birth_date?: Date | string | null;
-  age_months_at_registration?: number | null;
-  created_at?: Date | string | null;
-};
-
-/**
- * Fase 1.1: Sumber anak untuk kartu tugas terapis.
- *
- * `r.children` (relasi via `reservation_id`) = anak yang BENAR-BENAR didaftarkan
- * pada reservasi ini → sumber kebenaran. `cust.children` = SEMUA anak pada profil
- * customer → dipakai HANYA sebagai fallback untuk reservasi lama yang belum
- * mengaitkan anak (relasi reservasi kosong). Tanpa gating ini, kartu 1 booking
- * menampilkan seluruh anak customer (mis. Budi 2th & Ani 6bln padahal booking Ani).
- *
- * Dedupe dinormalkan (trim + collapse spasi + lowercase) karena nama sama bisa
- * datang dari dua relasi; anak kembar bernama identik tetap digabung sesuai
- * constraint DB `@@unique([customer_id, name])`.
- */
-export function selectTaskChildren(
-  reservationChildren: SelectableChild[] | null | undefined,
-  customerChildren: SelectableChild[] | null | undefined
-): StaffTaskChild[] {
-  const reservationList = (reservationChildren || []).filter((c) => !!c?.name);
-  const source = reservationList.length > 0 ? reservationList : customerChildren || [];
-
-  const map = new Map<string, StaffTaskChild>();
-  for (const ch of source) {
-    const name = String(ch?.name || '').trim();
-    if (!name) continue;
-    const key = name.toLowerCase().replace(/\s+/g, ' ');
-    if (map.has(key)) continue;
-    const bd = ch?.birth_date;
-    const birthDate = bd ? (bd instanceof Date ? bd.toISOString() : new Date(bd).toISOString()) : null;
-    map.set(key, {
-      name,
-      rawAgeText: ch?.raw_age_text || null,
-      birthDate,
-      currentAge: computeCurrentAge({
-        birthDate: bd ? (bd instanceof Date ? bd : new Date(bd)) : null,
-        ageMonthsAtRegistration: ch?.age_months_at_registration ?? null,
-        registeredAt: (ch as any)?.created_at ?? null,
-        rawAgeText: ch?.raw_age_text || null,
-      }),
-    });
-  }
-  return Array.from(map.values());
-}
-
 /**
  * Apakah nilai kolom `kelurahan` sebenarnya bukan nama kelurahan, melainkan
  * detail alamat jalan/perumahan (data lama sempat tercemar). Bila demikian,
@@ -1961,7 +1908,8 @@ export class StaffReservationService {
       // tanpa NEXT akibat create parsial gagal) WAJIB tetap memicu retry idempoten.
       try {
         const { reservationLifecycleService } = await import('./reservation-lifecycle.service');
-        if (updated.status === 'completed' && reservation.booking_date) {
+        // [AG] Fase 2: lifecycle dipanggil walau booking_date null agar confirm loyalty jalan.
+        if (updated.status === 'completed') {
           const existingNext = await (prisma as any).followUp?.findFirst?.({
             where: {
               reservation_id: reservationId,
@@ -1986,13 +1934,13 @@ export class StaffReservationService {
             await reservationLifecycleService.onReservationCompleted({
               customerId: reservation.customer_id,
               reservationId: reservation.id,
-              bookingDate: reservation.booking_date,
+              bookingDate: reservation.booking_date ?? null,
               treatmentCategory: reservation.treatment_category,
               tenantId,
             });
           }
         } else {
-          console.warn(`[STAFF RESERVATION] recordPayment: reservasi ${reservation.id} completed tanpa booking_date, sheets sync dilewati`);
+          console.warn(`[STAFF RESERVATION] recordPayment: reservasi ${reservation.id} belum completed, lifecycle dilewati`);
         }
       } catch (fuErr: any) {
         console.warn('[STAFF RESERVATION] Failed to trigger follow-up on payment:', fuErr.message);
@@ -2550,17 +2498,15 @@ export class StaffReservationService {
       // sehingga efek samping penyelesaian hilang senyap.
       try {
         const { reservationLifecycleService } = await import('./reservation-lifecycle.service');
-        if (reservation.booking_date) {
-          await reservationLifecycleService.onReservationCompleted({
-            customerId: reservation.customer_id,
-            reservationId: reservation.id,
-            bookingDate: reservation.booking_date,
-            treatmentCategory: reservation.treatment_category,
-            tenantId,
-          });
-        } else {
-          console.warn(`[STAFF RESERVATION] completeTask: reservasi ${reservation.id} completed tanpa booking_date, sheets sync dilewati`);
-        }
+        // [AG] Fase 2: bookingDate boleh null — lifecycle mengkonfirmasi loyalty
+        // dulu lalu melewati efek follow-up yang membutuhkan tanggal.
+        await reservationLifecycleService.onReservationCompleted({
+          customerId: reservation.customer_id,
+          reservationId: reservation.id,
+          bookingDate: reservation.booking_date ?? null,
+          treatmentCategory: reservation.treatment_category,
+          tenantId,
+        });
       } catch (lcErr: any) {
         console.warn('[STAFF RESERVATION] completeTask lifecycle warning:', lcErr?.message);
       }

@@ -48,26 +48,12 @@ export function isSystemLabelName(name: string): boolean {
  * - Tidak ada event Meta Pixel / CAPI yang dikirimkan
  * - Tidak ada penghitungan / evaluasi MQL
  */
-export function isBypassLabelName(labelName: string): boolean {
-  if (!labelName) return false;
-  const clean = labelName.toLowerCase().replace(/[^a-z0-9]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!clean) return false;
-
-  // Match "skip" (kata mandiri atau awalan/akhiran)
-  if (clean === 'skip' || clean.startsWith('skip ') || clean.endsWith(' skip')) {
-    return true;
-  }
-
-  // Match "admin cs", "admin (cs)", "admin-cs", "admin_cs", atau kata "admin"
-  if (clean === 'admin' || clean === 'admin cs' || clean === 'cs admin' || (clean.includes('admin') && clean.includes('cs'))) {
-    return true;
-  }
-
-  return false;
-}
+import { isBypassLabelName, hasBypassLabel } from './contact-policy';
+export { isBypassLabelName, hasBypassLabel, isInternalStaffContact, resolveContactPolicy } from './contact-policy';
+export type { ContactClass, ContactCapabilities } from './contact-policy';
 
 /**
- * Nilai `name` label bypass untuk query Prisma `in` — single source, dipakai
+ * Nilai ame label bypass untuk query Prisma in - single source, dipakai
  * worker & reschedule agar tidak menyebar hardcode array di banyak file.
  */
 export const BYPASS_LABEL_PRISMA_IN: readonly string[] = [
@@ -83,9 +69,8 @@ export const BYPASS_LABEL_PRISMA_IN: readonly string[] = [
 ] as const;
 
 /**
- * Filter Prisma `customer` untuk MENGECUALIKAN kontak bypass/admin/sandbox/blocked.
- * Central seam — dipakai `processDueFollowUps` & `rescheduleOverdueFollowUps`
- * agar daftar hardcode tidak duplikasi (Anti-Spaghetti).
+ * Filter Prisma customer untuk MENGECUALIKAN kontak bypass/admin/sandbox/blocked.
+ * Central seam - dipakai processDueFollowUps & escheduleOverdueFollowUps\n * agar daftar hardcode tidak duplikasi (Anti-Spaghetti).
  */
 export function buildNonBypassCustomerWhere(): Record<string, unknown> {
   return {
@@ -101,138 +86,6 @@ export function buildNonBypassCustomerWhere(): Record<string, unknown> {
         },
       },
     },
-  };
-}
-
-/**
- * Memeriksa apakah objek customer in-memory memiliki label bypass.
- * Mendukung berbagai format customer Prisma atau DTO:
- * - customer.is_admin_labeled === true
- * - customer.labels: array of CustomerLabel ({ label: { name: string } }) atau Label ({ name: string }) atau string[]
- */
-export function hasBypassLabel(customerOrLabels: any): boolean {
-  if (!customerOrLabels) return false;
-
-  // Jika input berupa array label langsung
-  if (Array.isArray(customerOrLabels)) {
-    return customerOrLabels.some((item) => {
-      const name = typeof item === 'string' ? item : item?.label?.name || item?.name;
-      return typeof name === 'string' && isBypassLabelName(name);
-    });
-  }
-
-  // Jika input berupa objek customer
-  if (customerOrLabels.is_admin_labeled === true) {
-    return true;
-  }
-
-  if (Array.isArray(customerOrLabels.labels)) {
-    return customerOrLabels.labels.some((item: any) => {
-      const name = typeof item === 'string' ? item : item?.label?.name || item?.name;
-      return typeof name === 'string' && isBypassLabelName(name);
-    });
-  }
-
-  return false;
-}
-
-export type ContactClass =
-  | 'PATIENT'
-  | 'INTERNAL_STAFF'
-  | 'SANDBOX_QA'
-  | 'ADMIN_BYPASS'
-  | 'BLOCKED';
-
-export interface ContactCapabilities {
-  contactClass: ContactClass;
-  allowLiveChat: boolean;
-  allowAiBot: boolean;
-  allowAutoReservation: boolean;
-  allowLocationTracking: boolean;
-  allowPaymentProofVision: boolean;
-  allowAdAttributionAndCapi: boolean;
-  allowFollowUpAndMql: boolean;
-  allowGoogleContactsSync: boolean;
-  allowPatientAnalyticsAndExport: boolean;
-}
-
-/** Cek apakah objek customer berstatus staf internal (koordinasi CS/Bidan). */
-export function isInternalStaffContact(customer: any): boolean {
-  return Boolean(customer?.is_internal_staff);
-}
-
-/**
- * Single Source of Truth kapabilitas kontak: memisahkan pasien riil dari
- * staf internal, sandbox QA, admin bypass, dan kontak terblokir.
- */
-export function resolveContactPolicy(customer: any): ContactCapabilities {
-  if (customer?.status === 'blocked') {
-    return {
-      contactClass: 'BLOCKED',
-      allowLiveChat: true,
-      allowAiBot: false,
-      allowAutoReservation: false,
-      allowLocationTracking: false,
-      allowPaymentProofVision: false,
-      allowAdAttributionAndCapi: false,
-      allowFollowUpAndMql: false,
-      allowGoogleContactsSync: false,
-      allowPatientAnalyticsAndExport: false,
-    };
-  }
-  if (isInternalStaffContact(customer)) {
-    return {
-      contactClass: 'INTERNAL_STAFF',
-      allowLiveChat: true,
-      allowAiBot: false,
-      allowAutoReservation: false,
-      allowLocationTracking: false,
-      allowPaymentProofVision: false,
-      allowAdAttributionAndCapi: false,
-      allowFollowUpAndMql: false,
-      allowGoogleContactsSync: false,
-      allowPatientAnalyticsAndExport: false,
-    };
-  }
-  if (customer?.is_sandbox_test) {
-    return {
-      contactClass: 'SANDBOX_QA',
-      allowLiveChat: true,
-      allowAiBot: true,
-      allowAutoReservation: true,
-      allowLocationTracking: true,
-      allowPaymentProofVision: true,
-      allowAdAttributionAndCapi: false,
-      allowFollowUpAndMql: false,
-      allowGoogleContactsSync: false,
-      allowPatientAnalyticsAndExport: false,
-    };
-  }
-  if (hasBypassLabel(customer)) {
-    return {
-      contactClass: 'ADMIN_BYPASS',
-      allowLiveChat: true,
-      allowAiBot: false,
-      allowAutoReservation: true,
-      allowLocationTracking: true,
-      allowPaymentProofVision: true,
-      allowAdAttributionAndCapi: false,
-      allowFollowUpAndMql: false,
-      allowGoogleContactsSync: true,
-      allowPatientAnalyticsAndExport: true,
-    };
-  }
-  return {
-    contactClass: 'PATIENT',
-    allowLiveChat: true,
-    allowAiBot: true,
-    allowAutoReservation: true,
-    allowLocationTracking: true,
-    allowPaymentProofVision: true,
-    allowAdAttributionAndCapi: true,
-    allowFollowUpAndMql: true,
-    allowGoogleContactsSync: true,
-    allowPatientAnalyticsAndExport: true,
   };
 }
 

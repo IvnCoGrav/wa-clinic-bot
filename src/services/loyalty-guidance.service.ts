@@ -10,19 +10,28 @@ interface CacheEntry {
 
 const articleCache = new Map<string, CacheEntry>();
 
-function resolveCmsBaseUrl(override?: string | null): string {
-  const raw = override?.trim() || process.env.KALAWEB_CMS_INTERNAL_URL || 'http://kala-cms-app:3000';
-  return raw.replace(/\/+$/, '');
+function resolveCmsBaseUrl(override?: string | null): string | null {
+  const raw = (override?.trim() || process.env.KALAWEB_CMS_INTERNAL_URL || '').trim();
+  return raw ? raw.replace(/\/+$/, '') : null;
 }
 
-function resolveHeroImageUrl(heroImage: any, publicBaseUrl: string): string | null {
+function resolvePublicBaseUrl(override?: string | null): string | null {
+  const raw = (override?.trim() || process.env.KALAWEB_PUBLIC_BASE_URL || '').trim();
+  return raw ? raw.replace(/\/+$/, '') : null;
+}
+
+function resolveHeroImageUrl(heroImage: any, publicBaseUrl: string | null): string | null {
   if (!heroImage) return null;
   if (typeof heroImage === 'string') {
-    return heroImage.startsWith('http') ? heroImage : `${publicBaseUrl}${heroImage.startsWith('/') ? '' : '/'}${heroImage}`;
+    if (heroImage.startsWith('http')) return heroImage;
+    if (!publicBaseUrl) return null;
+    return `${publicBaseUrl}${heroImage.startsWith('/') ? '' : '/'}${heroImage}`;
   }
   const rawUrl = heroImage?.url;
   if (typeof rawUrl === 'string' && rawUrl.trim()) {
-    return rawUrl.startsWith('http') ? rawUrl : `${publicBaseUrl}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+    if (rawUrl.startsWith('http')) return rawUrl;
+    if (!publicBaseUrl) return null;
+    return `${publicBaseUrl}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
   }
   return null;
 }
@@ -31,16 +40,17 @@ function resolveHeroImageUrl(heroImage: any, publicBaseUrl: string): string | nu
  * [AG] Mengambil daftar artikel panduan yang di-opt-in (`showInLoyaltyGuidance=true`)
  * dari KalaWeb Payload CMS melalui jaringan internal Docker dengan cache 15 menit.
  * Fail-safe: mengembalikan `[]` (atau cache basi) bila CMS tidak terjangkau.
+ * Tanpa konfigurasi CMS/public base tenant/env, mengembalikan `[]` tanpa fetch (anti-hardcode).
  */
 export async function fetchPublishedGuidanceArticles(opts?: {
   cmsBaseUrl?: string | null;
   publicBaseUrl?: string | null;
 }): Promise<GuidanceArticleSource[]> {
   const cmsUrl = resolveCmsBaseUrl(opts?.cmsBaseUrl);
-  const publicBase = (opts?.publicBaseUrl?.trim() || process.env.KALAWEB_PUBLIC_BASE_URL || 'https://kalababyspa.com').replace(
-    /\/+$/,
-    ''
-  );
+  const publicBase = resolvePublicBaseUrl(opts?.publicBaseUrl);
+  if (!cmsUrl || !publicBase) {
+    return [];
+  }
   const now = Date.now();
   const cached = articleCache.get(cmsUrl);
   if (cached && cached.expiresAt > now) {

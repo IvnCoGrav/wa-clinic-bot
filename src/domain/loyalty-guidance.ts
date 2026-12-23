@@ -94,7 +94,8 @@ export function selectGuidanceArticles(params: {
   today?: Date;
 }): SelectedGuidanceArticle[] {
   const maxArticles = Math.min(3, Math.max(1, Math.round(params.maxArticles ?? 2)));
-  const baseUrl = (params.publicBaseUrl || 'https://kalababyspa.com').replace(/\/+$/, '');
+  const baseUrl = (params.publicBaseUrl || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) return [];
   const today = params.today ?? new Date();
 
   const optedIn = (params.articles ?? []).filter(

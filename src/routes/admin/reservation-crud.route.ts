@@ -1103,39 +1103,9 @@ export async function reservationCrudRoutes(fastify: FastifyInstance) {
           }
         }
 
-        // [AG] Klaim voucher loyalty atomik bila admin menerapkan diskon loyalty/ultah saat buat reservasi
-        const rawLoyaltyPct = (request.body as any)?.loyaltyDiscountPct ?? (request.body as any)?.loyalty_discount_pct;
-        const rawLoyaltyType = (request.body as any)?.loyaltyRedemptionType ?? (request.body as any)?.loyalty_redemption_type;
-        const parsedLoyaltyPct = rawLoyaltyPct !== undefined && rawLoyaltyPct !== null ? Math.round(Number(rawLoyaltyPct)) : 0;
-        if (parsedLoyaltyPct > 0 && coreResult?.reservationId) {
-          const { loyaltyService } = await import('../../services/loyalty.service');
-          const claim = await loyaltyService.claimLoyaltyForReservation({
-            tenantId,
-            customerId,
-            reservationId: coreResult.reservationId,
-            treatmentSubtotalRp: finalPurchaseValue ?? 0,
-            requestedPct: parsedLoyaltyPct,
-            requestedType: typeof rawLoyaltyType === 'string' ? rawLoyaltyType : null,
-            status: 'PENDING',
-          });
-          if (!claim.ok) {
-            // Rollback reservasi yang baru dibuat agar tidak ada booking diskon invalid
-            await prisma.reservation.delete({ where: { id: coreResult.reservationId } }).catch((_scErr5) => logBestEffortError('reservation_crud.loyalty_rollback_delete', _scErr5));
-            return reply.status(409).send({
-              success: false,
-              code: 'LOYALTY_CLAIM_CONFLICT',
-              error: claim.error || 'Gagal mengklaim voucher loyalty.',
-            });
-          }
-          await prisma.reservation.update({
-            where: { id: coreResult.reservationId },
-            data: {
-              loyalty_discount_pct: claim.discountPct,
-              loyalty_redemption_type: claim.redemptionType,
-              ...(parsedDiscount === null ? { discount_amount: claim.discountAmount } : {}),
-            },
-          }).catch((_scErr6) => logBestEffortError('reservation_crud.loyalty_update', _scErr6));
-        }
+        // [AG] Fase 2: loyalty diterapkan OTOMATIS di reservation-core.saveReservation.
+        // Body loyaltyDiscountPct diabaikan (banner UI hanya tampilan hasil); respons
+        // memakai re-fetch di bawah sehingga metadata auto-apply ikut tampil.
  
         // Persist patokan/landmark ke preferences (tidak melewati saveReservation
         // karena ReservationMutationParams tidak memiliki field landmark).

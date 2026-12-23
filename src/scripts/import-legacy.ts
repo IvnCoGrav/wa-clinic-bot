@@ -43,6 +43,7 @@ export async function importLegacyReservation(input: LegacyReservationInput): Pr
       raw_text: input.rawText || '[LEGACY_IMPORT]',
       status,
       purchase_value: input.purchaseValue ?? null,
+      counts_for_loyalty: false, // [AG] Fase 2: historis tidak dihitung poin loyalty
       purchase_review_status: 'pending',
       is_repeat_order: input.isRepeatOrder ?? false,
     },

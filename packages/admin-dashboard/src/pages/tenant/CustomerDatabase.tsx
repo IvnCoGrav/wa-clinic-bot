@@ -202,6 +202,7 @@ export const CustomerDatabase: React.FC = () => {
   // Search debounce ref (Phase 1)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [includeArchived, setIncludeArchived] = useState(false);
 
   const loadCustomers = async () => {
     if (customers.length === 0) setLoading(true);
@@ -214,6 +215,7 @@ export const CustomerDatabase: React.FC = () => {
         sortOrder,
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
         ...(segment !== 'all' ? { segment } : {}),
+        ...(includeArchived ? { includeArchived: 'true' } : {}),
       });
 
       const res = await apiRequest(`/api/admin/customers?${query.toString()}`, { timeoutMs: 20000 });
@@ -232,7 +234,7 @@ export const CustomerDatabase: React.FC = () => {
 
   useEffect(() => {
     loadCustomers();
-  }, [page, segment, sortBy, sortOrder, debouncedSearch, retryCount]);
+  }, [page, segment, sortBy, sortOrder, debouncedSearch, includeArchived, retryCount]);
 
   // Search debounce: trigger 300ms after user stops typing (single source, no double-fetch)
   useEffect(() => {
@@ -770,6 +772,15 @@ export const CustomerDatabase: React.FC = () => {
             <span>Cari</span>
           </button>
         </form>
+        <label className="mt-2 inline-flex items-center gap-2 text-xs text-ink-3 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={includeArchived}
+            onChange={(e) => { setIncludeArchived(e.target.checked); setPage(1); }}
+            className="h-3.5 w-3.5 rounded border-divider text-accent focus:ring-accent"
+          />
+          <span>Tampilkan arsip (terhapus)</span>
+        </label>
       </div>
 
       {/* Retry Error Banner (Phase 2) */}
@@ -824,10 +835,13 @@ export const CustomerDatabase: React.FC = () => {
             </div>
           </>
         ) : customers.length === 0 ? (
-          <EmptyState
-            title="Tidak ada pelanggan yang cocok"
-            description="Ubah kata kunci pencarian atau filter, lalu coba lagi."
-          />
+          <div>
+            <EmptyState
+              title="Tidak ada pelanggan yang cocok"
+              description="Ubah kata kunci pencarian atau filter, lalu coba lagi."
+            />
+            <p className="pb-4 text-center text-[11px] text-ink-3">Tidak termasuk arsip/sandbox/staf</p>
+          </div>
         ) : (
           <>
             {/* Mobile Card List (< md) */}

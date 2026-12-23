@@ -478,7 +478,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         const before = request.query.before?.trim() || undefined;
         const after = request.query.after?.trim() || undefined;
         const focusMessageId = request.query.focusMessageId?.trim() || undefined;
-        const { messages, hasMore, hasNewer, newestCursor, pinnedMessage } = await liveChatService.getConversationMessagesPaged(
+        const { messages, hasMore, hasNewer, newestCursor, focusResolvedMessageId, pinnedMessage } = await liveChatService.getConversationMessagesPaged(
           id,
           tenantId,
           limit,
@@ -496,6 +496,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
           hasMore,
           hasNewer: !!hasNewer,
           newestCursor: newestCursor || null,
+          focusResolvedMessageId: focusResolvedMessageId || null,
           oldestCursor: oldest ? encodeMessageCursor(oldest.created_at, oldest.id) : null,
           pinnedMessage: pinnedMessage || null,
         });

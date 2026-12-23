@@ -99,15 +99,16 @@ export async function completeReservationById(opts: {
 export async function runCompletionSideEffects(existing: any, tenantId: string): Promise<void> {
   try {
     const { reservationLifecycleService } = await import('../../services/reservation-lifecycle.service');
-    if (existing.booking_date) {
-      await reservationLifecycleService.onReservationCompleted({
-        customerId: existing.customer_id,
-        reservationId: existing.id,
-        bookingDate: existing.booking_date,
-        treatmentCategory: existing.treatment_category,
-        tenantId: existing.tenant_id || tenantId,
-      });
-    } else {
+    // [AG] Fase 2: lifecycle SELALU dipanggil (bookingDate boleh null) agar
+    // konfirmasi klaim loyalty PENDING->CONFIRMED tetap jalan tanpa tanggal.
+    await reservationLifecycleService.onReservationCompleted({
+      customerId: existing.customer_id,
+      reservationId: existing.id,
+      bookingDate: existing.booking_date ?? null,
+      treatmentCategory: existing.treatment_category,
+      tenantId: existing.tenant_id || tenantId,
+    });
+    if (!existing.booking_date) {
       console.warn(`[Admin API] runCompletionSideEffects: reservasi ${existing?.id} completed tanpa booking_date, sheets sync & follow-up dilewati`);
       const activeConv = await prisma.conversation.findFirst({
         where: { customer_id: existing.customer_id, tenant_id: existing.tenant_id || tenantId },
@@ -284,6 +285,19 @@ export async function reservationDispatchStatusRoutes(fastify: FastifyInstance) 
           } catch (fuErr: any) {
             console.warn('[Admin API] Failed to schedule follow-ups on confirmation:', fuErr.message);
           }
+        }
+
+        // [AG][S-6] Rekonsiliasi loyalty saat confirm/hold->confirmed (seam kanonis).
+        try {
+          const { loyaltyService } = await import('../../services/loyalty.service');
+          await loyaltyService.applyAutoLoyaltyForReservation({
+            tenantId: existing.tenant_id || tenantId,
+            reservationId: id,
+            recomputePending: true,
+            trigger: 'confirm',
+          });
+        } catch (loyErr: any) {
+          logBestEffortError('reservation_dispatch_status.loyalty_auto_apply_confirm', loyErr, { reservationId: id, tenantId });
         }
 
         await auditService.logAdminAction({
@@ -609,20 +623,35 @@ export async function reservationDispatchStatusRoutes(fastify: FastifyInstance) 
 
         try {
           const { followUpService } = await import('../../services/follow-up.service');
-          if (status === 'confirmed' && existing.booking_date) {
-            await followUpService.createReservationFollowUps({
-              reservationId: id,
-              customerId: existing.customer_id,
-              bookingDate: existing.booking_date,
-              treatmentCategory: existing.treatment_category,
-              tenantId: existing.tenant_id || tenantId,
-            });
-          } else if (status === 'completed' && existing.booking_date) {
+          if (status === 'confirmed') {
+            if (existing.booking_date) {
+              await followUpService.createReservationFollowUps({
+                reservationId: id,
+                customerId: existing.customer_id,
+                bookingDate: existing.booking_date,
+                treatmentCategory: existing.treatment_category,
+                tenantId: existing.tenant_id || tenantId,
+              });
+            }
+            // [AG][S-6] Rekonsiliasi loyalty saat transisi -> confirmed (termasuk hold->confirmed).
+            try {
+              const { loyaltyService } = await import('../../services/loyalty.service');
+              await loyaltyService.applyAutoLoyaltyForReservation({
+                tenantId: existing.tenant_id || tenantId,
+                reservationId: id,
+                recomputePending: true,
+                trigger: 'status_confirmed',
+              });
+            } catch (loyErr: any) {
+              logBestEffortError('reservation_dispatch_status.loyalty_auto_apply_status_confirmed', loyErr, { reservationId: id, tenantId });
+            }
+          } else if (status === 'completed') {
+            // [AG] Fase 2: confirm loyalty wajib jalan walau booking_date null.
             const { reservationLifecycleService } = await import('../../services/reservation-lifecycle.service');
             await reservationLifecycleService.onReservationCompleted({
               customerId: existing.customer_id,
               reservationId: id,
-              bookingDate: existing.booking_date,
+              bookingDate: existing.booking_date ?? null,
               treatmentCategory: existing.treatment_category,
               tenantId: existing.tenant_id || tenantId,
             });

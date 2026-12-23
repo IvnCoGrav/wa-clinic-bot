@@ -56,6 +56,24 @@
       "test": "tests/unit/v3/indonesian-date-parser.test.ts"
     },
     {
+      "id": "child.display_selection",
+      "title": "Pemilihan anak kanonis untuk tampilan (reservasi vs profil customer)",
+      "description": "Seam domain murni pemilihan anak: anak yang terdaftar pada reservasi menjadi sumber kebenaran, anak profil customer hanya fallback untuk reservasi lama tanpa tautan; dedupe ternormalisasi + current_age via computeCurrentAge. Dipakai kartu tugas staf, Sheets sync, dan dispatch trip tanpa siklus import service.",
+      "canonical": "src/domain/child-display.ts",
+      "exports": [
+        "selectTaskChildren",
+        "StaffTaskChild",
+        "SelectableChild"
+      ],
+      "forbiddenDeclarations": [
+        "selectTaskChildren"
+      ],
+      "allowedFiles": [
+        "src/domain/child-display.ts"
+      ],
+      "test": "tests/unit/reservation-child-fallback.test.ts"
+    },
+    {
       "id": "json.extract",
       "title": "Ekstraksi JSON dari output AI",
       "description": "Mengekstrak blok JSON seimbang dari respons teks LLM yang mengandung markdown atau teks pelengkap.",
@@ -1324,6 +1342,49 @@
         "src/domain/loyalty-guidance.ts"
       ],
       "test": "tests/unit/loyalty-guidance.test.ts"
+    },
+    {
+      "id": "customer.search_contract",
+      "title": "Kontrak pencarian customer kanonis (DB + LiveChat)",
+      "description": "Seam murni tokenisasi/normalisasi/escape LIKE + builder where Prisma untuk pencarian customer (nama, HP varian, nama anak, pushname, alamat root/pending, kartu customer_addresses, tracking iklan, ID pref alamat JSON) dan predikat in-memory setara. resolvePreferenceMatchedIds adalah helper SQL parameterized (, ESCAPE !) satu seam untuk alamat JSON preferences (D7, tanpa migrasi). Dipakai customer.service dan conversation.service.",
+      "canonical": "src/domain/customer-search.ts",
+      "exports": [
+        "tokenizeCustomerSearch",
+        "phoneSearchVariants",
+        "escapeLikePattern",
+        "buildTokenFieldClauses",
+        "buildCustomerSearchWhere",
+        "matchesCustomerSearchInMemory",
+        "buildCustomerSearchWhereForConversation",
+        "resolvePreferenceMatchedIds"
+      ],
+      "forbiddenDeclarations": [
+        "buildCustomerSearchWhere",
+        "tokenizeCustomerSearch"
+      ],
+      "allowedFiles": [
+        "src/domain/customer-search.ts"
+      ],
+      "test": "tests/unit/customer-search-contract.test.ts"
+    },
+    {
+      "id": "location.evidence_seam",
+      "title": "Seam bukti lokasi (Maps URL, geo: URI, pin teks)",
+      "description": "Ekstraksi bukti lokasi sinkron tanpa jaringan dari teks bebas: link Google Maps, geo: URI (RFC 5870), dan pin koordinat teks, plus predikat anti-halusinasi/riwayat evidenceMatchesIncoming. Satu kontrak dipakai webhook, human enrichment, refresh lokasi, reservation lifecycle, dan calculate_delivery V3.",
+      "canonical": "src/domain/location-evidence.ts",
+      "exports": [
+        "extractLocationEvidence",
+        "hasLocationEvidence",
+        "evidenceMatchesIncoming"
+      ],
+      "forbiddenDeclarations": [
+        "extractLocationEvidence",
+        "evidenceMatchesIncoming"
+      ],
+      "allowedFiles": [
+        "src/domain/location-evidence.ts"
+      ],
+      "test": "tests/unit/location-evidence-seam.test.ts"
     }
   ]
 }

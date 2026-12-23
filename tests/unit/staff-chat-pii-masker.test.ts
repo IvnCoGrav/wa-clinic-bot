@@ -270,3 +270,53 @@ describe('maskPhone opt-out — CS/SPV melihat nomor apa adanya (terapis tetap d
     expect(sanitizeMessageForStaff(msg).content).toBe('hub 0812345*****');
   });
 });
+
+describe('presisi koordinat lokasi (D6) — TIDAK dibulatkan', () => {
+  const FULL_LAT = -7.12345678;
+  const FULL_LNG = 112.7654321;
+
+  it('location top-level: nilai penuh dipertahankan (bukan 2 desimal)', () => {
+    const out = sanitizePayloadRawForStaff({ location: { latitude: FULL_LAT, longitude: FULL_LNG } });
+    expect(out.location.latitude).toBe(FULL_LAT);
+    expect(out.location.longitude).toBe(FULL_LNG);
+    expect(out.location.lat).toBe(FULL_LAT);
+    expect(out.location.lng).toBe(FULL_LNG);
+    expect(out.location.degreesLatitude).toBe(FULL_LAT);
+    expect(out.location.degreesLongitude).toBe(FULL_LNG);
+    expect(out.location.latitude).not.toBe(-7.12); // tidak lagi grid ±1 km
+  });
+
+  it('promosi dari _data.message.locationMessage.degreesLatitude penuh', () => {
+    const out = sanitizePayloadRawForStaff({
+      _data: { message: { locationMessage: { degreesLatitude: FULL_LAT, degreesLongitude: FULL_LNG } } },
+    });
+    expect(out.location.latitude).toBe(FULL_LAT);
+    expect(out.location.longitude).toBe(FULL_LNG);
+    expect(out._data).toBeUndefined();
+  });
+
+  it('maskPhone:false tidak mengubah presisi koordinat', () => {
+    const out = sanitizePayloadRawForStaff(
+      { location: { latitude: FULL_LAT, longitude: FULL_LNG } },
+      { maskPhone: false }
+    );
+    expect(out.location.latitude).toBe(FULL_LAT);
+    expect(out.location.longitude).toBe(FULL_LNG);
+  });
+
+  it('masking PII non-lokasi tetap berjalan: nama & address disamarkan, koordinat utuh', () => {
+    const out = sanitizePayloadRawForStaff({
+      location: {
+        latitude: FULL_LAT,
+        longitude: FULL_LNG,
+        name: 'Rumah 081234567890',
+        address: 'Jl Melati No 5 call 081234567890',
+      },
+    });
+    expect(out.location.latitude).toBe(FULL_LAT);
+    expect(out.location.longitude).toBe(FULL_LNG);
+    expect(out.location.name).toBe('Rumah 0812345*****');
+    expect(out.location.address).not.toContain('081234567890');
+    expect(out.location.address).toContain('*****');
+  });
+});

@@ -49,6 +49,8 @@ export function normalizeWabaPayload(
             longitude: msg.location.longitude,
             name: msg.location.name,
             address: msg.location.address,
+            ...(msg.location.isLive === true ? { isLive: true } : {}),
+            ...(typeof msg.location.accuracy === 'number' ? { accuracy: msg.location.accuracy } : {}),
           };
         } else if (msg.type === 'image' && msg.image) {
           type = 'image';

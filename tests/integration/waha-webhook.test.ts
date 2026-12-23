@@ -388,6 +388,66 @@ describe('WAHA Webhook & Guard Clause Integration Tests', { timeout: 20000 }, ()
     ingestSpy.mockRestore();
   });
 
+  it('POST /webhook: live location meneruskan isLive + address + name + accuracy ke choke point', async () => {
+    const phone = `628577${Date.now()}`;
+    await customerService.getOrCreateCustomer(phone, 'GPS Live', DEFAULT_TENANT_ID);
+    await customerService.setLabelFlags(phone, { isAdminLabeled: true, isHoldLabeled: false }, DEFAULT_TENANT_ID);
+
+    const ingestMod = await import('../../src/services/location-ingest.service');
+    const ingestSpy = vi
+      .spyOn(ingestMod.locationIngestService, 'ingestGpsPin')
+      .mockResolvedValue({ status: 'saved', reason: 'gps_pin' });
+
+    const payload = {
+      event: 'message',
+      session: 'default',
+      payload: {
+        id: `waha_gps_live_${Date.now()}`,
+        from: `${phone}@c.us`,
+        fromMe: false,
+        timestamp: Math.floor(Date.now() / 1000),
+        body: '',
+        type: 'live_location',
+        _data: {
+          notifyName: 'GPS Live',
+          message: {
+            liveLocationMessage: {
+              degreesLatitude: -7.31,
+              degreesLongitude: 112.75,
+              accuracyInMeters: 9.5,
+              address: 'Jl. Live No. 2',
+              name: 'Live Bunda',
+            },
+          },
+        },
+      },
+    };
+
+    const res = await app.inject({ method: 'POST', url: '/webhook', payload });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({ status: 'IGNORED_ADMIN' });
+    expect(ingestSpy).toHaveBeenCalledTimes(1);
+    expect(ingestSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: DEFAULT_TENANT_ID,
+        incomingMessage: expect.objectContaining({
+          type: 'live_location',
+          location: expect.objectContaining({
+            latitude: -7.31,
+            longitude: 112.75,
+            isLive: true,
+            accuracyM: 9.5,
+            address: 'Jl. Live No. 2',
+            name: 'Live Bunda',
+          }),
+        }),
+      })
+    );
+
+    ingestSpy.mockRestore();
+  });
+
   it('POST /webhook: meneruskan referral CTWA WAHA ke matchAdClickAndFireContact (Issue #119)', async () => {
     const attrMod = await import('../../src/services/ad-attribution.service');
     const attrSpy = vi

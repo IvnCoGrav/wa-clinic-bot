@@ -171,4 +171,57 @@ describe('WahaHistorySyncService — backfill history WAHA', () => {
     expect(status.error).toContain('WAHA down mid-page');
     expect(status.isSyncing).toBe(false);
   });
+
+  it('background sync menandai truncated=true bila paginasi mencapai cap (S5)', async () => {
+    const tenant = 'test-bg-sync-truncated';
+    const original = (wahaClient as any).getAllChatsWithMeta;
+    (wahaClient as any).getAllChatsWithMeta = vi.fn().mockResolvedValue({
+      chats: [
+        { id: '62819990001@c.us', name: 'A' },
+        { id: '62819990002@c.us', name: 'B' },
+      ],
+      truncated: true,
+      maxChats: 2,
+    });
+    mockMessages.mockResolvedValue([]);
+
+    await wahaHistorySyncService.startBackgroundFullSync(50, tenant);
+
+    let status = wahaHistorySyncService.getBackgroundSyncStatus(tenant);
+    const deadline = Date.now() + 10000;
+    while (status.isSyncing && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+      status = wahaHistorySyncService.getBackgroundSyncStatus(tenant);
+    }
+
+    expect(status.status).toBe('completed');
+    expect(status.truncated).toBe(true);
+    expect(status.totalChats).toBe(2);
+
+    // restore agar tidak bocor ke test lain
+    if (original === undefined) delete (wahaClient as any).getAllChatsWithMeta;
+    else (wahaClient as any).getAllChatsWithMeta = original;
+  });
+
+  it('foreground syncChats meneruskan truncated dari getAllChatsWithMeta (M-3)', async () => {
+    const original = (wahaClient as any).getAllChatsWithMeta;
+    (wahaClient as any).getAllChatsWithMeta = vi.fn().mockResolvedValue({
+      chats: [
+        { id: '62819990011@c.us', name: 'A' },
+        { id: '62819990012@c.us', name: 'B' },
+      ],
+      truncated: true,
+      maxChats: 2,
+    });
+    mockMessages.mockResolvedValue([]);
+
+    const result = await wahaHistorySyncService.syncChats(50, 0, 100, DEFAULT_TENANT_ID);
+
+    expect(result.success).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.totalChats).toBe(2);
+
+    if (original === undefined) delete (wahaClient as any).getAllChatsWithMeta;
+    else (wahaClient as any).getAllChatsWithMeta = original;
+  });
 });

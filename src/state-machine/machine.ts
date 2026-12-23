@@ -11,6 +11,7 @@ import { LLM_HISTORY_LIMIT } from '../config/llm-context';
 import { contextStorage } from '../utils/context';
 import { isGenericCustomerName } from '../utils/name-sanitizer';
 import { logBestEffortError } from '../utils/safe-catch';
+import { resolveContactPolicy } from '../utils/contact-policy';
 
 export class ConversationStateMachine {
   private typingSvc: TypingService;
@@ -49,12 +50,15 @@ export class ConversationStateMachine {
     }
 
     // --- GATE STAF INTERNAL: matikan AI, opt-out, dan background enrichment ---
-    if ((customer as any).is_internal_staff) {
-      console.log(`[STATE MACHINE BYPASS] Internal staff ${customer.phone} bypassed from bot/patient pipeline.`);
-      return {
-        nextState: conversation.current_state,
-        shouldSendReply: false,
-      };
+    {
+      const smPolicy = resolveContactPolicy(customer);
+      if (!smPolicy.allowAiBot && (customer as any).is_internal_staff) {
+        console.log(`[STATE MACHINE BYPASS] Internal staff ${customer.phone} bypassed from bot/patient pipeline.`);
+        return {
+          nextState: conversation.current_state,
+          shouldSendReply: false,
+        };
+      }
     }
 
     // Gate: Human Handling Active (CS Takeover)

@@ -355,7 +355,7 @@ describe('ReservationSeriesService', () => {
     } as any);
 
     await reservationSeriesService.updateSession('r1', { bookingDate: futureNew }, 'default-tenant');
-    expect(followUpService.onReservationRescheduled).toHaveBeenCalledWith('r1', futureNew, 'default-tenant');
+    expect(followUpService.onReservationRescheduled).toHaveBeenCalledWith('r1', futureNew, 'default-tenant', { skipLoyalty: false });
   });
 
   it('13. [P1.1] cancelSeries memanggil googleCalendarService.deleteEvent dengan eventId (bukan reservationId)', async () => {

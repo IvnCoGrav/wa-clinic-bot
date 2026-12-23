@@ -268,6 +268,7 @@ export function buildAddressKey(input: {
   const lat = input.lat != null ? Number(input.lat) : NaN;
   const lng = input.lng != null ? Number(input.lng) : NaN;
   if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+    // Kunci identitas/dedupe: 5 desimal (~1,1 m) sengaja toleran jitter GPS, BUKAN untuk navigasi.
     return `geo:${lat.toFixed(5)},${lng.toFixed(5)}`;
   }
   const parts = [input.address, input.kelurahan, input.kecamatan, input.kota]

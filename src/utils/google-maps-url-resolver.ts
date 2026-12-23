@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { decodePlusCode } from './open-location-code';
+import { logBestEffortError } from './safe-catch';
 
 export interface ResolvedCoordinates {
   success: boolean;
@@ -174,7 +175,7 @@ export function extractCoordinatesFromUrlString(urlString: string): { lat: numbe
     if (plusMatch && isValidCoordinate(plusMatch.lat, plusMatch.lng)) {
       return { lat: plusMatch.lat, lng: plusMatch.lng };
     }
-  } catch (_) { /* safe-catch-ok: pure input parse/token/gazetteer fallback without external I/O */ }
+  } catch (e) { logBestEffortError('maps_resolver.plus_code', e); }
 
   return null;
 }

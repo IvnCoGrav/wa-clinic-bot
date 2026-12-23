@@ -13,6 +13,7 @@ import {
 import { getGazetteerCoordinates, getGazetteerKecamatanNames, isCityHomonymKecamatan } from '../utils/gazetteer';
 import { encryptSecretIfPossible } from '../utils/encryption';
 import { logBestEffortError } from '../utils/safe-catch';
+import { resolveContactPolicy } from '../utils/contact-policy';
 
 /**
  * Klasifikasi tag wilayah hasil belahan nama impor komposit ("Nama - Wilayah").
@@ -425,8 +426,9 @@ export class GoogleContactsService {
         return { success: false, error: 'Customer tidak ditemukan' };
       }
 
-      // 4. Guard: Lewati sandbox/QA customer & staf internal
-      if (customer.is_sandbox_test || (customer as any).is_internal_staff) {
+      // 4. Guard: Lewati sandbox/QA customer & staf internal (kebijakan kontak kanonis)
+      const gcPolicy = resolveContactPolicy(customer);
+      if (!gcPolicy.allowGoogleContactsSync) {
         return { success: true, action: 'skipped' };
       }
 

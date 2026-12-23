@@ -156,11 +156,12 @@ Tiga angka "omset" di layar ini **tidak boleh** saling bertukar arti:
 
 | Field | Arti | Rumus |
 |---|---|---|
-| `realizedRevenue` | Omset yang **sudah terjadi** (realisasi) | Total tagihan reservasi non-batal dengan hari booking $\le$ hari ini (WIB) |
-| `scheduledRevenue` | Pipeline, belum terjadi | Total tagihan reservasi non-batal dengan hari booking $>$ hari ini (WIB) |
+| `realizedRevenue` | Omset yang **sudah terjadi** (realisasi) | Total tagihan reservasi non-batal yang completed ATAU slot booking (`booking_date`) <= `now` (granularitas jam, #394) |
+| `scheduledRevenue` | Pipeline, belum terjadi | Total tagihan reservasi non-batal yang belum terealisasi (slot > `now` / tanpa tanggal, belum completed) |
 | `totalRevenue` | Omset bulan penuh (realisasi + pipeline) | `realizedRevenue + scheduledRevenue` |
 
-- **Batas "sudah terjadi"**: perbandingan **hari kalender WIB** (bukan jam server) agar identik dengan `isPastOrToday` pada kurva harian. Reservasi hari ini dihitung realisasi sejak 00:00 WIB.
+- **Batas "sudah terjadi" (KPI realisasi/overdue, #394)**: berbasis **slot waktu aktual** (`booking_date <= now`), bukan awal hari WIB. Booking hari ini yang jamnya belum tiba **bukan** realisasi dan **bukan** overdue.
+- **`isPastOrToday` (bucket/trend harian)**: tetap granularitas **hari kalender WIB** agar kurva harian konsisten (hari ini = hari ini sejak 00:00 WIB).
 - **Total tagihan** = `purchase_value + delivery_fee` (ongkir ikut ditagihkan). Nilai layanan saja dilacak terpisah di `serviceRevenue`.
 - **KPI "Omset Realisasi"** di dashboard menampilkan `realizedRevenue`, dengan baris bantu `terjadwal`, `total`, `realisasi lunas`, dan `realisasi tagih`.
 

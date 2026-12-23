@@ -177,6 +177,8 @@ model Child {
   /// Reservasi terakhir yang menyebut anak (audit).
   last_reservation_id        String?
   birth_date                 DateTime?
+  /// [AG] Sumber birth_date: 'estimated' dari teks usia | 'confirmed' koreksi admin; NULL diperlakukan estimasi di kode lama (tanpa backfill massal).
+  birth_date_source          String?
   age_months_at_registration Int?
   raw_age_text               String?
   created_at                 DateTime     @default(now())
@@ -339,6 +341,10 @@ model Reservation {
   loyalty_discount_pct     Int?
   /// [AG] Metadata jenis klaim loyalty: 'milestone' | 'birthday' | null.
   loyalty_redemption_type  String?
+  /// [AG] Fase 2: snapshot diskon manual (Rp) sebelum loyalty otomatis diterapkan. Null = tidak ada diskon manual / belum pernah auto-apply.
+  pre_loyalty_discount_amount Int?
+  /// [AG] Fase 2: false untuk reservasi historis/legacy — tidak dihitung sebagai poin completed loyalty.
+  counts_for_loyalty       Boolean          @default(true)
   loyalty_redemptions      LoyaltyRedemption[]
   purchase_review_status   String            @default("pending")
   payment_method           String?
@@ -1618,9 +1624,9 @@ model LoyaltyRedemption {
   redemption_type  String
   /// 'reservation' | 'offline_card'
   source           String       @default("reservation")
-  /// 'PENDING' | 'CONFIRMED' | 'VOIDED'
+  /// 'PENDING' | 'CONFIRMED' | 'VOIDED' | 'LAPSED'
   status           String       @default("CONFIRMED")
-  /// Kunci unik klaim aktif `${tenantId}:${customerId}:${cycleNumber}:${discountPct}` (NULL saat VOIDED).
+  /// Kunci unik klaim aktif `${tenantId}:${customerId}:${cycleNumber}:${treatmentNumber}` (slot; NULL saat VOIDED). Khusus LAPSED memakai kunci `lapse:{tenantId}:{customerId}:{cycleNumber}:{treatmentNumber}` untuk dedupe jejak milestone terlewat.
   active_claim_key String?      @unique
   policy_version   Int          @default(1)
   child_id         String?

@@ -117,9 +117,11 @@ describe('location-adequacy — sumber kebenaran lokasi tunggal', () => {
     expect(r.needsShareloc).toBe(true);
   });
 
-  it('normalisasi sumber: bidan_shareloc / url_coords / db_coords', () => {
+  it('normalisasi sumber: bidan_shareloc / url_coords / geo_coords / pin_coords / db_coords', () => {
     expect(resolveEffectiveLocationSource({ source: 'bidan_shareloc' })).toBe('gps_pin');
     expect(resolveEffectiveLocationSource({ source: 'url_coords' })).toBe('gps_pin');
+    expect(resolveEffectiveLocationSource({ source: 'geo_coords' })).toBe('gps_pin');
+    expect(resolveEffectiveLocationSource({ source: 'pin_coords' })).toBe('gps_pin');
     expect(resolveEffectiveLocationSource({ source: 'db_coords' })).toBe('estimated_area');
     expect(resolveEffectiveLocationSource({ source: 'FIELD_STAFF_GPS' })).toBe('manual_staff');
     expect(resolveEffectiveLocationSource({ source: 'ngawur' })).toBeNull();

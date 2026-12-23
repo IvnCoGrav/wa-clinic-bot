@@ -7,6 +7,7 @@ import {
   checkCustomerBypass,
   buildNonBypassCustomerWhere,
 } from '../utils/customer-bypass';
+import { resolveContactPolicy } from '../utils/contact-policy';
 import { normalizeTreatmentCategory, isChildCategory } from '../utils/treatment-category';
 import { canonicalMomStage } from './maternal-state.service';
 import { getWibDateKey } from '../config/followup-templates';
@@ -101,15 +102,11 @@ export class FollowUpLifecycleService {
           include: { labels: { include: { label: true } } },
         });
       } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
-      if (
-        customer &&
-        (customer.is_sandbox_test ||
-          (customer as any).is_internal_staff ||
-          customer.is_admin_labeled ||
-          hasBypassLabel(customer) ||
-          isDummyOrTestContact(customer.phone, customer.name))
-      ) {
-        return;
+      if (customer) {
+        const policy = resolveContactPolicy(customer);
+        if (!policy.allowFollowUpAndMql || isDummyOrTestContact(customer.phone, customer.name)) {
+          return;
+        }
       }
       if (await checkCustomerBypass({ customerId, tenantId })) {
         return;
@@ -347,15 +344,11 @@ export class FollowUpLifecycleService {
           include: { labels: { include: { label: true } } },
         });
       } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
-      if (
-        customer &&
-        (customer.is_sandbox_test ||
-          (customer as any).is_internal_staff ||
-          customer.is_admin_labeled ||
-          hasBypassLabel(customer) ||
-          isDummyOrTestContact(customer.phone, customer.name))
-      ) {
-        return;
+      if (customer) {
+        const policy = resolveContactPolicy(customer);
+        if (!policy.allowFollowUpAndMql || isDummyOrTestContact(customer.phone, customer.name)) {
+          return;
+        }
       }
       if (await checkCustomerBypass({ customerId, tenantId })) {
         return;
@@ -511,7 +504,8 @@ export class FollowUpLifecycleService {
   public async onReservationRescheduled(
     reservationId: string,
     newBookingDate: Date,
-    tenantId: string = DEFAULT_TENANT_ID
+    tenantId: string = DEFAULT_TENANT_ID,
+    opts?: { manualDiscountAmount?: number | null; skipLoyalty?: boolean }
   ): Promise<void> {
     try {
       const bDate = new Date(newBookingDate);
@@ -549,6 +543,25 @@ export class FollowUpLifecycleService {
     } catch (err: any) {
       console.error('[FollowUp Lifecycle] Error rescheduling follow-ups for reservation:', err.message);
     }
+
+    // [AG] Fase 2: satu titik rekonsiliasi loyalty untuk SEMUA jalur reschedule
+    // (bulan booking berubah -> kelayakan ultah & milestone dihitung ulang).
+    // [Fase 6][S-6] skipLoyalty=true bila caller sudah menangani applyAuto secara kanonis
+    // (menghindari double-apply). manualDiscountAmount diteruskan agar tidak memakai nilai form lama.
+    if (!opts?.skipLoyalty) {
+      try {
+        const { loyaltyService } = await import('./loyalty.service');
+        await loyaltyService.applyAutoLoyaltyForReservation({
+          tenantId,
+          reservationId,
+          manualDiscountAmount: opts?.manualDiscountAmount,
+          recomputePending: true,
+          trigger: 'reschedule',
+        });
+      } catch (err: any) {
+        console.warn('[FollowUp Lifecycle] Error auto-applying loyalty on reschedule:', err?.message || err);
+      }
+    }
   }
 
   /**
@@ -569,15 +582,11 @@ export class FollowUpLifecycleService {
           include: { labels: { include: { label: true } } },
         });
       } catch (_scErr3) { logBestEffortError('follow_up_lifecycle.db_undefined', _scErr3); }
-      if (
-        customer &&
-        (customer.is_sandbox_test ||
-          (customer as any).is_internal_staff ||
-          customer.is_admin_labeled ||
-          hasBypassLabel(customer) ||
-          isDummyOrTestContact(customer.phone, customer.name))
-      ) {
-        return;
+      if (customer) {
+        const policy = resolveContactPolicy(customer);
+        if (!policy.allowFollowUpAndMql || isDummyOrTestContact(customer.phone, customer.name)) {
+          return;
+        }
       }
       if (await checkCustomerBypass({ customerId, tenantId })) {
         return;
@@ -854,9 +863,9 @@ export class FollowUpLifecycleService {
         filtered = [];
         for (const c of customers || []) {
           if (!c) continue;
-          if (c.status === 'blocked' || c.is_sandbox_test || c.is_internal_staff || c.is_admin_labeled) continue;
           const withLabels = labelMap.get(c.id);
-          if (withLabels && hasBypassLabel(withLabels)) continue;
+          const policy = resolveContactPolicy(withLabels || c);
+          if (!policy.allowFollowUpAndMql) continue;
           if (isDummyOrTestContact(c.phone, c.name)) continue;
           try {
             if (await checkCustomerBypass({ customerId: c.id, tenantId })) continue;

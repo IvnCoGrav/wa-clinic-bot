@@ -190,9 +190,10 @@ export function sanitizePayloadRawForStaff(payloadRaw: any, opts?: { maskPhone?:
     const latRaw = (locCandidate as any).degreesLatitude ?? (locCandidate as any).latitude ?? (locCandidate as any).lat;
     const lngRaw = (locCandidate as any).degreesLongitude ?? (locCandidate as any).longitude ?? (locCandidate as any).lng;
     if (typeof latRaw === 'number' && typeof lngRaw === 'number' && !(latRaw === 0 && lngRaw === 0) && !isNaN(latRaw) && !isNaN(lngRaw)) {
-      // P3-4: grid lat/lng untuk terapis (±1km, 2 desimal) — jangan kirim 6 desimal presisi rumah
-      const lat = Math.round(latRaw * 100) / 100;
-      const lng = Math.round(lngRaw * 100) / 100;
+      // Keputusan bisnis D6 (2026-12-23): koordinat TIDAK dibulatkan — bidan butuh pin 100% akurat untuk navigasi.
+      // Masking PII non-lokasi (nomor HP, nama, maskAddress) tetap berlaku.
+      const lat = latRaw;
+      const lng = lngRaw;
       const locFiltered: any = {
         latitude: lat,
         longitude: lng,

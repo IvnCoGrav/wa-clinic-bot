@@ -36,11 +36,21 @@ export class ChildService {
 
     try {
       const now = new Date();
+      // [AG] Fase 3: snapshot existing SEBELUM upsert — birth_date 'confirmed'
+      // (koreksi admin) tidak boleh ditimpa estimasi dari teks usia.
+      const existingRows: any = await Promise.resolve((prisma as any).child.findMany({ where: { customer_id: customerId } })).catch(() => null);
+      const existingByNorm = new Map<string, any>();
+      if (Array.isArray(existingRows)) {
+        for (const r of existingRows) {
+          if (r?.name_norm) existingByNorm.set(String(r.name_norm).toLowerCase(), r);
+        }
+      }
 
       for (const baby of cleaned) {
         const birthDate = parseAgeTextToBirthDate(baby.age, now);
         const ageMonthsAtReg = birthDate ? monthsBetween(birthDate, now) : null;
         const nameNorm = baby.name.trim().toLowerCase();
+        const isConfirmed = existingByNorm.get(nameNorm)?.birth_date_source === 'confirmed';
 
         await prisma.child.upsert({
           where: {
@@ -58,16 +68,28 @@ export class ChildService {
             name: baby.name,
             name_norm: nameNorm,
             birth_date: birthDate,
+            birth_date_source: birthDate ? 'estimated' : null,
             age_months_at_registration: ageMonthsAtReg,
             raw_age_text: baby.age || null,
           },
-          update: {
-            last_reservation_id: reservationId ?? undefined,
-            birth_date: birthDate ?? undefined,
-            age_months_at_registration: ageMonthsAtReg ?? undefined,
-            raw_age_text: baby.age || undefined,
-            // name_norm & first_reservation_id & reservation_id awal TIDAK diubah -> riwayat pertama aman abadi
-          },
+          update: isConfirmed
+            ? {
+                // [AG] Fase 3: confirmed — hanya raw_age_text & last_reservation_id boleh berubah.
+                // [ISU-1B] reservation_id (pointer reservasi aktif) ikut pindah ke reservasi
+                // terbaru agar relasi `reservation.children` tidak lepas; first_reservation_id abadi.
+                reservation_id: reservationId ?? undefined,
+                last_reservation_id: reservationId ?? undefined,
+                raw_age_text: baby.age || undefined,
+              }
+            : {
+                reservation_id: reservationId ?? undefined,
+                last_reservation_id: reservationId ?? undefined,
+                birth_date: birthDate ?? undefined,
+                ...(birthDate ? { birth_date_source: 'estimated' } : {}),
+                age_months_at_registration: ageMonthsAtReg ?? undefined,
+                raw_age_text: baby.age || undefined,
+                // name_norm & first_reservation_id TIDAK diubah -> riwayat pertama aman abadi
+              },
         });
       }
     } catch (err: any) {
@@ -82,7 +104,7 @@ export class ChildService {
   public async getChildrenWithCurrentAge(
     customerId: string,
     today: Date = new Date()
-  ): Promise<Array<{ id: string; name: string; birth_date: Date | null; raw_age_text: string | null; age_months_at_registration: number | null; current_age: string }>> {
+  ): Promise<Array<{ id: string; name: string; birth_date: Date | null; birth_date_source: string | null; raw_age_text: string | null; age_months_at_registration: number | null; current_age: string }>> {
     if (!customerId) return [];
     try {
       const children = await prisma.child.findMany({
@@ -94,6 +116,7 @@ export class ChildService {
         id: c.id,
         name: c.name,
         birth_date: c.birth_date,
+        birth_date_source: c.birth_date_source ?? null,
         raw_age_text: c.raw_age_text,
         age_months_at_registration: c.age_months_at_registration,
         current_age: computeCurrentAge({

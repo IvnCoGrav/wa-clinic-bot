@@ -999,6 +999,7 @@ export const LiveChatMonitor: React.FC = () => {
               <span className="font-bold text-accent">Sinkronisasi Background Berjalan:</span>{' '}
               <span>
                 {bgSyncProgress.syncedChats} / {bgSyncProgress.totalChats || '?'} chat ({bgSyncProgress.syncedMessages} pesan baru)
+                {bgSyncProgress.truncated ? ' · sebagian (cap 5.000 chat)' : ''}
                 {bgSyncProgress.currentChatName ? ` • Sedang memproses: ${bgSyncProgress.currentChatName}` : ''}
               </span>
             </div>
@@ -1009,6 +1010,12 @@ export const LiveChatMonitor: React.FC = () => {
           >
             Batalkan
           </button>
+        </div>
+      )}
+
+      {!bgSyncProgress.isSyncing && bgSyncProgress.truncated && bgSyncProgress.status === 'completed' && (
+        <div className="hidden lg:flex p-2 rounded-xl bg-warning-soft border border-warning-line text-warning text-[11px] font-medium items-center space-x-2 shrink-0">
+          <span>Sinkronisasi selesai sebagian (cap 5.000 chat). Ada chat yang belum terambil.</span>
         </div>
       )}
 

@@ -956,8 +956,8 @@ export const Reservations: React.FC = () => {
 
     const parsed = await resolveEditMapsUrl(val);
     if (parsed) {
-      setEditLat(parsed.lat.toFixed(6));
-      setEditLng(parsed.lng.toFixed(6));
+      setEditLat(String(parsed.lat));
+      setEditLng(String(parsed.lng));
       setEditGpsAccuracy(null);
     }
   };
@@ -967,8 +967,8 @@ export const Reservations: React.FC = () => {
     setEditGettingGps(true);
     try {
       const loc = await getCurrentDeviceLocation(10000);
-      setEditLat(loc.lat.toFixed(6));
-      setEditLng(loc.lng.toFixed(6));
+      setEditLat(String(loc.lat));
+      setEditLng(String(loc.lng));
       setEditGpsAccuracy(loc.accuracy);
       toast(`Titik GPS berhasil dikunci (Akurasi: ±${loc.accuracy}m)!`, 'success');
     } catch (err: any) {
@@ -991,8 +991,8 @@ export const Reservations: React.FC = () => {
     try {
       const res = await geocodeAddressWithNominatim(addressQuery);
       if (res) {
-        setEditLat(res.lat.toFixed(6));
-        setEditLng(res.lng.toFixed(6));
+        setEditLat(String(res.lat));
+        setEditLng(String(res.lng));
         setEditGpsAccuracy(null);
         toast(`Titik koordinat ditemukan untuk ${cust?.kelurahan || cust?.kecamatan}!`, 'success');
       } else {

@@ -16,6 +16,7 @@ import {
   buildNonBypassCustomerWhere,
   BYPASS_LABEL_PRISMA_IN,
 } from '../utils/customer-bypass';
+import { resolveContactPolicy } from '../utils/contact-policy';
 import {
   sanitizeCustomerNameForGreeting,
   formatGreeting,
@@ -497,13 +498,16 @@ export class FollowUpEngineService {
           continue;
         }
 
-        if (fu.customer && (fu.customer.is_internal_staff || fu.customer.is_admin_labeled || hasBypassLabel(fu.customer))) {
-          console.log(`[FollowUp Worker] FollowUp #${fu.id} is SKIPPED (Bypass contact label).`);
-          await prisma.followUp.update({
-            where: { id: fu.id },
-            data: { status: 'SKIPPED', cancel_reason: CANCEL_REASON.BYPASS_LABEL },
-          });
-          continue;
+        if (fu.customer) {
+          const fuPolicy = resolveContactPolicy(fu.customer);
+          if (!fuPolicy.allowFollowUpAndMql) {
+            console.log(`[FollowUp Worker] FollowUp #${fu.id} is SKIPPED (Contact policy: ${fuPolicy.contactClass}).`);
+            await prisma.followUp.update({
+              where: { id: fu.id },
+              data: { status: 'SKIPPED', cancel_reason: CANCEL_REASON.BYPASS_LABEL },
+            });
+            continue;
+          }
         }
 
         if (fu.type === 'REMINDER_H1' || fu.type === 'REVIEW_H1_BABY' || fu.type === 'REVIEW_H1_MOMS') {

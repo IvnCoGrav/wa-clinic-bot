@@ -226,12 +226,20 @@ export function useLiveChatThreads({
       if (!data || data.success === false) {
         throw new Error(data?.error || 'Sync history gagal.');
       }
+      const truncated = data.truncated === true;
       setSyncNextOffset(data.hasMore ? data.nextOffset : null);
       setSyncProgress(
-        `Sync selesai: ${data.syncedChats} chat diproses (${data.syncedMessages} pesan baru) dari total ${data.totalChats}${data.hasMore ? ' — klik Load More untuk lanjut' : ''}`
+        truncated
+          ? `Sync sebagian: ${data.syncedChats} chat diproses (${data.syncedMessages} pesan baru) dari total ${data.totalChats}${data.hasMore ? ' - klik Load More untuk lanjut' : ''}`
+          : `Sync selesai: ${data.syncedChats} chat diproses (${data.syncedMessages} pesan baru) dari total ${data.totalChats}${data.hasMore ? ' - klik Load More untuk lanjut' : ''}`
       );
       loadChats(true);
-      toast(`Sync history: ${data.syncedMessages} pesan dari ${data.syncedChats} chat ditambahkan.`, 'success');
+      toast(
+        truncated
+          ? `Sync history terhenti sebagian: ${data.syncedMessages} pesan dari ${data.syncedChats} chat.\n`
+          : `Sync history: ${data.syncedMessages} pesan dari ${data.syncedChats} chat ditambahkan.`,
+        truncated ? 'info' : 'success'
+      );
     } catch (err: any) {
       toast(`Sync history gagal: ${err.message}`, 'error');
     } finally {

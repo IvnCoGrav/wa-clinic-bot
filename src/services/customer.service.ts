@@ -32,6 +32,13 @@ import { ACTIVE_RESERVATION_STATUSES, isActiveReservation } from '../domain/rese
 import { buildLocationSourceLabel, resolveLocationSource, resolveEffectiveLocationSource } from '../domain/location-source';
 import { staffOwnershipService, StaffOwnershipView } from './staff-ownership.service';
 import { logBestEffortError } from '../utils/safe-catch';
+import { mapCustomerListChildren, resolveChildBirthDateUpdate } from '../domain/child-display';
+import {
+  tokenizeCustomerSearch,
+  buildCustomerSearchWhere,
+  matchesCustomerSearchInMemory,
+  resolvePreferenceMatchedIds,
+} from '../domain/customer-search';
 
 // In-Memory store fallback — HANYA untuk test offline (VITEST). Produksi: fail-fast + alert.
 // Mandat: silent fallback ke RAM yang hilang saat restart adalah data-loss di prod.
@@ -140,14 +147,8 @@ export class CustomerService {
     }
   }
 
-  /**
-   * Cek deterministik apakah nomor HP termasuk staf aktif di tenant (cache 60s).
-   * Fail-open saat DB offline (termasuk unit test offline `tests/setup.ts`).
-   */
-  public async isStaffPhoneInTenant(
-    phone: string,
-    tenantId: string = DEFAULT_TENANT_ID
-  ): Promise<boolean> {
+  /** Cek nomor staf aktif (cache 60s). GC fail-closed; opt-out failOpenOnDbError hanya klasifikasi non-transaksional. */
+  public async isStaffPhoneInTenant(phone: string, tenantId: string = DEFAULT_TENANT_ID, opts?: { failOpenOnDbError?: boolean }): Promise<boolean> {
     if (!phone) return false;
     try {
       const { normalizePhoneToE164 } = await import('./capi.service');
@@ -177,7 +178,8 @@ export class CustomerService {
       });
       return phoneSet.has(target);
     } catch {
-      return false;
+      // GC fail-closed; opt-out eksplisit hanya klasifikasi.
+      return opts?.failOpenOnDbError ? false : true;
     }
   }
 
@@ -312,7 +314,7 @@ export class CustomerService {
     // TIDAK ADA lagi pembuatan objek mock diam-diam saat DB mati di produksi.
     const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
     const isSandbox = isDummyOrTestContact(phone, name);
-    const isStaffPhone = await this.isStaffPhoneInTenant(phone, tenantId);
+    const isStaffPhone = await this.isStaffPhoneInTenant(phone, tenantId, { failOpenOnDbError: true }); // fail-open: klasifikasi record, bukan aksi transaksional
     // Gerbang SEAM TULIS (fondasional): nama mentah dari buku telepon WAHA /
     // pushname / booking SELALU dibersihkan dari noise toponimi sebelum persist.
     const safeName = sanitizeCustomerNameForStorage(name);
@@ -419,6 +421,8 @@ export class CustomerService {
        * BUKAN pencocokan kalimat.
        */
       savedAddressId?: string;
+      /** Provenance pin GPS (Fase 6C) → preferences.location_pin_*; BUKAN location_accuracy_m. */
+      pinMeta?: { kind: string; isLive?: boolean; accuracyM?: number | null };
     },
     tenantId: string
   ): Promise<any> {
@@ -600,6 +604,12 @@ export class CustomerService {
               ...(labelConflict ? { address_label_conflict: labelConflict } : {}),
               location_history: [...hist.slice(-9), entry],
               location_updated_at: new Date().toISOString(),
+              ...(data.pinMeta ? {
+                location_pin_source: data.pinMeta.kind,
+                location_pin_is_live: data.pinMeta.isLive === true,
+                location_pin_accuracy_m: data.pinMeta.accuracyM ?? null,
+                location_pin_captured_at: new Date().toISOString(),
+              } : {}),
             } as any,
           },
           tenantId
@@ -765,6 +775,13 @@ export class CustomerService {
               };
             }
           }
+          const pinMeta = (d as any).pinMeta;
+          if (pinMeta) Object.assign(currentPrefs, {
+            location_pin_source: pinMeta.kind,
+            location_pin_is_live: pinMeta.isLive === true,
+            location_pin_accuracy_m: pinMeta.accuracyM ?? null,
+            location_pin_captured_at: new Date().toISOString(),
+          });
           Object.assign(cust, {
             kelurahan: memSafeKel,
             kecamatan: memSafeKec,
@@ -1358,6 +1375,8 @@ export class CustomerService {
         raw_age_text?: string;
         birthDate?: string | null;
       }>;
+      // [ISU-1/D2] Satu-satunya kanal hapus anak: daftar id eksplisit (di-scope ke anak customer ini di service).
+      removed_child_ids?: string[];
     },
     tenantId: string
   ): Promise<any> {
@@ -1474,44 +1493,25 @@ export class CustomerService {
           const childName = childItem.name.trim();
           const nameNorm = childName.toLowerCase();
           const ageText = childItem.raw_age_text || childItem.ageText || null;
-          const birthDate = childItem.birthDate ? new Date(childItem.birthDate) : null;
-
-          const matchedExisting = childItem.id
-            ? existingChildren.find((ec) => ec.id === childItem.id)
-            : existingChildren.find((ec) => (ec.name_norm || ec.name.toLowerCase()) === nameNorm);
-
+          const rawBirth: unknown = (childItem as any).birthDate; // undefined=pertahankan, null/''=kosongkan
+          const matchedExisting = childItem.id ? existingChildren.find((ec) => ec.id === childItem.id) : existingChildren.find((ec) => (ec.name_norm || ec.name.toLowerCase()) === nameNorm);
           if (matchedExisting) {
             processedChildIds.add(matchedExisting.id);
-            await prisma.child.update({
-              where: { id: matchedExisting.id },
-              data: {
-                name: childName,
-                name_norm: nameNorm,
-                raw_age_text: ageText,
-                birth_date: birthDate,
-              },
-            });
+            const birthUpdate = resolveChildBirthDateUpdate(matchedExisting as any, rawBirth);
+            await prisma.child.update({ where: { id: matchedExisting.id }, data: { name: childName, name_norm: nameNorm, raw_age_text: ageText, ...birthUpdate } });
           } else {
-            const createdChild = await prisma.child.create({
-              data: {
-                tenant_id: tenantId,
-                customer_id: customerId,
-                name: childName,
-                name_norm: nameNorm,
-                raw_age_text: ageText,
-                birth_date: birthDate,
-              },
-            });
+            const createBirth = resolveChildBirthDateUpdate(undefined, rawBirth === undefined ? null : rawBirth);
+            const createdChild = await prisma.child.create({ data: { tenant_id: tenantId, customer_id: customerId, name: childName, name_norm: nameNorm, raw_age_text: ageText, birth_date: (createBirth.birth_date as any) ?? null, birth_date_source: (createBirth.birth_date_source as any) ?? null } });
             processedChildIds.add(createdChild.id);
           }
         }
-
-        // Remove deleted children
-        for (const ec of existingChildren) {
-          if (!processedChildIds.has(ec.id)) {
-            await prisma.child.delete({ where: { id: ec.id } }).catch((_scErr2) => logBestEffortError('customer.child_delete', _scErr2));
-          }
-        }
+        // [ISU-1/D2] Hapus HANYA atas permintaan eksplisit (`children` = UPSERT list).
+        const removedIds = Array.isArray(data.removed_child_ids) ? Array.from(new Set(data.removed_child_ids.map((v) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean))) : [];
+        for (const ec of existingChildren) { if (removedIds.includes(ec.id) && !processedChildIds.has(ec.id)) await prisma.child.delete({ where: { id: ec.id } }).catch((_scErr2) => logBestEffortError('customer.child_delete', _scErr2)); }
+      } else if (Array.isArray(data.removed_child_ids) && data.removed_child_ids.length > 0) {
+        const existingChildren = await prisma.child.findMany({ where: { customer_id: customerId } });
+        const removedIds = Array.from(new Set(data.removed_child_ids.map((v) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean)));
+        for (const ec of existingChildren) { if (removedIds.includes(ec.id)) await prisma.child.delete({ where: { id: ec.id } }).catch((_scErr2) => logBestEffortError('customer.child_delete', _scErr2)); }
       }
 
       // Google Contacts auto-sync (best-effort, non-blocking)
@@ -1665,17 +1665,20 @@ export class CustomerService {
               location_updated_by_staff_name: 'Admin CS',
             };
           }
-          if (Array.isArray(data.children)) {
-            cust.children = data.children.map((c, idx) => ({
-              id: c.id || `mock-child-${idx + 1}`,
-              customer_id: customerId,
-              tenant_id: tenantId,
-              name: c.name,
-              raw_age_text: c.raw_age_text || c.ageText || null,
-              birth_date: c.birthDate || null,
-              created_at: new Date(),
-              updated_at: new Date(),
-            }));
+          if (Array.isArray(data.children) || (Array.isArray(data.removed_child_ids) && data.removed_child_ids.length > 0)) {
+            const priorChildren: any[] = Array.isArray(cust.children) ? [...cust.children] : []; // UPSERT list; hapus hanya removed_child_ids yang tidak ikut ter-update
+            const removedIdsMem = Array.isArray(data.removed_child_ids) ? Array.from(new Set(data.removed_child_ids.map((v: any) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean))) : [];
+            const processedMem = new Set<string>(); const mergedChildren: any[] = priorChildren.map((p: any) => ({ ...p }));
+            if (Array.isArray(data.children)) {
+              (data.children as any[]).forEach((c: any, idx: number) => {
+                const priorIdx = c.id ? mergedChildren.findIndex((p: any) => p.id === c.id) : mergedChildren.findIndex((p: any) => (p.name_norm || String(p.name || '').toLowerCase()) === String(c.name || '').trim().toLowerCase());
+                const prior = priorIdx >= 0 ? priorChildren[priorIdx] : undefined;
+                const rawB: unknown = c.birthDate; const birthUpdate = resolveChildBirthDateUpdate(prior, rawB);
+                const mapped: any = { id: c.id || prior?.id || `mock-child-${idx + 1}`, customer_id: customerId, tenant_id: tenantId, name: c.name, raw_age_text: c.raw_age_text || c.ageText || null, birth_date: rawB === undefined ? (prior?.birth_date ?? null) : (birthUpdate.birth_date !== undefined ? birthUpdate.birth_date : (prior?.birth_date ?? null)), birth_date_source: rawB === undefined ? (prior?.birth_date_source ?? null) : (birthUpdate.birth_date_source !== undefined ? birthUpdate.birth_date_source : (prior?.birth_date_source ?? null)), created_at: prior?.created_at || new Date(), updated_at: new Date() };
+                if (priorIdx >= 0) mergedChildren[priorIdx] = mapped; else mergedChildren.push(mapped); processedMem.add(mapped.id);
+              });
+            }
+            cust.children = mergedChildren.filter((p: any) => !(removedIdsMem.includes(p.id) && !processedMem.has(p.id)));
           }
           if (data.name !== undefined) {
             await this.updateCustomerName(customerId, data.name, tenantId, { source: 'admin', force: true }).catch((_scErr2) => logBestEffortError('customer.customer_updateCustomerName', _scErr2));
@@ -2456,6 +2459,7 @@ export class CustomerService {
       segment?: 'all' | 'purchased' | 'mql' | 'prospect';
       sortBy?: string;
       sortOrder?: 'asc' | 'desc';
+      includeArchived?: boolean;
     }
   ): Promise<{
     customers: Array<{
@@ -2481,6 +2485,7 @@ export class CustomerService {
       distanceKm: number | null;
       ongkir: number | null;
       staffOwnership?: StaffOwnershipView | null;
+      children: Array<{ id: string; name: string; raw_age_text: string | null; birth_date: Date | null; birth_date_source: string | null; age_months_at_registration: number | null; current_age: string }>;
     }>;
     total: number;
     page: number;
@@ -2501,10 +2506,12 @@ export class CustomerService {
     const segment = options?.segment || 'all';
     const sortBy = options?.sortBy || 'created_at';
     const sortOrder: 'asc' | 'desc' = options?.sortOrder === 'asc' ? 'asc' : 'desc';
+    const includeArchived = options?.includeArchived === true;
 
     try {
-      // SEC-AUDIT-14: customer yang di-arsipkan via /reset tidak muncul di daftar.
-      const where: any = { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, deleted_at: null };
+      // SEC-AUDIT-14: customer yang di-arsipkan via /reset tidak muncul di daftar (kecuali includeArchived).
+      // sandbox & staf internal tetap tersembunyi (D4) walau includeArchived=true.
+      const where: any = { tenant_id: tenantId, is_sandbox_test: false, is_internal_staff: false, deleted_at: includeArchived ? undefined : null };
       if (mqlOnly || segment === 'mql') {
         where.is_mql = true;
       }
@@ -2515,29 +2522,15 @@ export class CustomerService {
       }
       if (search) {
         const rawSearch = String(search || '').trim();
-        const digitsOnly = rawSearch.replace(/[^0-9]/g, '');
-        let normalized = digitsOnly;
-        if (normalized.startsWith('0')) normalized = '62' + normalized.slice(1);
-        else if (normalized.startsWith('8')) normalized = '62' + normalized;
-        const phoneVariants: any[] = [{ phone: { contains: rawSearch } }];
-        if (normalized && normalized !== rawSearch) phoneVariants.push({ phone: { contains: normalized } });
-        if (digitsOnly && digitsOnly !== rawSearch && digitsOnly !== normalized) phoneVariants.push({ phone: { contains: digitsOnly } });
-        // Phase 4: Search guard — short queries only scan indexed fields (name/phone/trackingCode)
-        const isShortQuery = rawSearch.length < 4;
-        where.OR = isShortQuery
-          ? [
-              { name: { contains: rawSearch, mode: 'insensitive' } },
-              ...phoneVariants,
-              { adClick: { trackingCode: { contains: rawSearch, mode: 'insensitive' } } },
-            ]
-          : [
-              { name: { contains: rawSearch, mode: 'insensitive' } },
-              ...phoneVariants,
-              { kecamatan: { contains: rawSearch, mode: 'insensitive' } },
-              { kota: { contains: rawSearch, mode: 'insensitive' } },
-              { kelurahan: { contains: rawSearch, mode: 'insensitive' } },
-              { adClick: { trackingCode: { contains: rawSearch, mode: 'insensitive' } } },
-            ];
+        const tokens = tokenizeCustomerSearch(rawSearch);
+        const prefIds = await resolvePreferenceMatchedIds(prisma as any, tenantId, tokens);
+        const searchWhere = buildCustomerSearchWhere(rawSearch, prefIds);
+        if ((searchWhere as any)?.AND) {
+          where.AND = [
+            ...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []),
+            ...(searchWhere as any).AND,
+          ];
+        }
       }
 
       let orderBy: any = { created_at: sortOrder };
@@ -2563,6 +2556,8 @@ export class CustomerService {
             reservations: {
               where: { status: { notIn: ['cancelled', 'rejected'] } },
             },
+            // [ISU-1B] Anak dibawa agar form reservasi bisa prefill deterministik.
+            children: { orderBy: { created_at: 'asc' } },
           },
           orderBy: isLtvSort ? { ltv_cache: sortOrder } : orderBy,
           skip: (page - 1) * pageSize,
@@ -2695,6 +2690,7 @@ export class CustomerService {
             kelurahan: c.kelurahan || c.pending_kelurahan || null,
             distanceKm: c.distance_km ?? null,
             ongkir: c.ongkir ?? null,
+            children: mapCustomerListChildren((c as any).children),
             staffOwnership: ownershipMap.get(c.id) ?? null,
             location_source: c.location_source || null,
             effective_location_source: resolveLocationSource(c),
@@ -2722,8 +2718,11 @@ export class CustomerService {
       };
     } catch (error) {
       let list = Array.from(memoryCustomers.values()).filter((c) => c.tenant_id === tenantId);
+      if (!includeArchived) {
+        list = list.filter((c) => !c.deleted_at);
+      }
       if (search) {
-        list = list.filter((c) => (c.name || '').includes(search) || (c.phone || '').includes(search));
+        list = list.filter((c) => matchesCustomerSearchInMemory(c, search));
       }
       if (mqlOnly) {
         list = list.filter((c) => !!c.is_mql);
@@ -2758,6 +2757,7 @@ export class CustomerService {
           kelurahan: c.kelurahan || c.pending_kelurahan || null,
           distanceKm: c.distance_km ?? null,
           ongkir: c.ongkir ?? null,
+          children: mapCustomerListChildren((c as any).children),
         })),
         total: list.length,
         page,

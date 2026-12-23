@@ -298,20 +298,22 @@ export class HumanBackgroundEnrichmentService {
         // invalid_coords → jatuh ke jalur teks berikutnya (kompatibilitas perilaku lama)
       }
 
-      // 2. DETEKSI LINK GOOGLE MAPS DI DALAM CHAT ATAU ALAMAT (maps.app.goo.gl / goo.gl/maps)
+      // 2. DETEKSI BUKTI LOKASI (link Maps / geo: URI / pin teks) DI DALAM CHAT ATAU ALAMAT
       if (incomingText && incomingText.trim()) {
         try {
-          const { resolveFirstMapsUrlInText, extractGoogleMapsUrls } = await import('./location-resolver.service');
+          const { resolveFirstLocationEvidenceInText } = await import('./location-resolver.service');
+          const { hasLocationEvidence } = await import('../domain/location-evidence');
           const { customerService } = await import('./customer.service');
-          // Ekstrak URL Maps dari teks bebas (kata pengantar/emoji/tanda baca)
+          // Ekstrak bukti lokasi dari teks bebas (kata pengantar/emoji/tanda baca)
           // dan coba semua kandidat — bukan melempar teks utuh ke new URL().
-          const res = await resolveFirstMapsUrlInText(incomingText, tid);
+          const res = await resolveFirstLocationEvidenceInText(incomingText, tid);
           if (res && res.success && res.lat != null && res.lng != null) {
-            // Provenance: koordinat presisi langsung dari URL (`url_coords`) = pin GPS asli
+            // Provenance: koordinat presisi langsung dari URL Maps / geo: URI / pin teks
+            // (`url_coords`/`geo_coords`/`pin_coords`) = pin GPS asli
             // (invarian sticky-gps: "shareloc / link Maps" berstatus VERIFIED_GPS) → kunci GPS
             // + tandai share_location_sent. Teks tempat dari URL yang di-geocode
             // (`url_text_geocoded`) hanyalah area perkiraan → TIDAK dikunci sebagai GPS.
-            const isNativePin = res.source === 'url_coords';
+            const isNativePin = res.source === 'url_coords' || res.source === 'geo_coords' || res.source === 'pin_coords';
             await customerService.updateCustomerLocation(customer.id, {
               kelurahan: res.kelurahan,
               kecamatan: res.kecamatan,
@@ -330,10 +332,10 @@ export class HumanBackgroundEnrichmentService {
             console.log(`[HUMAN ENRICH] Google Maps link resolved for ${customer.phone}: ${res.distanceKm}km ongkir ${res.ongkir} (source: ${res.source})`);
             return { enriched: true, reason: 'google_maps_url' };
           }
-          // Observability: link ada tetapi tidak bisa dijadikan koordinat.
+          // Observability: bukti lokasi ada tetapi tidak bisa dijadikan koordinat.
           // DILARANG senyap — kegagalan ini dulu menelan error dan lanjut menulis
           // teks mentah (termasuk URL) sebagai kartu alamat baru.
-          if (extractGoogleMapsUrls(incomingText).length > 0) {
+          if (hasLocationEvidence(incomingText)) {
             console.warn(
               `[HUMAN ENRICH] Google Maps URL tidak ter-resolve untuk ${customer.phone}: ${res?.error || 'tanpa koordinat/teks tempat presisi'} — lanjut fallback teks alamat`
             );

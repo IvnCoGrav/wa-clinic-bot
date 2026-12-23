@@ -13,6 +13,7 @@ export interface BgSyncProgressState {
   totalChats: number;
   currentChatName?: string;
   currentOffset: number;
+  truncated?: boolean;
   error?: string;
 }
 
@@ -59,9 +60,12 @@ export function useLiveChatBackgroundSync({
           if (!res.data.isSyncing) {
             loadChats(true);
             if (res.data.status === 'completed') {
+              const truncated = res.data.truncated === true;
               toast(
-                `🎉 Sinkronisasi seluruh riwayat WhatsApp selesai: ${res.data.syncedChats} chat (${res.data.syncedMessages} pesan baru)!`,
-                'success'
+                truncated
+                  ? `Sinkronisasi riwayat WhatsApp selesai sebagian (cap 5.000 chat): ${res.data.syncedChats} chat (${res.data.syncedMessages} pesan baru).`
+                  : `Sinkronisasi seluruh riwayat WhatsApp selesai: ${res.data.syncedChats} chat (${res.data.syncedMessages} pesan baru)!`,
+                truncated ? 'info' : 'success'
               );
             } else if (res.data.status === 'failed') {
               toast(

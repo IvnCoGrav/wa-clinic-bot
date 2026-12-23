@@ -42,6 +42,7 @@ describe('Canonical Message Normalizer', () => {
           liveLocationMessage: {
             degreesLatitude: -7.3100,
             degreesLongitude: 112.7500,
+            accuracyInMeters: 20,
           },
         },
       },
@@ -49,6 +50,7 @@ describe('Canonical Message Normalizer', () => {
     const result = parseCanonicalInboundMessage(payload);
     expect(result.type).toBe('live_location');
     expect(result.location?.isLive).toBe(true);
+    expect(result.location?.accuracyM).toBe(20);
     expect(result.content).toContain('[LIVE_LOCATION: Lat -7.31, Lng 112.75]');
   });
 

@@ -22,6 +22,13 @@ export interface ComputeLoyaltyInput {
   redemptions?: LoyaltyRedemptionInput[];
   children?: LoyaltyChildInput[];
   now?: Date;
+  /**
+   * Bulan acuan kelayakan ulang tahun (mis. bulan booking_date).
+   * Bila !== undefined, nilai ini yang dipakai (termasuk null = tidak ada
+   * bulan acuan -> ulang tahun tidak eligible, milestone tetap jalan).
+   * Bila undefined, fallback ke `now ?? new Date()`.
+   */
+  referenceDate?: Date | null;
   config?: LoyaltySettings;
 }
 
@@ -52,6 +59,8 @@ export interface LoyaltyState {
   completedInCycle: number;
   nextTreatmentNumber: number;
   remainingPool: number[];
+  milestones: Array<{ treatmentNumber: number; discountPct: number }>;
+  lapsedMilestones: Array<{ treatmentNumber: number; discountPct: number }>;
   usedInCycle: Array<{ treatmentNumber: number; discountPct: number; redemptionType: string }>;
   birthdayEligible: boolean;
   birthdayChildName: string | null;
@@ -102,12 +111,78 @@ export function calculateLoyaltyDiscountAmount(
   return Math.round((Math.round(treatmentSubtotalRp) * clampedPct) / 100);
 }
 
+export interface DecideLoyaltyApplicationInput {
+  nextDiscount: LoyaltyNextDiscount | null;
+  treatmentSubtotalRp: number;
+  manualDiscountAmount?: number;
+  config?: LoyaltySettings;
+}
+
+export interface LoyaltyApplicationDecision {
+  apply: boolean;
+  discountPct: number;
+  discountAmount: number;
+  redemptionType: 'milestone' | 'birthday' | null;
+  reason: 'applied' | 'no_eligible_discount' | 'manual_discount_wins' | 'zero_amount';
+}
+
+/**
+ * [AG] Keputusan murni max(manual, loyalty) tanpa dobel hitung.
+ * Loyalty hanya diterapkan bila nominalnya positif DAN melebihi diskon
+ * manual; seri (tie) dimenangkan manual sehingga voucher tidak dikonsumsi.
+ * Bila tidak diterapkan, discountAmount = 0 (voucher tidak terpakai).
+ */
+export function decideLoyaltyApplication(
+  input: DecideLoyaltyApplicationInput
+): LoyaltyApplicationDecision {
+  const rawManual = input.manualDiscountAmount ?? 0;
+  const manualDiscountAmount = Number.isFinite(rawManual) ? Math.max(0, rawManual) : 0;
+
+  if (!input.nextDiscount) {
+    return {
+      apply: false,
+      discountPct: 0,
+      discountAmount: 0,
+      redemptionType: null,
+      reason: 'no_eligible_discount',
+    };
+  }
+
+  const discountPct = Number.isFinite(input.nextDiscount.discountPct)
+    ? input.nextDiscount.discountPct
+    : 0;
+  const redemptionType = input.nextDiscount.redemptionType;
+  const loyaltyAmount = calculateLoyaltyDiscountAmount(input.treatmentSubtotalRp, discountPct);
+
+  if (loyaltyAmount <= 0) {
+    return { apply: false, discountPct, discountAmount: 0, redemptionType, reason: 'zero_amount' };
+  }
+  if (loyaltyAmount <= manualDiscountAmount) {
+    return {
+      apply: false,
+      discountPct,
+      discountAmount: 0,
+      redemptionType,
+      reason: 'manual_discount_wins',
+    };
+  }
+  return {
+    apply: true,
+    discountPct,
+    discountAmount: loyaltyAmount,
+    redemptionType,
+    reason: 'applied',
+  };
+}
+
 /**
  * [AG] Kalkulator domain murni Loyalty Program.
  * - 1 reservasi `completed` = 1 poin treatment.
  * - Siklus berulang per `cycleLength` (default 12).
- * - Pool voucher siklus (default [10, 20, 30]): jika 30% diambil saat ulang tahun anak
- *   (mulai treatment ke-4), sisa pool bergeser urut naik (10% lalu 20%) ke milestone berikutnya.
+ * - Pool voucher siklus dari config.milestones: bila diskon ulang tahun
+ *   mengambil slot milestone, pct natural slot itu pindah ke milestone
+ *   terakhir siklus (milestone di antaranya tetap natural); bila diambil di
+ *   treatment non-milestone, sisa pool dialokasikan rata-kanan.
  */
 export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
   const config = input.config ?? DEFAULT_LOYALTY_SETTINGS;
@@ -132,9 +207,10 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
     .map((m) => m.discountPct)
     .sort((a, b) => a - b);
 
-  const activeInCycle = (input.redemptions ?? []).filter(
-    (r) => r.cycleNumber === currentCycle && r.status !== 'VOIDED'
-  );
+  const activeInCycle = (input.redemptions ?? []).filter((r) => {
+    const status = String(r.status ?? '').trim().toUpperCase();
+    return r.cycleNumber === currentCycle && (status === 'PENDING' || status === 'CONFIRMED');
+  });
 
   const usedInCycle: Array<{ treatmentNumber: number; discountPct: number; redemptionType: string }> = [];
   const redeemedStepNumbers = new Set<number>();
@@ -157,9 +233,11 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
   const passedMilestones = sortedMilestones.filter((m) => m.treatmentNumber <= completedInCycle);
   const explicitCount = activeInCycle.filter((r) => r.treatmentNumber <= completedInCycle).length;
   let implicitToConsume = Math.max(0, passedMilestones.length - explicitCount);
+  const lapsedMilestones: Array<{ treatmentNumber: number; discountPct: number }> = [];
   for (const m of passedMilestones) {
     if (implicitToConsume <= 0) break;
     if (!redeemedStepNumbers.has(m.treatmentNumber)) {
+      lapsedMilestones.push({ treatmentNumber: m.treatmentNumber, discountPct: m.discountPct });
       const idx = remainingPool.indexOf(m.discountPct);
       if (idx !== -1) {
         remainingPool.splice(idx, 1);
@@ -168,10 +246,20 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
     }
   }
 
-  // Evaluasi ulang tahun anak berdasarkan bulan WIB
-  const now = input.now ?? new Date();
-  const wibNow = getWibNow(now);
-  const currentWibMonth = wibNow.getUTCMonth();
+  // Evaluasi ulang tahun anak berdasarkan bulan WIB dari bulan acuan
+  // (referenceDate bila diberikan — null/invalid berarti tidak ada bulan
+  // acuan sehingga tidak cocok dengan bulan lahir mana pun).
+  let currentWibMonth: number;
+  if (input.referenceDate !== undefined) {
+    currentWibMonth =
+      input.referenceDate instanceof Date && !Number.isNaN(input.referenceDate.getTime())
+        ? getWibNow(input.referenceDate).getUTCMonth()
+        : -1;
+  } else {
+    const now = input.now ?? new Date();
+    currentWibMonth =
+      now instanceof Date && !Number.isNaN(now.getTime()) ? getWibNow(now).getUTCMonth() : -1;
+  }
 
   const children = input.children ?? [];
   const childrenWithBirthDate = children.filter(
@@ -207,16 +295,81 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
     .filter((m) => m.treatmentNumber >= nextTreatmentNumber)
     .map((m) => m.treatmentNumber);
 
-  // Alokasikan remainingPool secara rata-kanan (align-to-end) ke upcomingMilestoneSteps.
-  // Contoh: jika ke-4 sudah 10% dan ultah 30% diambil di ke-7 (sisa pool [20%],
-  // milestone tersisa [8, 12]), maka 20% bergeser ke ke-12 dan ke-8 tidak diskon.
+  // Alokasi pool ke milestone mendatang.
+  // Default: rata-kanan (align-to-end) ke upcomingMilestoneSteps.
+  // Contoh existing: ultah diambil di treatment non-milestone -> sisa pool
+  // terakhir ditempatkan di milestone terakhir, milestone sebelumnya kosong.
+  // Kasus tukar-tempat (keputusan owner): bila diskon ulang tahun mengambil
+  // slot milestone (saat ini eligible di step milestone, atau sudah tercatat
+  // sebagai redemption birthday pada step milestone di siklus ini), pct
+  // natural slot yang tergantikan dipindahkan ke milestone TERAKHIR siklus;
+  // milestone di antaranya mempertahankan pct naturalnya. Sepenuhnya
+  // terparameterisasi dari config.milestones.
   const poolForMilestones = birthdayEligible
     ? remainingPool.filter((pct, idx) => idx !== remainingPool.indexOf(config.birthdayDiscountPct))
     : [...remainingPool];
   const assignedMilestonePct = new Map<number, number>();
-  const startMilestoneIdx = Math.max(0, upcomingMilestoneSteps.length - poolForMilestones.length);
-  for (let i = 0; i < poolForMilestones.length && startMilestoneIdx + i < upcomingMilestoneSteps.length; i++) {
-    assignedMilestonePct.set(upcomingMilestoneSteps[startMilestoneIdx + i], poolForMilestones[i]);
+
+  const historicalBirthdayMilestone =
+    [...activeInCycle]
+      .filter(
+        (r) =>
+          String(r.redemptionType ?? '').trim().toLowerCase() === 'birthday' &&
+          milestoneMap.has(r.treatmentNumber)
+      )
+      .sort((a, b) => a.treatmentNumber - b.treatmentNumber)[0] ?? null;
+  const currentBirthdayMilestoneStep =
+    birthdayEligible && milestoneMap.has(nextTreatmentNumber) ? nextTreatmentNumber : null;
+  const swapDisplacedStep =
+    currentBirthdayMilestoneStep ?? historicalBirthdayMilestone?.treatmentNumber ?? null;
+
+  if (swapDisplacedStep !== null && sortedMilestones.length > 0) {
+    const displacedPct = milestoneMap.get(swapDisplacedStep)!;
+    const lastMilestoneStep = sortedMilestones[sortedMilestones.length - 1].treatmentNumber;
+    const unassignedPool = [...poolForMilestones];
+    const takeFromPool = (pct: number): boolean => {
+      const idx = unassignedPool.indexOf(pct);
+      if (idx === -1) return false;
+      unassignedPool.splice(idx, 1);
+      return true;
+    };
+
+    // Milestone di antara slot tergantikan dan milestone terakhir: natural.
+    for (const step of upcomingMilestoneSteps) {
+      if (step === swapDisplacedStep || step === lastMilestoneStep) continue;
+      const naturalPct = milestoneMap.get(step);
+      if (naturalPct !== undefined && takeFromPool(naturalPct)) {
+        assignedMilestonePct.set(step, naturalPct);
+      }
+    }
+    // Pct slot tergantikan menempati milestone terakhir siklus.
+    if (
+      lastMilestoneStep !== swapDisplacedStep &&
+      upcomingMilestoneSteps.includes(lastMilestoneStep) &&
+      takeFromPool(displacedPct)
+    ) {
+      assignedMilestonePct.set(lastMilestoneStep, displacedPct);
+    }
+    // Sisa pool (mis. ledger lama yang tidak mengikuti pola tukar-tempat)
+    // tetap dialokasikan rata-kanan ke step yang belum terisi dan belum
+    // ter-redemption, agar voucher tersisa tidak hilang dari roadmap.
+    if (unassignedPool.length > 0) {
+      const eligibleSteps = upcomingMilestoneSteps.filter(
+        (step) =>
+          step !== currentBirthdayMilestoneStep &&
+          !redeemedStepNumbers.has(step) &&
+          !assignedMilestonePct.has(step)
+      );
+      const startIdx = Math.max(0, eligibleSteps.length - unassignedPool.length);
+      for (let i = 0; i < unassignedPool.length && startIdx + i < eligibleSteps.length; i++) {
+        assignedMilestonePct.set(eligibleSteps[startIdx + i], unassignedPool[i]);
+      }
+    }
+  } else {
+    const startMilestoneIdx = Math.max(0, upcomingMilestoneSteps.length - poolForMilestones.length);
+    for (let i = 0; i < poolForMilestones.length && startMilestoneIdx + i < upcomingMilestoneSteps.length; i++) {
+      assignedMilestonePct.set(upcomingMilestoneSteps[startMilestoneIdx + i], poolForMilestones[i]);
+    }
   }
 
   let nextDiscount: LoyaltyNextDiscount | null = null;
@@ -290,6 +443,11 @@ export function computeLoyaltyState(input: ComputeLoyaltyInput): LoyaltyState {
     completedInCycle,
     nextTreatmentNumber,
     remainingPool,
+    milestones: sortedMilestones.map((m) => ({
+      treatmentNumber: m.treatmentNumber,
+      discountPct: m.discountPct,
+    })),
+    lapsedMilestones,
     usedInCycle,
     birthdayEligible,
     birthdayChildName: matchedBirthdayChild?.name ?? null,

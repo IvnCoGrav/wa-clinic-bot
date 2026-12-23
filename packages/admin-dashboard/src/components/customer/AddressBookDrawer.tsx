@@ -16,7 +16,7 @@ import {
 import { apiRequest } from '../../services/api';
 import { useUiFeedback } from '../common/UiFeedback';
 import { useMapsShortlinkResolver } from '../../hooks/useMapsShortlinkResolver';
-import { geocodeAddressWithNominatim, calculateHaversineKm } from '../../utils/geoUtils';
+import { geocodeAddressWithNominatim, calculateHaversineKm, formatCoord } from '../../utils/geoUtils';
 import { calculateOngkirFromTiers, type DeliveryTierItem } from '../../utils/deliveryTierCalculator';
 
 /**
@@ -641,7 +641,7 @@ export const AddressBookDrawer: React.FC<AddressBookDrawerProps> = ({
 
               {editLat != null && editLng != null ? (
                 <div className="flex items-center justify-between text-[11px] text-ink-2 bg-surface-2 px-2 py-1 rounded-lg">
-                  <span>GPS: {editLat.toFixed(5)}, {editLng.toFixed(5)}</span>
+                  <span>GPS: {formatCoord(editLat)}, {formatCoord(editLng)}</span>
                   <span>{editDistanceKm != null ? `${editDistanceKm} km` : ''} {editOngkir != null ? `• Rp ${editOngkir.toLocaleString('id-ID')}` : ''}</span>
                 </div>
               ) : (
@@ -791,7 +791,7 @@ export const AddressBookDrawer: React.FC<AddressBookDrawerProps> = ({
 
               {newLat != null && newLng != null ? (
                 <div className="flex items-center justify-between text-[11px] text-ink-2 bg-surface-2 px-2 py-1 rounded-lg">
-                  <span>GPS: {newLat.toFixed(5)}, {newLng.toFixed(5)}</span>
+                  <span>GPS: {formatCoord(newLat)}, {formatCoord(newLng)}</span>
                   <span>{newDistanceKm != null ? `${newDistanceKm} km` : ''} {newOngkir != null ? `• Rp ${newOngkir.toLocaleString('id-ID')}` : ''}</span>
                 </div>
               ) : (

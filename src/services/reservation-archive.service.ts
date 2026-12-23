@@ -79,6 +79,8 @@ export class ReservationArchiveService {
         discount_amount: reservation.discount_amount,
         loyalty_discount_pct: (reservation as any).loyalty_discount_pct ?? null,
         loyalty_redemption_type: (reservation as any).loyalty_redemption_type ?? null,
+        pre_loyalty_discount_amount: (reservation as any).pre_loyalty_discount_amount ?? null,
+        counts_for_loyalty: (reservation as any).counts_for_loyalty ?? true,
         payment_method: reservation.payment_method,
         proof_url: reservation.proof_url,
         receipt_reference: reservation.receipt_reference,
@@ -214,6 +216,23 @@ export class ReservationArchiveService {
         data: { reservation_id: null },
       });
 
+      // [AG] Fase 2: VOID klaim loyalty aktif SEBELUM reservasi dihapus agar
+      // voucher kembali ke pool (append-only; void_reason mengikat reservation_id
+      // karena FK reservation_id akan menjadi NULL setelah delete/SetNull).
+      await tx.loyaltyRedemption.updateMany({
+        where: {
+          tenant_id: tenantId,
+          reservation_id: id,
+          status: { in: ['PENDING', 'CONFIRMED'] },
+        },
+        data: {
+          status: 'VOIDED',
+          active_claim_key: null,
+          voided_at: new Date(),
+          void_reason: `reservation_archived:${id}`,
+        },
+      });
+
       // Hapus baris reservasi asli
       await tx.reservation.delete({
         where: { id },
@@ -320,6 +339,8 @@ export class ReservationArchiveService {
           discount_amount: resData.discount_amount || null,
           loyalty_discount_pct: resData.loyalty_discount_pct ?? null,
           loyalty_redemption_type: resData.loyalty_redemption_type ?? null,
+          pre_loyalty_discount_amount: resData.pre_loyalty_discount_amount ?? null,
+          counts_for_loyalty: resData.counts_for_loyalty ?? true,
           payment_method: resData.payment_method || null,
           proof_url: resData.proof_url || null,
           receipt_reference: resData.receipt_reference || null,
@@ -414,6 +435,18 @@ export class ReservationArchiveService {
         data: { restored_at: new Date() },
       });
     });
+
+    // [AG] Fase 2: relink klaim loyalty dari baris VOIDED arsip (best-effort;
+    // kegagalan di sini tidak menggagalkan restore reservasi yang sudah sukses).
+    try {
+      const { loyaltyService } = await import('./loyalty.service');
+      await loyaltyService.restoreLoyaltyAfterArchive({
+        tenantId: resData.tenant_id || tenantId,
+        reservationId: resData.id,
+      });
+    } catch (restoreLoyaltyErr: any) {
+      logBestEffortError('reservation_archive.loyalty_restore', restoreLoyaltyErr);
+    }
 
     // 5. Hitung ulang LTV
     await customerService

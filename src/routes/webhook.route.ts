@@ -28,6 +28,7 @@ import { logBestEffortError } from '../utils/safe-catch';
 export { extractWahaEventMessageId };
 import { safeCompare } from '../utils/auth';
 import { isBypassLabelName } from '../utils/customer-bypass';
+import { locationIngestService, buildPinIncomingMessageFromCanonical } from '../services/location-ingest.service';
 import {
   classifyStaleInbound,
   logInboundWithoutReply,
@@ -561,7 +562,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                 }
               }
 
-              const isStaffOutbound = Boolean((customer as any)?.is_internal_staff) || await customerService.isStaffPhoneInTenant(phone, resolvedTenantId);
+              const isStaffOutbound = Boolean((customer as any)?.is_internal_staff) || await customerService.isStaffPhoneInTenant(phone, resolvedTenantId, { failOpenOnDbError: true });
 
               // 5. Admin Outbound Distance & Ongkir Capture Hook (0 LLM Cost) — skip staf internal
               if (adminReplyText.trim() && !isBotAutoReply && !isStaffOutbound) {
@@ -842,7 +843,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             };
 
             // Deteksi bukti bayar di background (fire-and-forget, tidak menahan webhook response; skip staf internal)
-            const isStaffSender = await customerService.isStaffPhoneInTenant(phone, resolvedTenantId);
+            const isStaffSender = await customerService.isStaffPhoneInTenant(phone, resolvedTenantId, { failOpenOnDbError: true });
             if (!isStaffSender) {
               import('../services/customer-payment-proof.service')
                 .then(({ attachFromInbound }) => {
@@ -977,7 +978,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
 
       const isInternalStaff =
         Boolean((existingCustomer as any)?.is_internal_staff) ||
-        (await customerService.isStaffPhoneInTenant(phone, resolvedTenantId));
+        (await customerService.isStaffPhoneInTenant(phone, resolvedTenantId, { failOpenOnDbError: true }));
 
       // 1. Cek flag customer / relasi label di database (seam bersama ING-10)
       let isBypassChat =
@@ -1013,7 +1014,6 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       // bukan console.warn yang hangus bersama log container saat recreate).
       if (hasRealLocation && !isInternalStaff) {
         try {
-          const { locationIngestService, buildPinIncomingMessage } = await import('../services/location-ingest.service');
           const ingestCustomer =
             existingCustomer ||
             (await customerService.getOrCreateCustomer(phone, contactName, resolvedTenantId, {
@@ -1021,7 +1021,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
             }));
           const gpsResult = await locationIngestService.ingestGpsPin({
             customer: ingestCustomer,
-            incomingMessage: buildPinIncomingMessage({ latitude: rawLat, longitude: rawLng, address: canonical.location?.address, name: canonical.location?.name }),
+            incomingMessage: buildPinIncomingMessageFromCanonical(canonical),
             tenantId: resolvedTenantId,
           });
           if (gpsResult.status !== 'skipped') {
@@ -1288,10 +1288,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
                       : 'text',
         text: canonical.type === 'text' && payload.body ? { body: payload.body } : undefined,
         location: canonical.location
-          ? {
-              latitude: canonical.location.latitude,
-              longitude: canonical.location.longitude,
-            }
+          ? { latitude: canonical.location.latitude, longitude: canonical.location.longitude, ...(canonical.type === 'live_location' || canonical.location.isLive ? { isLive: true } : {}), ...(canonical.location.address ? { address: canonical.location.address } : {}), ...(canonical.location.name ? { name: canonical.location.name } : {}) }
           : undefined,
         media: inboundMedia || canonical.media,
         contact: canonical.contact,
@@ -1395,7 +1392,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               await humanBackgroundEnrichmentService.enrichSync({ customer, conversation, incomingMessage, history: [] } as any, resolvedTenantId);
             } else {
               const rawLocText = incomingMessage.text?.body || '';
-              const hasMapsLink = rawLocText && /maps\.app\.goo\.gl|goo\.gl\/maps|google\.com\/maps/i.test(rawLocText);
+              const hasMapsLink = rawLocText && (await import('../domain/location-evidence')).hasLocationEvidence(rawLocText);
               if (hasMapsLink) {
                 const { humanBackgroundEnrichmentService } = await import('../services/human-background-enrichment.service');
                 await humanBackgroundEnrichmentService.enrichSync({ customer, conversation, incomingMessage, history: [] } as any, resolvedTenantId);
@@ -1436,7 +1433,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
               await humanBackgroundEnrichmentService.enrichSync({ customer, conversation, incomingMessage, history: [] } as any, resolvedTenantId);
             } else {
               const rawLocText2 = incomingMessage.text?.body || '';
-              const hasMapsLink2 = rawLocText2 && /maps\.app\.goo\.gl|goo\.gl\/maps|google\.com\/maps/i.test(rawLocText2);
+              const hasMapsLink2 = rawLocText2 && (await import('../domain/location-evidence')).hasLocationEvidence(rawLocText2);
               if (hasMapsLink2) {
                 const { humanBackgroundEnrichmentService } = await import('../services/human-background-enrichment.service');
                 await humanBackgroundEnrichmentService.enrichSync({ customer, conversation, incomingMessage, history: [] } as any, resolvedTenantId);

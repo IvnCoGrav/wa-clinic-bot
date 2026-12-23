@@ -11,6 +11,8 @@ export interface CustomerLoyaltyStateDto {
   completedInCycle: number;
   nextTreatmentNumber: number;
   remainingPool: number[];
+  milestones: Array<{ treatmentNumber: number; discountPct: number }>;
+  lapsedMilestones: Array<{ treatmentNumber: number; discountPct: number }>;
   usedInCycle: Array<{ treatmentNumber: number; discountPct: number; redemptionType: string }>;
   birthdayEligible: boolean;
   birthdayChildName: string | null;
@@ -31,12 +33,14 @@ export interface CustomerLoyaltySummaryDto {
   state: CustomerLoyaltyStateDto;
   notes: string | null;
   trackingPath: string;
+  referenceDateBasis?: 'upcoming_booking' | 'explicit_booking_date' | 'current_month';
 }
 
 /**
  * [AG] Hook modular untuk memuat & menyesuaikan status loyalty customer.
+ * bookingDate opsional (YYYY-MM-DD dari form) menjadi acuan bulan ulang tahun.
  */
-export function useCustomerLoyalty(customerId?: string | null) {
+export function useCustomerLoyalty(customerId?: string | null, bookingDate?: string | null) {
   const [summary, setSummary] = useState<CustomerLoyaltySummaryDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +53,8 @@ export function useCustomerLoyalty(customerId?: string | null) {
     setLoading(true);
     setError(null);
     try {
-      const json = await apiRequest(`/api/admin/customers/${encodeURIComponent(customerId)}/loyalty`);
+      const qs = bookingDate ? `?bookingDate=${encodeURIComponent(bookingDate)}` : '';
+      const json = await apiRequest(`/api/admin/customers/${encodeURIComponent(customerId)}/loyalty${qs}`);
       if (!json?.success) {
         setError(json?.error || 'Gagal memuat status loyalty.');
         setSummary(null);
@@ -61,7 +66,7 @@ export function useCustomerLoyalty(customerId?: string | null) {
     } finally {
       setLoading(false);
     }
-  }, [customerId]);
+  }, [customerId, bookingDate]);
 
   useEffect(() => {
     void fetchSummary();
@@ -71,7 +76,7 @@ export function useCustomerLoyalty(customerId?: string | null) {
     async (payload: {
       offset: number;
       notes?: string | null;
-      usedOfflineSlots?: Array<{ discountPct: number; treatmentNumber?: number; redemptionType?: 'milestone' | 'birthday' }>;
+      usedOfflineSlots?: Array<{ discountPct: number; treatmentNumber: number; redemptionType: 'milestone' | 'birthday' }>;
     }) => {
       if (!customerId) return null;
       const json = await apiRequest(`/api/admin/customers/${encodeURIComponent(customerId)}/loyalty-baseline`, {

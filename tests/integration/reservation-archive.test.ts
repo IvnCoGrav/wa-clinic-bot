@@ -49,6 +49,7 @@ describe('Reservation Archive System Adversarial Tests', () => {
         },
         child: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         reservation: { delete: vi.fn().mockResolvedValue(mockRes) },
+        loyaltyRedemption: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
     });
@@ -122,6 +123,7 @@ describe('Reservation Archive System Adversarial Tests', () => {
         reservationArchive: { create: vi.fn().mockResolvedValue({ id: 'arch-3' }) },
         child: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         reservation: { delete: vi.fn().mockResolvedValue(mockRes) },
+        loyaltyRedemption: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
     });
@@ -286,6 +288,7 @@ describe('Reservation Archive System Adversarial Tests', () => {
         reservationArchive: { create: vi.fn().mockResolvedValue({ id: 'arch-gcal' }) },
         child: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         reservation: { delete: vi.fn().mockResolvedValue(mockRes) },
+        loyaltyRedemption: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       });
     });
 
@@ -318,6 +321,7 @@ describe('Reservation Archive System Adversarial Tests', () => {
         reservationArchive: { create: vi.fn().mockResolvedValue({ id: 'arch-staff' }) },
         child: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         reservation: { delete: vi.fn().mockResolvedValue(mockRes) },
+        loyaltyRedemption: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       });
     });
 

@@ -88,10 +88,10 @@ export interface NormalizedInboundMessage {
   messageId: string;
   fromNumber: string;
   timestamp: number;
-  type: 'text' | 'location' | 'image' | 'reaction' | 'interactive_button' | 'audio' | 'voice_note' | 'document' | 'video' | 'sticker' | 'contact' | 'order' | 'system' | 'unsupported' | 'unknown';
+  type: 'text' | 'location' | 'live_location' | 'image' | 'reaction' | 'interactive_button' | 'audio' | 'voice_note' | 'document' | 'video' | 'sticker' | 'contact' | 'order' | 'system' | 'unsupported' | 'unknown';
   text?: string;
   buttonPayload?: { id: string; title: string };
-  location?: { latitude: number; longitude: number; name?: string; address?: string };
+  location?: { latitude: number; longitude: number; name?: string; address?: string; isLive?: boolean; accuracy?: number };
   mediaUrl?: string;
   mediaId?: string;
   caption?: string;

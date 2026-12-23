@@ -3,7 +3,7 @@ import { normalizeAddressText } from '../domain/customer-address/matching';
 import { BabyDetail, classifyPatientEntity } from '../utils/reservation-text-parser';
 import { isGenericCustomerName } from '../utils/name-sanitizer';
 import { extractGestationalWeeksFromRawText } from './maternal-state.service';
-import { TreatmentCategory, ConversationState } from '@prisma/client';
+import { TreatmentCategory, ConversationState, LocationSource } from '@prisma/client';
 import { logBestEffortError } from '../utils/safe-catch';
 
 /**
@@ -180,21 +180,37 @@ export class ReservationLifecycleService {
           void (async () => {
             try {
               const fullAddressStr = [kelurahan, address, kecamatan, kota].filter(Boolean).join(', ');
-              const { extractGoogleMapsUrls, resolveGoogleMapsUrl } = await import('../utils/google-maps-url-resolver');
-              const mapsUrls = extractGoogleMapsUrls(fullAddressStr);
+              const { resolveFirstLocationEvidenceInText } = await import('./location-resolver.service');
               let resolvedLat: number | undefined;
               let resolvedLng: number | undefined;
               let resolvedKel = kelurahan?.trim();
               let resolvedKec = kecamatan?.trim();
               let resolvedKota = kota?.trim();
               let resolvedZip: string | undefined;
+              // Provenance koordinat: true hanya bila berasal dari bukti GPS presisi
+              // (URL Maps / geo: URI / pin teks). Dipakai Fase 6C.4 untuk locationSource.
+              let resolvedViaGpsEvidence = false;
+              // Jenis bukti GPS untuk provenance pin (preferences.location_pin_source).
+              let resolvedEvidenceKind: 'url_coords' | 'geo_coords' | 'pin_text' = 'url_coords';
+              // True bila koordinat berasal dari sentroid gazetteer (estimasi wilayah).
+              let isGazetteer = false;
 
-              if (mapsUrls.length > 0) {
-                const mapsRes = await resolveGoogleMapsUrl(mapsUrls[0]);
-                if (mapsRes.success && mapsRes.lat && mapsRes.lng) {
-                  resolvedLat = mapsRes.lat;
-                  resolvedLng = mapsRes.lng;
-                }
+              const evidenceRes = await resolveFirstLocationEvidenceInText(fullAddressStr, tenantId);
+              if (
+                evidenceRes?.success &&
+                evidenceRes.lat != null &&
+                evidenceRes.lng != null &&
+                (evidenceRes.source === 'url_coords' || evidenceRes.source === 'geo_coords' || evidenceRes.source === 'pin_coords')
+              ) {
+                resolvedLat = evidenceRes.lat;
+                resolvedLng = evidenceRes.lng;
+                resolvedViaGpsEvidence = true;
+                resolvedEvidenceKind =
+                  evidenceRes.source === 'geo_coords'
+                    ? 'geo_coords'
+                    : evidenceRes.source === 'pin_coords'
+                      ? 'pin_text'
+                      : 'url_coords';
               }
 
               if (!resolvedLat || !resolvedLng) {
@@ -236,6 +252,7 @@ export class ReservationLifecycleService {
                   if (isCityHomonymKecamatan(gz)) continue;
                   resolvedLat = gz.lat;
                   resolvedLng = gz.lng;
+                  isGazetteer = true;
                   // Anti-fabrikasi wilayah: sentroid kecamatan dapat mengembalikan
                   // nama desa-pertama (mis. "buduran" → "Sidokerto") yang TIDAK
                   // disebut customer. Nama desa hanya dipersist bila benar-benar
@@ -277,8 +294,24 @@ export class ReservationLifecycleService {
                   ongkir: delivery.ongkir,
                   isOutOfCoverage: delivery.isOutOfCoverage,
                   zipcode: resolvedZip,
+                  // Provenance (Fase 6C.4): koordinat dari bukti GPS presisi TIDAK
+                  // boleh diturunkan menjadi estimated_area; gazetteer tetap estimasi.
+                  // Jalur ini TIDAK memanggil markShareLocationSent (keputusan eksplisit).
+                  ...(resolvedViaGpsEvidence
+                    ? {
+                        isNativePin: true,
+                        locationSource: LocationSource.gps_pin,
+                        pinMeta: { kind: resolvedEvidenceKind },
+                      }
+                    : isGazetteer
+                      ? {
+                          isEstimatedCentroid: true,
+                          labelSource: 'centroid' as const,
+                          locationSource: LocationSource.estimated_area,
+                        }
+                      : { locationSource: LocationSource.estimated_area }),
                 }, tenantId);
-                console.log(`[RESERVATION LIFECYCLE] Auto-resolved distance for customer ${customerId}: ${delivery.distanceKm} km, ongkir: ${delivery.ongkir}`);
+                console.log(`[RESERVATION LIFECYCLE] Auto-resolved distance for customer ${customerId}: ${delivery.distanceKm} km, ongkir: ${delivery.ongkir} (provenance: ${resolvedViaGpsEvidence ? 'gps_evidence' : 'geocode'})`);
               }
             } catch (err: any) {
               console.warn('[RESERVATION LIFECYCLE] Distance resolution failed:', err?.message || err);
@@ -359,12 +392,40 @@ export class ReservationLifecycleService {
   public async onReservationCompleted(params: {
     customerId: string;
     reservationId: string;
-    bookingDate: Date;
+    bookingDate: Date | null;
     treatmentCategory?: string | null;
     tenantId: string;
+    /** [Fase 6][S-6] Diskon manual dari form (bila ada) agar recompute tidak memakai nilai stale. */
+    manualDiscountAmount?: number | null;
+    /** Nilai discount_amount SEBELUM mutasi route (untuk evaluasi legacy_manual_override yang benar). */
+    existingDiscountAmountBeforeUpdate?: number | null;
   }): Promise<void> {
     const { customerId, reservationId, bookingDate, treatmentCategory, tenantId } = params;
-    if (!customerId || !reservationId || !bookingDate) return;
+    if (!customerId || !reservationId) return;
+
+    // [AG][Fase 6][S-6] Recompute PENDING dulu (nominal bisa stale bila purchase_value berubah
+    // sebelum complete), lalu confirm. Satu jalur kanonis untuk semua route complete/status.
+    try {
+      const { loyaltyService } = await import('./loyalty.service');
+      await loyaltyService.applyAutoLoyaltyForReservation({
+        tenantId,
+        reservationId,
+        manualDiscountAmount: params.manualDiscountAmount,
+        existingDiscountAmountBeforeUpdate: params.existingDiscountAmountBeforeUpdate,
+        recomputePending: true,
+        trigger: 'complete_recompute',
+      });
+      await loyaltyService.confirmLoyaltyForReservation(tenantId, reservationId);
+    } catch (err: any) {
+      console.warn('[RESERVATION LIFECYCLE] onReservationCompleted loyalty recompute+confirm failed:', err?.message || err);
+    }
+
+    if (!bookingDate) {
+      console.warn(
+        `[RESERVATION LIFECYCLE] onReservationCompleted: reservasi ${reservationId} completed tanpa booking_date, efek follow-up dilewati`
+      );
+      return;
+    }
 
     // 1. Review/Reminder (guard backdate ada di follow-up.service)
     try {
@@ -378,14 +439,6 @@ export class ReservationLifecycleService {
       });
     } catch (err: any) {
       console.warn('[RESERVATION LIFECYCLE] onReservationCompleted createReservationFollowUps failed:', err?.message || err);
-    }
-
-    // 1b. [AG] Konfirmasi klaim voucher loyalty PENDING -> CONFIRMED (idempoten)
-    try {
-      const { loyaltyService } = await import('./loyalty.service');
-      await loyaltyService.confirmLoyaltyForReservation(tenantId, reservationId);
-    } catch (err: any) {
-      console.warn('[RESERVATION LIFECYCLE] onReservationCompleted loyalty confirm failed:', err?.message || err);
     }
 
     // 2. NEXT_TREATMENT (per-stage guard + WIB + SENT-aware ada di follow-up.service)

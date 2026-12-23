@@ -435,6 +435,7 @@ export class MigrationService {
                   booking_date: bookingDate,
                   raw_text: cleanRaw,
                   purchase_value: resData.payment?.totalPrice || undefined,
+                  counts_for_loyalty: false, // [AG] Fase 2: historis tidak dihitung poin loyalty
                   status: 'completed', // Tandai langsung completed untuk data penjualan historis
                 },
               });

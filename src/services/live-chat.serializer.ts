@@ -9,6 +9,7 @@ import { resolveLocationAdequacy, extractStaffVerifiedCoords } from '../domain/l
 import type { LocationAdequacyReason, LocationSourceKind } from '../domain/location-adequacy';
 import type { StaffOwnershipView } from './staff-ownership.service';
 import type { LiveChatConversationItem } from './live-chat.types';
+import { computeCurrentAge } from '../utils/age-calculator';
 
 /**
  * live-chat.serializer.ts — Proyeksi baris DB → DTO LiveChat (murni, tanpa I/O).
@@ -192,7 +193,17 @@ export function serializeLiveChatConversation(
         kelurahan: c.customer?.kelurahan || null,
         kecamatan: c.customer?.kecamatan || null,
         kota: c.customer?.kota || null,
-        children: c.customer?.children || [],
+        // [ISU-1C] Satu sumber kebenaran usia: tambah current_age via seam computeCurrentAge
+        // (pola Fase 3.4 / mapCustomerListChildren). Field lama dipertahankan (spread).
+        children: (c.customer?.children || []).map((ch: any) => ({
+          ...ch,
+          current_age: computeCurrentAge({
+            birthDate: ch?.birth_date ?? null,
+            ageMonthsAtRegistration: ch?.age_months_at_registration ?? null,
+            registeredAt: ch?.created_at ?? null,
+            rawAgeText: ch?.raw_age_text ?? null,
+          }),
+        })),
         ongkir: (c.customer as any)?.ongkir || 0,
         distance_km: (c.customer as any)?.distance_km ?? null,
         preferences: (() => {

@@ -445,6 +445,7 @@ export async function attachFromInbound(params: {
   const { tenantId, phone, contactName, mediaUrl, buffer, mimeType, waMessageId } = params;
 
   try {
+    // [AG][S-3] Fail-closed default: jalur transaksional (menempel bukti ke reservasi) tidak boleh fail-open.
     if (await customerService.isStaffPhoneInTenant(phone, tenantId)) {
       return;
     }

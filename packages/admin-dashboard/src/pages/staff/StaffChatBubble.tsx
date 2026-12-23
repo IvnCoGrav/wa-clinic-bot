@@ -29,7 +29,8 @@ import {
   maskPhoneInTextClient,
   resolveMessageDisplayText,
 } from '../../utils/mediaExtractor';
-import { extractQuotedMessage } from '../../utils/quotedMessage';
+import { extractQuotedMessage, type QuotedMessageData } from '../../utils/quotedMessage';
+import { formatCoord } from '../../utils/geoUtils';
 import {
   formatChatDateSeparatorWib,
   formatWib,
@@ -50,6 +51,8 @@ interface StaffChatBubbleProps {
   onStartEdit: (msg: ChatMessage) => void;
   onRevoke: (msg: ChatMessage) => void;
   onScrollToBottom: () => void;
+  /** Opsional: bila tidak dipasang induk, preview kutipan bersifat non-interaktif. */
+  onJumpQuoted?: (q: QuotedMessageData) => void | Promise<void>;
 }
 
 export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
@@ -64,6 +67,7 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
   onStartEdit,
   onRevoke,
   onScrollToBottom,
+  onJumpQuoted,
 }) => {
   if (!msg || typeof msg !== 'object') return null;
 
@@ -163,9 +167,25 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
           }`}
         >
           <>
-              {/* Quoted Message Preview */}
+              {/* Quoted Message Preview — interaktif hanya bila induk memasang onJumpQuoted */}
               {quotedMsg && (
-                <div className="mb-2 p-2 rounded-lg border-l-[3px] border-accent bg-black/[0.04] text-[11px] leading-snug">
+                <div
+                  className={`mb-2 p-2 rounded-lg border-l-[3px] border-accent bg-black/[0.04] text-[11px] leading-snug ${onJumpQuoted ? 'cursor-pointer transition hover:bg-black/[0.07] select-none' : ''}`}
+                  {...(onJumpQuoted
+                    ? {
+                        role: 'button' as const,
+                        tabIndex: 0,
+                        title: 'Klik untuk melihat pesan asli',
+                        onClick: () => { void onJumpQuoted(quotedMsg); },
+                        onKeyDown: (e: React.KeyboardEvent) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void onJumpQuoted(quotedMsg);
+                          }
+                        },
+                      }
+                    : {})}
+                >
                   <p className="font-bold text-[10px] text-accent truncate mb-0.5">
                     {quotedMsg.sender_name || (quotedMsg.direction === 'INBOUND' ? customerName || 'Customer' : 'Bidan / CS')}
                   </p>
@@ -193,7 +213,7 @@ export const StaffChatBubble: React.FC<StaffChatBubbleProps> = ({
                       {locData.isLive && <span className="inline-block w-2 h-2 rounded-full bg-danger" />}
                     </p>
                     <p className="text-[10px] text-ink-2 font-mono truncate mt-0.5">
-                      {locData.latitude.toFixed(6)}, {locData.longitude.toFixed(6)}
+                      {formatCoord(locData.latitude)}, {formatCoord(locData.longitude)}
                     </p>
                     {(locData.name || locData.address) && (
                       <p className="text-[11px] text-ink truncate mt-0.5 font-medium">

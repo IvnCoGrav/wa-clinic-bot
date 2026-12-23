@@ -5,7 +5,7 @@
  */
 export type LocationSourceKind = 'gps_pin' | 'manual_staff' | 'estimated_area' | null;
 
-const GPS_SOURCES = new Set(['gps_pin', 'bidan_shareloc', 'customer_shareloc', 'url_coords']);
+const GPS_SOURCES = new Set(['gps_pin', 'bidan_shareloc', 'customer_shareloc', 'url_coords', 'geo_coords', 'pin_coords']);
 const MANUAL_SOURCES = new Set(['manual_staff', 'field_staff_gps', 'field_verified']);
 const ESTIMATED_SOURCES = new Set([
   'estimated_area',
@@ -53,7 +53,7 @@ export function resolveLocationSource(
 
   const pref = (c.preferences as any) || {};
   const src = pref.location_source || pref.source;
-  if (src === 'bidan_shareloc' || src === 'customer_shareloc' || src === 'url_coords') return 'gps_pin';
+  if (src === 'bidan_shareloc' || src === 'customer_shareloc' || src === 'url_coords' || src === 'geo_coords' || src === 'pin_coords') return 'gps_pin';
   if (src === 'geocoding' || src === 'url_text_geocoded' || src === 'gazetteer') return 'estimated_area';
   if (src === 'manual_staff' || src === 'FIELD_STAFF_GPS') return 'manual_staff';
 

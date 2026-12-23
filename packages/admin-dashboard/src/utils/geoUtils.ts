@@ -9,6 +9,14 @@ export interface ParsedCoordinates {
 }
 
 /**
+ * Format koordinat tanpa pembulatan (round-trip number → string).
+ * Dipakai jalur tampilan/link/input lokasi: bidan butuh presisi penuh untuk navigasi.
+ */
+export function formatCoord(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+}
+
+/**
  * Mengekstrak koordinat Latitude & Longitude dari berbagai format tautan Google Maps / teks shareloc.
  * Mendukung format:
  * - https://maps.google.com/?q=-7.348812,112.751623

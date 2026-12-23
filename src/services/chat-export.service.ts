@@ -2,6 +2,7 @@ import { prisma } from '../db/client';
 import fs from 'fs/promises';
 import path from 'path';
 import { logBestEffortError } from '../utils/safe-catch';
+import { resolveContactPolicy } from '../utils/contact-policy';
 
 // ============================================================================
 // Daily Chat Export — ekspor percakapan harian ke file Markdown terstruktur
@@ -244,8 +245,10 @@ export class ChatExportService {
       const conv = msg.conversation;
       if (!conv) continue;
       const customer = conv.customer;
-      // Jangan ekspor customer QA/sandbox & nomor dummy sandbox.
-      if (!customer || customer.is_sandbox_test || (customer as any).is_internal_staff) continue;
+      // Jangan ekspor customer QA/sandbox & nomor dummy sandbox/staf internal.
+      if (!customer) continue;
+      const exportPolicy = resolveContactPolicy(customer);
+      if (!exportPolicy.allowPatientAnalyticsAndExport) continue;
 
       let exportConv = convMap.get(conv.id);
       if (!exportConv) {

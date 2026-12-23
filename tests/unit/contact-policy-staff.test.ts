@@ -68,10 +68,34 @@ describe('ContactPolicy & Internal Staff Guard [AG]', () => {
     customerService.getMemoryCustomers().delete(phone);
   });
 
-  it('isStaffPhoneInTenant fail-open (false) saat DB offline', async () => {
+  it('isStaffPhoneInTenant fail-closed (true) saat DB offline (keputusan owner GC, S1 2026-12-22)', async () => {
+    // DB mock (tests/setup.ts) menolak -> fail-closed: anggap staf agar aksi pasien
+    // transaksional terblokir. Trade-off: saat DB error nomor pasien juga bisa
+    // terblokir karena tak bisa dibedakan; getOrCreateCustomer opt-out eksplisit
+    // agar tidak meracuni record customer.
     await expect(
       customerService.isStaffPhoneInTenant('6281234567890', 'default-tenant')
-    ).resolves.toBe(false);
+    ).resolves.toBe(true);
+  });
+
+  it('DB error + nomor staf -> resolveContactPolicy menolak aksi pasien', async () => {
+    // Simulasi rantai fail-closed: DB error => isStaffPhoneInTenant true => customer
+    // diklasifikasikan staf internal => resolveContactPolicy memblokir aksi pasien.
+    const dbErrorAsStaff = await customerService.isStaffPhoneInTenant('628999000111', 'default-tenant');
+    expect(dbErrorAsStaff).toBe(true);
+    const policy = resolveContactPolicy({
+      id: 'staff-from-db-error',
+      phone: '628999000111',
+      is_internal_staff: dbErrorAsStaff,
+      status: 'active',
+    });
+    expect(policy.contactClass).toBe('INTERNAL_STAFF');
+    expect(policy.allowAutoReservation).toBe(false);
+    expect(policy.allowFollowUpAndMql).toBe(false);
+    expect(policy.allowAdAttributionAndCapi).toBe(false);
+    expect(policy.allowGoogleContactsSync).toBe(false);
+    expect(policy.allowPatientAnalyticsAndExport).toBe(false);
+    expect(policy.allowAiBot).toBe(false);
   });
 
   it('getOrCreateCustomer menandai is_internal_staff=true saat nomor cocok dengan staf aktif', async () => {

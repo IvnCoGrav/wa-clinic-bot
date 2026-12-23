@@ -12,6 +12,8 @@ vi.mock('../../src/services/follow-up.service', () => ({
 describe('reservation-core.service (kanonis)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // [AG][M-4] Guard staf fail-closed memanggil customer.findFirst; test ini memodelkan customer non-staf.
+    vi.mocked(prisma.customer.findFirst).mockResolvedValue(null as any);
   });
 
   const base = {

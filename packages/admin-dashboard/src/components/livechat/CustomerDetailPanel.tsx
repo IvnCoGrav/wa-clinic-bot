@@ -266,6 +266,7 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
                             : ch.raw_age_text
                               ? `Usia: ${ch.raw_age_text}`
                               : '-'}
+                    {ch.birth_date_source === 'confirmed' ? ' (terkonfirmasi)' : (ch.birth_date_source === 'estimated' || ((ch.birth_date || ch.raw_age_text) && !ch.birth_date_source)) ? ' (estimasi)' : ''}
                     {ch.gender ? ` • ${ch.gender}` : ''}
                   </p>
                 </div>

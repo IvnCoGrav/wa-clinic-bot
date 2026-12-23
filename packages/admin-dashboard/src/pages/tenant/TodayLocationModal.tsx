@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { Modal } from '../../components/ui/Modal';
-import { getGoogleMapsDirectionUrl } from '../../utils/geoUtils';
+import { getGoogleMapsDirectionUrl, formatCoord } from '../../utils/geoUtils';
 import { TreatmentTask } from './todayTreatmentsTypes';
 
 export interface LocationCoords {
@@ -155,7 +155,7 @@ export const TodayLocationModal: React.FC<TodayLocationModalProps> = ({
                   </a>
                 </div>
                 <p className="text-xs font-mono text-ink bg-white/80 dark:bg-black/30 px-2.5 py-1.5 rounded-xl border border-accent/20">
-                  {task.address.lat.toFixed(6)}, {task.address.lng.toFixed(6)}
+                  {formatCoord(task.address.lat)}, {formatCoord(task.address.lng)}
                 </p>
               </div>
             ) : (
@@ -313,7 +313,7 @@ export const TodayLocationModal: React.FC<TodayLocationModalProps> = ({
                 <div className="p-2.5 bg-bubble-out/70 border border-accent/40 rounded-xl flex items-center justify-between text-xs text-accent">
                   <div className="flex items-center space-x-1.5 font-mono font-bold">
                     <CheckCircle2 size={14} className="text-accent shrink-0" />
-                    <span>Titik: {coords.lat.toFixed(6)}, {coords.lng.toFixed(6)}</span>
+                    <span>Titik: {formatCoord(coords.lat)}, {formatCoord(coords.lng)}</span>
                     {coords.accuracy && <span className="text-[10px] text-ink-2">(±{coords.accuracy}m)</span>}
                   </div>
                   <button

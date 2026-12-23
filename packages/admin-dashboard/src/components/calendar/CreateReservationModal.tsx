@@ -56,6 +56,10 @@ import {
   mapChildrenToBabyInputs,
   isChildSelected,
   toggleChildSelection,
+  resolveBabiesOnCustomerSelect,
+  shouldApplyHydratedBabies,
+  claimCustomerDetailFetch,
+  releaseCustomerDetailFetch,
 } from '../../utils/reservationChildPrefill';
 import {
   buildAutoPopulateKey,
@@ -240,13 +244,6 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
 
   // Form State
   const [customerId, setCustomerId] = useState('');
-  const [loyaltyDiscountPct, setLoyaltyDiscountPct] = useState<number | null>(
-    (initialReservation as any)?.loyalty_discount_pct ?? null
-  );
-  const [loyaltyRedemptionType, setLoyaltyRedemptionType] = useState<'milestone' | 'birthday' | null>(
-    ((initialReservation as any)?.loyalty_redemption_type as any) ?? null
-  );
-  const { summary: customerLoyaltySummary } = useCustomerLoyalty(customerId);
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomerInfo, setSelectedCustomerInfo] = useState<any | null>(null);
   const [customerResults, setCustomerResults] = useState<any[]>([]);
@@ -275,6 +272,9 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
   // Date & Time — Fase 2R: cabut silent default 09:00 (anti-jam-senyap), required gate di handleSubmit
   const [bookingDate, setBookingDate] = useState('');
   const [bookingTime, setBookingTime] = useState('');
+  // [AG] Fase 2: loyalty otomatis — hook hanya untuk tampilan hasil, memakai
+  // bulan booking_date form sebagai acuan ulang tahun. Tanpa state pct lokal.
+  const { summary: customerLoyaltySummary } = useCustomerLoyalty(customerId, bookingDate || undefined);
 
   // Staff & Status — fondasional: dukung semua state pembayaran
   const [assignedStaffId, setAssignedStaffId] = useState('');
@@ -328,6 +328,9 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
   const addressFetchRef = useRef<string | null>(null);
   // Hydrasi detail customer (children + current_age) sekali per customer.
   const customerDetailFetchRef = useRef<string | null>(null);
+  // [ISU-1B] User sudah menyentuh daftar anak (edit/tambah/hapus/pilih atau
+  // diisi dari pilihan customer) → hidrasi detail tidak boleh menimpa.
+  const babiesTouchedRef = useRef(false);
 
   const savedAddresses: any[] = useMemo(() => {
     const fromProps: any[] = !selectedCustomerInfo
@@ -370,6 +373,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
     if (!isOpen) {
       addressFetchRef.current = null;
       customerDetailFetchRef.current = null;
+      babiesTouchedRef.current = false;
       addressTouchedRef.current = false;
       landmarkTouchedRef.current = false;
       ongkirTouchedRef.current = false;
@@ -380,12 +384,14 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
     }
   }, [isOpen]);
 
-  // KNOWN #340: daftar customer dari pencarian tidak membawa `children`.
-  // Ambil detail sekali per customer agar data anak tersimpan bisa dipakai ulang.
+  // [ISU-1B] Daftar customer kini membawa `children`; efek ini menjadi
+  // jalur hidrasi deterministik bila payload daftar tidak memuat anak
+  // (atau dari sumber lain). Gagal → guard dilepas agar boleh dicoba ulang
+  // pada pemilihan berikutnya; sukses hanya mengisi bila user belum
+  // menyentuh daftar anak (`babiesTouchedRef`).
   useEffect(() => {
     if (!isOpen || !customerId) return;
-    if (customerDetailFetchRef.current === customerId) return;
-    customerDetailFetchRef.current = customerId;
+    if (!claimCustomerDetailFetch(customerDetailFetchRef, customerId)) return;
     let cancelled = false;
     apiRequest<{ success: boolean; data: any }>(`/api/admin/customers/${customerId}`)
       .then((res: any) => {
@@ -394,11 +400,12 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
         if (!data?.id) return;
         setSelectedCustomerInfo((prev: any) => ({ ...(prev || {}), ...data }));
         const mapped = mapChildrenToBabyInputs(data.children);
-        if (mapped.length > 0) {
-          setBabies((prev) => (prev.length > 0 ? prev : mapped));
+        if (shouldApplyHydratedBabies(babiesTouchedRef.current, mapped)) {
+          setBabies(mapped);
         }
       })
       .catch((err) => {
+        releaseCustomerDetailFetch(customerDetailFetchRef, customerId);
         reportClientError(err, 'CreateReservationModal.fetchCustomerDetail');
       });
     return () => {
@@ -761,7 +768,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
     if (restored.customerAddressId !== undefined) setCustomerAddressId(restored.customerAddressId);
     if (restored.ongkir !== undefined) setOngkir(restored.ongkir);
     if (restored.discount !== undefined) setDiscount(restored.discount);
-    if (restored.babies !== undefined) setBabies(restored.babies);
+    if (restored.babies !== undefined) { babiesTouchedRef.current = true; setBabies(restored.babies); }
     if (sanitizedTreatments !== undefined) setSelectedTreatments(sanitizedTreatments);
     if (restored.isMultiSession !== undefined) setIsMultiSession(restored.isMultiSession);
     if (restored.isMultiSession) setMultiSessionReviewed(false);
@@ -822,6 +829,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
     setMultiSessionTotal(0);
     setMultiSessionSchedule([]);
     setBabies([]);
+    babiesTouchedRef.current = false;
     setEditingChildIndexes([]);
     setRecommendations([]);
     setHasCalculatedRecommendations(false);
@@ -1198,12 +1206,19 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
               ? c.children
               : ((data?.children && data.children.length > 0) ? data.children : (data?.baby_details || []));
             if (Array.isArray(fullBabies) && fullBabies.length > 0) {
+              babiesTouchedRef.current = true;
               setBabies(fullBabies.map((b: any) => ({ name: b.name || '', ageText: b.current_age || b.raw_age_text || b.age || b.ageText || '' })));
             }
             const fullAddress = resolveStreetAddress(data, c) || c?.preferences?.address || c?.address || '';
             if (fullAddress) setAddress(fullAddress);
             const fullLandmark = c?.preferences?.landmark || c?.preferences?.address_notes || (data?.customer as any)?.preferences?.landmark || '';
             if (fullLandmark) setLandmark(fullLandmark);
+            // [Fase 6][K-1] Hidrasi diskon dari detail kanonik (sumber paling lengkap).
+            const fullDiscount = (data as any)?.discount_amount;
+            if (fullDiscount !== undefined && fullDiscount !== null && fullDiscount !== '') {
+              const dn = Number(fullDiscount);
+              if (Number.isFinite(dn)) setDiscount(Math.max(0, Math.round(dn)));
+            }
           })
           .catch((err) => {
             reportClientError(err, 'CreateReservationModal.fetchReservationDetail');
@@ -1241,6 +1256,16 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
       })();
       setNotes(extractedNotes);
 
+      // [Fase 6][K-1] Hidrasi diskon dari reservasi agar form edit tidak mengirim 0 palsu
+      // yang menimpa diskon legacy/loyalty. Sumber: discount_amount kanonis.
+      const rawDiscount = (res as any).discount_amount;
+      if (rawDiscount !== undefined && rawDiscount !== null && rawDiscount !== '') {
+        const n = Number(rawDiscount);
+        setDiscount(Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
+      } else {
+        setDiscount(0);
+      }
+
       // W3: hidrasi alamat/patokan eksplisit saat edit (anti field kosong) — prioritas
       // initialAddress (chat) → preferences → kolom legacy → raw_text form.
       const editAddress =
@@ -1262,6 +1287,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
       // Children / babies pre-fill — fallback ke baby_details untuk reservasi lama
       const rawBabies = cust?.children || res.children || (res as any).baby_details || [];
       if (Array.isArray(rawBabies) && rawBabies.length > 0) {
+        babiesTouchedRef.current = true;
         setBabies(
           rawBabies.map((b: any) => ({
             name: b.name || '',
@@ -1308,7 +1334,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
       const controller = new AbortController();
       customerSearchAbortRef.current = controller;
       try {
-        const params = new URLSearchParams({ search: query.trim(), pageSize: '8' });
+        const params = new URLSearchParams({ search: query.trim(), pageSize: '20' });
         const res = await apiRequest(`/api/admin/customers?${params.toString()}`, {
           signal: controller.signal,
         });
@@ -1339,15 +1365,15 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
     setCustomerSearch(`${c.name || 'Bunda'} (${c.phone})`);
     setCustomerResults([]);
 
-    if (c.children && c.children.length > 0) {
-      setBabies(
-        c.children.map((child: any) => ({
-          name: child.name,
-          ageText: child.current_age || child.raw_age_text || '',
-        }))
-      );
-    } else if (initialBabies && initialBabies.length > 0) {
-      setBabies(initialBabies.map((b) => ({ name: b.name || '', ageText: b.ageText || '' })));
+    // [ISU-1B] Daftar customer kini membawa `children`: isi langsung dari
+    // payload pilihan (deterministik). Tanpa anak di payload → biarkan
+    // efek hidrasi detail mengisi (touched=false untuk customer ini).
+    const resolvedBabies = resolveBabiesOnCustomerSelect(c.children, initialBabies);
+    if (resolvedBabies) {
+      babiesTouchedRef.current = resolvedBabies.touched;
+      setBabies(resolvedBabies.babies);
+    } else {
+      babiesTouchedRef.current = false;
     }
 
     // Auto calculate & fill ongkir from customer profile / distance via DB delivery tiers (SSOT Promo)
@@ -1461,6 +1487,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
 
     // 1. Data anak dari chat (jika state masih kosong) — berlaku juga untuk mode edit hold.
     if (initialBabies && initialBabies.length > 0 && babies.length === 0) {
+      babiesTouchedRef.current = true;
       setBabies(initialBabies.map((b) => ({ name: b.name || '', ageText: (b as any).ageText || (b as any).age || '' })));
     }
     if (mode === 'edit') return;
@@ -1597,12 +1624,14 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
 
   // Babies Handlers
   const handleAddBaby = () => {
+    babiesTouchedRef.current = true;
     const nextIndex = babies.length;
     setBabies((prev) => [...prev, { name: '', ageText: '' }]);
     setEditingChildIndexes((prev) => [...prev, nextIndex]);
   };
 
   const handleUpdateBaby = (idx: number, field: 'name' | 'ageText', val: string) => {
+    babiesTouchedRef.current = true;
     // Begitu user mengetik, form anak WAJIB tetap terbuka (jangan unmount
     // karena nama kebetulan sama dengan anak tersimpan).
     setEditingChildIndexes((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
@@ -1614,6 +1643,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
   };
 
   const handleRemoveBaby = (idx: number) => {
+    babiesTouchedRef.current = true;
     setBabies((prev) => prev.filter((_, i) => i !== idx));
     setEditingChildIndexes([]);
   };
@@ -1631,6 +1661,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
 
   const handleEditSavedChild = (child: any) => {
     if (!child?.name) return;
+    babiesTouchedRef.current = true;
     const target = normalizeChildName(child.name);
     let idx = babies.findIndex((b) => normalizeChildName(b?.name) === target);
     if (idx < 0) {
@@ -1895,7 +1926,6 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
         landmark: landmark.trim() || undefined,
         babies: babies.filter((b) => b.name.trim().length > 0),
         ...buildReservationCommercialPayload(subtotalTreatments, discount),
-        ...(loyaltyDiscountPct ? { loyaltyDiscountPct, loyaltyRedemptionType } : {}),
         ongkir: Number(ongkir) || 0,
         requestId: submitRequestIdRef.current || undefined,
         ...(force ? { force: true } : {}),
@@ -1920,8 +1950,6 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
       landmark: landmark.trim() || undefined,
       babies: babies.filter((b) => b.name.trim().length > 0),
       ...buildReservationCommercialPayload(subtotalTreatments, discount),
-      loyaltyDiscountPct: loyaltyDiscountPct ?? null,
-      loyaltyRedemptionType: loyaltyRedemptionType ?? null,
       ongkir: Number(ongkir) || 0,
       ...(force ? { force: true } : {}),
     };
@@ -2493,6 +2521,9 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
                     </span>
                   </button>
                 ))}
+                {customerResults.length >= 20 && (
+                  <p className="px-3 py-1.5 text-[10px] text-ink-3">Menampilkan 20 hasil pertama — ketik lebih spesifik</p>
+                )}
               </div>
             )}
               </>
@@ -2763,7 +2794,7 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
                         >
                           <button
                             type="button"
-                            onClick={() => setBabies((prev) => toggleChildSelection(prev, child))}
+                            onClick={() => { babiesTouchedRef.current = true; setBabies((prev) => toggleChildSelection(prev, child)); }}
                             className="min-h-[38px] px-2.5 py-1 text-[11px] cursor-pointer active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                             title={selected ? 'Lepas anak ini dari reservasi' : 'Pakai anak ini untuk reservasi'}
                           >
@@ -3798,21 +3829,10 @@ export const CreateReservationModal: React.FC<CreateReservationModalProps> = ({
               </div>
             </div>
 
-            {/* [AG] Banner 1-Klik Terapkan Diskon Loyalty / Ulang Tahun */}
+            {/* [AG] Fase 2: banner read-only — loyalty diterapkan otomatis backend */}
             <LoyaltyDiscountBanner
               summary={customerLoyaltySummary}
               treatmentSubtotalRp={subtotalTreatments}
-              appliedPct={loyaltyDiscountPct}
-              onApplyDiscount={({ discountAmount, loyaltyDiscountPct: pct, loyaltyRedemptionType: type }) => {
-                setDiscount(Math.min(subtotalTreatments, discountAmount));
-                setLoyaltyDiscountPct(pct);
-                setLoyaltyRedemptionType(type);
-              }}
-              onClearDiscount={() => {
-                setDiscount(0);
-                setLoyaltyDiscountPct(null);
-                setLoyaltyRedemptionType(null);
-              }}
             />
 
             {/* Grand Total Bar */}

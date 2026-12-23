@@ -7,6 +7,7 @@ import { ctwaTextCatcherService } from './ctwa-text-catcher.service';
 import { escapeRegex } from '../utils/regex-escape';
 import type { AdReferral } from '../integrations/whatsapp/gateway.types';
 import { logBestEffortError } from '../utils/safe-catch';
+import { resolveContactPolicy } from '../utils/contact-policy';
 
 /**
  * Ekstrak prefix tag sebelum `[` dari konfigurasi `Tenant.format_visit`
@@ -67,8 +68,11 @@ export async function matchAdClickAndFireContact(
 ): Promise<MatchAdClickResult> {
   const { bodyText, isNewCustomerRecord, customer, tenantId, referral } = params;
 
-  if (customer?.is_internal_staff) {
-    return { matched: false, strippedText: bodyText };
+  if (customer) {
+    const adPolicy = resolveContactPolicy(customer);
+    if (!adPolicy.allowAdAttributionAndCapi) {
+      return { matched: false, strippedText: bodyText };
+    }
   }
 
   const bracketMatch = bodyText ? bodyText.match(/\[\s*([\w\s-]{2,32}?)\s*\]/) : null;

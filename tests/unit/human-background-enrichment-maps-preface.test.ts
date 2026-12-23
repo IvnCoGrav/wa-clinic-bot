@@ -1,13 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-vi.mock('../../src/utils/google-maps-url-resolver', () => ({
-  extractGoogleMapsUrls: vi.fn((text: string) => {
-    const matches = String(text || '').match(/https?:\/\/[^\s]+/g) || [];
-    return matches.map((url) => url.replace(/[),.;]+$/, ''));
-  }),
-  resolveGoogleMapsUrl: vi.fn(),
-  extractAddressQueryFromUrlString: vi.fn(() => null),
-}));
+vi.mock('../../src/utils/google-maps-url-resolver', async () => {
+  const actual = await vi.importActual<any>('../../src/utils/google-maps-url-resolver');
+  return {
+    ...actual,
+    extractGoogleMapsUrls: vi.fn((text: string) => {
+      const matches = String(text || '').match(/https?:\/\/[^\s]+/g) || [];
+      return matches.map((url) => url.replace(/[),.;]+$/, ''));
+    }),
+    resolveGoogleMapsUrl: vi.fn(),
+    extractAddressQueryFromUrlString: vi.fn(() => null),
+  };
+});
 
 vi.mock('../../src/services/customer.service', () => ({
   customerService: {

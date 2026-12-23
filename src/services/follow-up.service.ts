@@ -172,10 +172,11 @@ export class FollowUpService {
   public async onReservationRescheduled(
     reservationId: string,
     newBookingDate: Date,
-    tenantId: string = DEFAULT_TENANT_ID
+    tenantId: string = DEFAULT_TENANT_ID,
+    opts?: { manualDiscountAmount?: number | null; skipLoyalty?: boolean }
   ): Promise<void> {
     this.auditTenantUsage('onReservationRescheduled', tenantId);
-    return followUpLifecycleService.onReservationRescheduled(reservationId, newBookingDate, tenantId);
+    return followUpLifecycleService.onReservationRescheduled(reservationId, newBookingDate, tenantId, opts);
   }
 
   public async createNextTreatmentFollowUps(

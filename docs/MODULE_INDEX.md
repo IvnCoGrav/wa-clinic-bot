@@ -7,7 +7,7 @@
 
 ## 1. Daftar Kapabilitas Kanonis Aktif
 
-Total kapabilitas terdaftar: **67 modul**.
+Total kapabilitas terdaftar: **70 modul**.
 
 | ID Kapabilitas | Judul & Deskripsi | Modul Kanonis | Ekspor Resmi | Test File |
 |---|---|---|---|---|
@@ -20,6 +20,8 @@ Total kapabilitas terdaftar: **67 modul**.
 | `capi.event_id` | **Kontrak kanonis event_id server Meta CAPI**<br>Satu rumus event_id untuk pengiriman CAPI dan preview antrean admin: deterministik Purchase, trackingCode murni untuk event browser, CTWA, dan bucket per jam untuk event organik (bukan created_at). | [`src/services/capi-event-id.ts`](../src/services/capi-event-id.ts) | `buildServerEventId` | [`capi-event-id-contract.test.ts`](../tests/unit/capi-event-id-contract.test.ts) |
 | `capi.pure_helpers` | **Helper murni Meta Conversions API**<br>Transformasi deterministik nilai CAPI, format _fbc, hash SHA-256, decrypt token, kanonikalisasi landing URL, ekstraksi nominal template, dan event_id Purchase — tanpa I/O. | [`src/services/capi.helpers.ts`](../src/services/capi.helpers.ts) | `maskName`, `parseCapiValue`, `formatMetaFbc`, `sha256Hash`, `decryptCapiToken`, `resolveCanonicalLandingUrl`, `extractValueByFormat`, `normalizeCapiMatchingGeo`, `buildDeterministicPurchaseEventId`, `buildLegacyPurchaseEventId` | [`capi-value-guard.test.ts`](../tests/unit/capi-value-guard.test.ts) |
 | `capi.user_data_contract` | **Kontrak sanitasi user_data Meta CAPI**<br>Sanitasi per-field customUserData untuk Meta CAPI: wajib hash SHA-256 + E.164 untuk field PII, tolak IP privat & external_id sintetis, validasi WABA tenant, dan drop key tak dikenal. | [`src/services/capi-user-data-contract.ts`](../src/services/capi-user-data-contract.ts) | `sanitizeCustomUserData` | [`capi-user-data-contract.test.ts`](../tests/unit/capi-user-data-contract.test.ts) |
+| `child.display_selection` | **Pemilihan anak kanonis untuk tampilan (reservasi vs profil customer)**<br>Seam domain murni pemilihan anak: anak yang terdaftar pada reservasi menjadi sumber kebenaran, anak profil customer hanya fallback untuk reservasi lama tanpa tautan; dedupe ternormalisasi + current_age via computeCurrentAge. Dipakai kartu tugas staf, Sheets sync, dan dispatch trip tanpa siklus import service. | [`src/domain/child-display.ts`](../src/domain/child-display.ts) | `selectTaskChildren`, `StaffTaskChild`, `SelectableChild` | [`reservation-child-fallback.test.ts`](../tests/unit/reservation-child-fallback.test.ts) |
+| `customer.search_contract` | **Kontrak pencarian customer kanonis (DB + LiveChat)**<br>Seam murni tokenisasi/normalisasi/escape LIKE + builder where Prisma untuk pencarian customer (nama, HP varian, nama anak, pushname, alamat root/pending, kartu customer_addresses, tracking iklan, ID pref alamat JSON) dan predikat in-memory setara. resolvePreferenceMatchedIds adalah helper SQL parameterized (, ESCAPE !) satu seam untuk alamat JSON preferences (D7, tanpa migrasi). Dipakai customer.service dan conversation.service. | [`src/domain/customer-search.ts`](../src/domain/customer-search.ts) | `tokenizeCustomerSearch`, `phoneSearchVariants`, `escapeLikePattern`, `buildTokenFieldClauses`, `buildCustomerSearchWhere`, `matchesCustomerSearchInMemory`, `buildCustomerSearchWhereForConversation`, `resolvePreferenceMatchedIds` | [`customer-search-contract.test.ts`](../tests/unit/customer-search-contract.test.ts) |
 | `data.spreadsheet_escape` | **Netralisasi formula spreadsheet**<br>Encoder sel CSV/Google Sheets yang menetralkan awalan formula (= + - @ TAB CR) untuk mencegah formula injection. | [`src/utils/spreadsheet-escape.ts`](../src/utils/spreadsheet-escape.ts) | `neutralizeFormula`, `escapeCsvCell`, `escapeSheetCell` | [`spreadsheet-escape.test.ts`](../tests/unit/spreadsheet-escape.test.ts) |
 | `date.parse_indonesian` | **Parser tanggal bahasa Indonesia**<br>Parsing ekspresi tanggal bahasa alami Indonesia (hari, nama bulan teks/angka, relatif) menjadi objek Date standar. | [`src/utils/indonesian-date-parser.ts`](../src/utils/indonesian-date-parser.ts) | `parseIndonesianDate`, `parseHistoricalIndonesianDate`, `applyBookingTimeToDate` | [`indonesian-date-parser.test.ts`](../tests/unit/v3/indonesian-date-parser.test.ts) |
 | `followup.holiday_scheduling` | **Kontrak & resolusi Mode Libur Follow-Up**<br>Parser konfigurasi libur tenant, resolver state (active/exit_pending/manual_expired), clamp jadwal ke hari buka pertama, dan epoch skema repeat 25/50/75 hari yang non-retroaktif. | [`src/config/followup-scheduling.ts`](../src/config/followup-scheduling.ts) | `parseFollowUpHolidayConfig`, `parseFollowUpHolidayInput`, `resolveFollowUpHolidayState`, `clampScheduledAtToPostHoliday`, `countWibDaysBetween`, `isRepeatSchemeEligible`, `NEXT_TREATMENT_SCHEME_EPOCH` | [`followup-holiday-state.test.ts`](../tests/unit/followup-holiday-state.test.ts) |
@@ -33,6 +35,7 @@ Total kapabilitas terdaftar: **67 modul**.
 | `livechat.thread_pagination` | **Paginasi dua arah thread pesan Live Chat**<br>Jendela fokus di sekitar pesan hasil pencarian dan paginasi dua arah (before/after) dengan penanda hasNewer/newestCursor, tenant-scoped dan tahan DB offline. | [`src/services/message-thread.service.ts`](../src/services/message-thread.service.ts) | `messageThreadService` | [`live-chat-paged-messages.test.ts`](../tests/unit/live-chat-paged-messages.test.ts) |
 | `location.adequacy` | **Kecukupan, presisi, dan precedence lokasi tugas**<br>Resolver kanonis kecukupan/presisi/kepercayaan lokasi serta precedence titik tugas (pemilik koordinat) berbasis status; mencegah penurunan label & shareloc palsu. | [`src/domain/location-adequacy.ts`](../src/domain/location-adequacy.ts) | `resolveLocationAdequacy`, `resolveTaskLocationPrecedence`, `extractStaffVerifiedCoords`, `SAME_PLACE_TOLERANCE_M` | [`location-adequacy.test.ts`](../tests/unit/location-adequacy.test.ts) |
 | `location.clinic_question` | **Klasifikasi pertanyaan lokasi klinik**<br>Mendeteksi apakah pesan customer menanyakan lokasi atau alamat klinik fisik. | [`src/utils/location-classifier.ts`](../src/utils/location-classifier.ts) | `isClinicLocationQuestion` | [`location-classifier.test.ts`](../tests/unit/location-classifier.test.ts) |
+| `location.evidence_seam` | **Seam bukti lokasi (Maps URL, geo: URI, pin teks)**<br>Ekstraksi bukti lokasi sinkron tanpa jaringan dari teks bebas: link Google Maps, geo: URI (RFC 5870), dan pin koordinat teks, plus predikat anti-halusinasi/riwayat evidenceMatchesIncoming. Satu kontrak dipakai webhook, human enrichment, refresh lokasi, reservation lifecycle, dan calculate_delivery V3. | [`src/domain/location-evidence.ts`](../src/domain/location-evidence.ts) | `extractLocationEvidence`, `hasLocationEvidence`, `evidenceMatchesIncoming` | [`location-evidence-seam.test.ts`](../tests/unit/location-evidence-seam.test.ts) |
 | `location.gps_tier` | **Pemilihan tier kandidat GPS**<br>Pemilih deterministik kandidat koordinat berdasarkan hierarki tier dan kebaruan dalam tier yang sama. | [`src/domain/gps-tier.ts`](../src/domain/gps-tier.ts) | `pickGpsTier` | [`location-ingest.test.ts`](../tests/unit/location-ingest.test.ts) |
 | `location.heal_provenance` | **Healing provenance kartu lokasi (data)**<br>Skrip idempoten (default dry-run, tenant-scoped) untuk memperbaiki provenance 1-kartu yang cocok dengan pin WA pelanggan; audit trail, tanpa tulis last_used_at. | [`src/scripts/heal-single-card-provenance.ts`](../src/scripts/heal-single-card-provenance.ts) | `runHeal`, `hasWaGpsEvidence` | [`heal-single-card-provenance.test.ts`](../tests/unit/heal-single-card-provenance.test.ts) |
 | `location.source_seam` | **Sumber & label lokasi kanonis (anti-siklus)**<br>Normalisasi sumber lokasi (gps_pin/manual_staff/estimated_area) dan label dinamis sebagai seam bersama domain/services untuk memutus siklus import (Plan Lokasi Kepercayaan v2.2). | [`src/domain/location-source.ts`](../src/domain/location-source.ts) | `resolveEffectiveLocationSource`, `resolveLocationSource`, `buildLocationSourceLabel`, `STAFF_VERIFIED_LOCATION_LABEL`, `FIELD_VERIFIED_LOCATION_LABEL` | [`staff-location-sync.test.ts`](../tests/unit/staff-location-sync.test.ts) |
@@ -162,6 +165,24 @@ Total kapabilitas terdaftar: **67 modul**.
 - **File yang Diizinkan:** `src/services/capi-user-data-contract.ts`
 - **File Test:** [`tests/unit/capi-user-data-contract.test.ts`](../tests/unit/capi-user-data-contract.test.ts)
 
+### `child.display_selection` — Pemilihan anak kanonis untuk tampilan (reservasi vs profil customer)
+
+- **Deskripsi:** Seam domain murni pemilihan anak: anak yang terdaftar pada reservasi menjadi sumber kebenaran, anak profil customer hanya fallback untuk reservasi lama tanpa tautan; dedupe ternormalisasi + current_age via computeCurrentAge. Dipakai kartu tugas staf, Sheets sync, dan dispatch trip tanpa siklus import service.
+- **File Kanonis:** [`src/domain/child-display.ts`](../src/domain/child-display.ts)
+- **Ekspor Kanonis:** `selectTaskChildren`, `StaffTaskChild`, `SelectableChild`
+- **Simbol Terlarang di Luar Kanonis:** `selectTaskChildren`
+- **File yang Diizinkan:** `src/domain/child-display.ts`
+- **File Test:** [`tests/unit/reservation-child-fallback.test.ts`](../tests/unit/reservation-child-fallback.test.ts)
+
+### `customer.search_contract` — Kontrak pencarian customer kanonis (DB + LiveChat)
+
+- **Deskripsi:** Seam murni tokenisasi/normalisasi/escape LIKE + builder where Prisma untuk pencarian customer (nama, HP varian, nama anak, pushname, alamat root/pending, kartu customer_addresses, tracking iklan, ID pref alamat JSON) dan predikat in-memory setara. resolvePreferenceMatchedIds adalah helper SQL parameterized (, ESCAPE !) satu seam untuk alamat JSON preferences (D7, tanpa migrasi). Dipakai customer.service dan conversation.service.
+- **File Kanonis:** [`src/domain/customer-search.ts`](../src/domain/customer-search.ts)
+- **Ekspor Kanonis:** `tokenizeCustomerSearch`, `phoneSearchVariants`, `escapeLikePattern`, `buildTokenFieldClauses`, `buildCustomerSearchWhere`, `matchesCustomerSearchInMemory`, `buildCustomerSearchWhereForConversation`, `resolvePreferenceMatchedIds`
+- **Simbol Terlarang di Luar Kanonis:** `buildCustomerSearchWhere`, `tokenizeCustomerSearch`
+- **File yang Diizinkan:** `src/domain/customer-search.ts`
+- **File Test:** [`tests/unit/customer-search-contract.test.ts`](../tests/unit/customer-search-contract.test.ts)
+
 ### `data.spreadsheet_escape` — Netralisasi formula spreadsheet
 
 - **Deskripsi:** Encoder sel CSV/Google Sheets yang menetralkan awalan formula (= + - @ TAB CR) untuk mencegah formula injection.
@@ -278,6 +299,15 @@ Total kapabilitas terdaftar: **67 modul**.
 - **Simbol Terlarang di Luar Kanonis:** `isClinicLocationQuestion`
 - **File yang Diizinkan:** `src/utils/location-classifier.ts`
 - **File Test:** [`tests/unit/location-classifier.test.ts`](../tests/unit/location-classifier.test.ts)
+
+### `location.evidence_seam` — Seam bukti lokasi (Maps URL, geo: URI, pin teks)
+
+- **Deskripsi:** Ekstraksi bukti lokasi sinkron tanpa jaringan dari teks bebas: link Google Maps, geo: URI (RFC 5870), dan pin koordinat teks, plus predikat anti-halusinasi/riwayat evidenceMatchesIncoming. Satu kontrak dipakai webhook, human enrichment, refresh lokasi, reservation lifecycle, dan calculate_delivery V3.
+- **File Kanonis:** [`src/domain/location-evidence.ts`](../src/domain/location-evidence.ts)
+- **Ekspor Kanonis:** `extractLocationEvidence`, `hasLocationEvidence`, `evidenceMatchesIncoming`
+- **Simbol Terlarang di Luar Kanonis:** `extractLocationEvidence`, `evidenceMatchesIncoming`
+- **File yang Diizinkan:** `src/domain/location-evidence.ts`
+- **File Test:** [`tests/unit/location-evidence-seam.test.ts`](../tests/unit/location-evidence-seam.test.ts)
 
 ### `location.gps_tier` — Pemilihan tier kandidat GPS
 

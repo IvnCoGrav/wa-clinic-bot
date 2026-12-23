@@ -263,6 +263,7 @@ export const LiveChatThreadList: React.FC<LiveChatThreadListProps> = ({
               <RefreshCw size={13} className="text-accent animate-spin shrink-0" />
               <span className="truncate">
                 <span className="font-bold text-accent">Sync:</span> {bgSyncProgress.syncedChats} / {bgSyncProgress.totalChats || '?'} chat ({bgSyncProgress.syncedMessages} baru)
+                {bgSyncProgress.truncated ? ' · sebagian (cap 5.000 chat)' : ''}
               </span>
             </div>
             <button
@@ -271,6 +272,11 @@ export const LiveChatThreadList: React.FC<LiveChatThreadListProps> = ({
             >
               Batal
             </button>
+          </div>
+        )}
+        {!bgSyncProgress.isSyncing && bgSyncProgress.truncated && bgSyncProgress.status === 'completed' && (
+          <div className="lg:hidden mb-1.5 p-2 rounded-xl bg-warning-soft border border-warning-line text-warning text-[11px] font-medium flex items-center space-x-1.5 shadow-2xs">
+            <span className="truncate">Sinkronisasi selesai sebagian (cap 5.000 chat).</span>
           </div>
         )}
         {syncProgress && !bgSyncProgress.isSyncing && (

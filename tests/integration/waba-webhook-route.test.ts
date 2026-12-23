@@ -382,7 +382,7 @@ describe('WABA Webhook Route (raw-body signature + tenant + status + media)', ()
               from: '628999111222',
               timestamp: String(Math.floor(Date.now() / 1000)),
               type: 'location',
-              location: { latitude: -7.3564516847907635, longitude: 112.78985794633627, address: 'Jl. Rungkut' },
+              location: { latitude: -7.3564516847907635, longitude: 112.78985794633627, address: 'Jl. Rungkut', name: 'Rumah GPS' },
             }],
           },
         }],
@@ -428,11 +428,20 @@ describe('WABA Webhook Route (raw-body signature + tenant + status + media)', ()
         customer: expect.objectContaining({ id: 'cust-gps' }),
         incomingMessage: expect.objectContaining({
           type: 'location',
-          location: expect.objectContaining({ latitude: -7.3564516847907635 }),
+          location: expect.objectContaining({
+            latitude: -7.3564516847907635,
+            address: 'Jl. Rungkut',
+            name: 'Rumah GPS',
+          }),
         }),
       })
     );
     expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    const queued: any = enqueueSpy.mock.calls[0][0];
+    expect(queued.incomingMessage.location).toMatchObject({
+      address: 'Jl. Rungkut',
+      name: 'Rumah GPS',
+    });
   });
 
   it('POST routes image message and resolves media URL (token encrypted)', async () => {

@@ -11,6 +11,7 @@ import {
   formatIndonesianDate,
   cleanBundaName,
 } from '../utils/chatScheduleExtractor';
+import { pickChildAgeText, mapBabyForInvoice } from '../utils/childAge';
 import { saveConversationDraft, clearConversationDraft } from './useLiveChatDrafts';
 import type { ChatMessage, LiveChatItem } from '../types/livechat';
 import type { LiveChatComposerHandle } from '../components/livechat/LiveChatComposer';
@@ -373,8 +374,8 @@ export function useLiveChatComposerHandler({
       treatmentPrice: Number(resItem?.purchase_value ?? resItem?.treatment_price ?? 0) || 0,
       treatmentCategory: (resItem?.treatment_category === 'MOMS' || resItem?.treatment_category === 'BUNDLE' || resItem?.treatment_category === 'BOTH' || resItem?.treatment_detail?.toLowerCase()?.includes('mom')) ? (resItem?.treatment_category === 'BUNDLE' || resItem?.treatment_category === 'BOTH' ? 'BUNDLE' : 'MOMS') : 'BABY',
       childName: firstBaby?.name || resItem?.child_name || '',
-      childAge: firstBaby?.age || firstBaby?.ageText || firstBaby?.raw_age_text || firstBaby?.current_age || resItem?.child_age || '',
-      babies: Array.isArray(babySource) ? babySource.map((b: any) => ({ name: b?.name || '', ageText: b?.age || b?.ageText || b?.raw_age_text || b?.current_age || '' })).filter((b: any) => b.name) : [],
+      childAge: pickChildAgeText(firstBaby) || resItem?.child_age || '',
+      babies: Array.isArray(babySource) ? babySource.map((b: any) => mapBabyForInvoice(b)).filter((b: any) => b.name) : [],
       bundaName: cleanBundaName(custData?.name || selectedChat?.customerName || '', custData?.kecamatan, custData?.kota),
       phone: custData?.phone || selectedChat?.customerPhone || '',
       address: custData?.address || custData?.preferences?.address || custData?.kelurahan || '',

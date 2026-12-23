@@ -197,7 +197,7 @@ tidak disalahartikan sebagai bug dari perubahan terbaru.
 - **Bukti (read-only produksi 2026-12-14):** `GET /api/default/chats` tanpa `limit` → 20; dengan `limit=500&offset=0/500/1000` → 500 + 500 + 52 = **1.052 chat** (1.050 pribadi `@s.whatsapp.net` valid + 1 newsletter + 1 broadcast). Kontrak OpenAPI WAHA: `limit` default **20**.
 - **Akar masalah:** `WahaClient.getChats()` memanggil `GET /api/{session}/chats` tanpa `limit`/`offset`, lalu `startBackgroundFullSync` dan `syncChats` hanya memotong daftar 20 itu di memori. Bot hanya melihat 1,9% chat yang tersedia; `0 pesan baru` adalah konsekuensi karena 20 chat yang sama dibaca berulang.
 - **Perbaikan (source):** `src/integrations/waha/chat-pagination.ts` (`collectAllChats`: paginasi sekuensial, dedupe `id`, guard `added===0`, `maxChats` 5.000, `shouldContinue`, `onPage`), `WahaClient.getChats({limit,offset})` selalu mengirim `limit`/`offset`/`sortBy=conversationTimestamp`/`sortOrder=desc` (normalisasi NaN aman), `WahaClient.getAllChats({pageSize})` (via `collectAllChatsStrict`): kegagalan jaringan di tengah paginasi dilempar sehingga status `failed`, bukan `completed` senyap, dan cap `maxChats` tercapai memberi warning log; background sync memakai `getAllChats` dengan progres `totalChats` bertahap dan membatalkan loop bila token run berubah saat fetch; `syncChats`, `migration.service`, dan `cli/scrape-all` dimigrasikan. Registry `whatsapp.chat_pagination`. Test `tests/unit/waha-chat-pagination.test.ts` (13) + `waha-history-sync.test.ts` (6, termasuk gagal di tengah → failed). Plan: `docs/plans/WAHA_SYNC_PAGINATION_2026-12-14.md`.
-- **Sisa limitasi (terpisah):** (a) store WAHA server `WAHA_NOWEB_STORE_FULLSYNC=false` → riwayat ±3 bulan; menaikkan ke `true` butuh restart WAHA + 2-step verification (plan Fase 8, ditunda atas keputusan). (b) `messagesPerChat` tetap 100 (100 pesan terakhir/chat); menaikkan butuh persetujuan terpisah.
+- **Sisa limitasi (terpisah):** (a) store WAHA server `WAHA_NOWEB_STORE_FULLSYNC=false` → riwayat ±3 bulan; menaikkan ke `true` butuh restart WAHA + 2-step verification (plan Fase 8, ditunda atas keputusan). (b) `messagesPerChat` tetap 100 (100 pesan terakhir/chat); menaikkan butuh persetujuan terpisah. (c) **S5 (2026-12-22, source):** saat cap `maxChats` tercapai, hasil paginasi kini membawa meta `truncated=true` (`collectAllChatsWithMeta`/`getAllChatsWithMeta`); `waha-history-sync.service.ts` meneruskan `truncated` ke `BackgroundSyncProgress` (status tetap `completed`, error tidak ditimpa) dan UI Live Chat menampilkan label "sebagian (cap 5.000 chat)". Wrapper lama `getAllChats`/`collectAllChats` tetap mengembalikan array.
 - **Verifikasi live yang diharapkan setelah deploy:** `GET /api/admin/live-chat/sync-status` mengembalikan `totalChats` > 1.000, `status: completed`; `SELECT COUNT(*) FROM customers WHERE phone='0'` = 0; drift `last_message_at` = 0.
 - **Baseline reuse pasca-merge 2026-12-16:** merge `origin/deploy/2026-11-13-merged` + #387 menaikkan baseline `file-size` lewat jalur resmi (`--update-baseline --allow-update --allow-increase --reason="merge origin/deploy 2026-12-16: pertumbuhan file dari fitur remote digabung #387 pin, tanpa duplikasi baru"`): `customer.service.ts` 3059→3166 (+107, logika staf internal/sandbox remote), `client.ts` 1886→1899 (+13, paginasi), `webhook.route.ts` 1588→1608 (+20, timestamp pesan masuk). Tanpa duplikasi/dead-export baru (`check:reuse` 0 baru). Flag `check:baseline-ratchet` vs `origin/master` untuk `client.ts` (1767→1899) sudah ada sebelum merge (1886 pada `9fc8fc95`, alasan tercatat di #387) — bukan regresi Fase 2. Baseline arsitektur dinaikkan via jalur resmi yang sama (total Prisma routes 235→236; `reservation-crud.route.ts` 21→23 untuk klaim/rollback voucher loyalty remote), dan situs silent-catch bawaan remote (6 backend + 2 unlogged500 + 6 frontend) diperbaiki dengan logging (`logBestEffortError`/`logRouteError`/anotasi `safe-catch-ok` localStorage) agar gate kembali 0 tanpa pelonggaran.
 
@@ -217,20 +217,41 @@ tidak disalahartikan sebagai bug dari perubahan terbaru.
   4. Treatment hanya tampil pada tooltip kartu (bukan teks kartu) agar ruang tidak terbuang.
 - **Rencana tindak lanjut (opsional):** tambah singkatan kota baru ke `abbreviateCity()` bila klinik membuka wilayah layanan baru; tambah opsi "Belum Assign" bila admin membutuhkannya.
 
-## 394. [Analytics] `hasHappened` berbutir satu hari penuh → booking hari ini dihitung "sudah terjadi" sekaligus "lewat belum selesai" (2026-12-11, OPEN)
+## 394. [Analytics] `hasHappened` berbutir satu hari penuh -> booking hari ini dihitung "sudah terjadi" sekaligus "lewat belum selesai" (2026-12-11, RESOLVED 2026-12-22)
 
 - **Temuan (audit live, branch `feat/financial-mtd-forecast`):** `src/services/financial-analytics.service.ts` menentukan "sudah terjadi" dengan membandingkan awal hari WIB booking dengan `now` (`bookingDayStartWibMs <= nowWibMs`). Konsekuensinya, pada 11 Des 2026 pukul 07:28 WIB, 6 reservasi hari itu yang belum dikerjakan tetap dihitung sebagai realisasi (`realizedBookings`) **dan** masuk hitungan `overdueBookings`, sehingga KPI menampilkan "6 lewat belum selesai" padahal baru pagi.
 - **Dampak:** (1) KPI realisasi & overdue overstated di pagi hari; (2) basis proyeksi (`bookingsToDate` 71, `projectedEndBookings` 202.8) memakai angka yang belum benar-benar terjadi.
-- **Status:** OPEN — belum diperbaiki. Perbaikan fondasional yang diusulkan: bandingkan `booking_date` (jam slot) dengan waktu sekarang untuk status `overdue`, dan pertahankan granularitas hari hanya untuk `isPastOrToday` (permukaan grafik), bukan untuk partisi KPI realisasi.
-- **Catatan:** jangan diklaim sebagai regresi perubahan grafik akumulasi 2026-12-11 (temuan ini sudah ada sebelum perubahan tersebut).
+- **Perbaikan (2026-12-22, Fase 4B):** helper murni `src/domain/financial-booking-timing.ts` (`classifyBookingTiming`) memisahkan granularitas: `isPastOrToday` tetap berbasis hari WIB (bucket/trend harian), sedangkan `isRealized/isOverdue` berbasis slot waktu aktual (`booking_date <= now` / `< now`, completed tetap realized). `financial-analytics.service.ts` memakai helper ini; komentar kontrak + `docs/METRIC_DEFINITIONS.md` diperbarui.
+- **Status:** RESOLVED di kode (2026-12-22). Booking hari-ini jam depan tidak lagi dihitung realized/overdue; partisi status tetap lengkap (completed+upcoming+overdue+cancelled = total).
 
-## 395. [Analytics] Sebagian reservasi punya `is_repeat_order` tidak konsisten dengan riwayat kunjungan pasien (2026-12-11, OPEN)
+## 395. [Analytics] Sebagian reservasi punya `is_repeat_order` tidak konsisten dengan riwayat kunjungan pasien (2026-12-11, PARTIAL 2026-12-22)
 
-- **Temuan (audit live):** Pada basis tanggal kunjungan 1–11 Des 2026, satu reservasi tanggal 1 Des bertanda `is_repeat_order = true` padahal itu kunjungan pertama pasien tersebut. Akibatnya breakdown API (30 baru / 41 repeat) berbeda tipis dari hitungan kunjungan-pertama (31 baru / 40 repeat).
+- **Temuan (audit live):** Pada basis tanggal kunjungan 1-11 Des 2026, satu reservasi tanggal 1 Des bertanda `is_repeat_order = true` padahal itu kunjungan pertama pasien tersebut. Akibatnya breakdown API (30 baru / 41 repeat) berbeda tipis dari hitungan kunjungan-pertama (31 baru / 40 repeat).
 - **Dampak:** Rasio repeat & CAC per segmen bisa bergeser tipis; total tidak terpengaruh (baru + repeat = total tetap tepat di semua 11 hari).
-- **Status:** OPEN — belum diperbaiki. Perbaikan yang diusulkan: turunkan flag repeat secara deterministik dari riwayat kunjungan (first-visit) saat pembuatan reservasi, dan sediakan skrip rekonsiliasi untuk data historis, bukan menambal per kasus.
-- **Catatan:** bukan penyebab garis repeat menempel di total (itu cacat render `stackId`, sudah diperbaiki 2026-12-11).
+- **Perbaikan kode (2026-12-22, Fase 4B):** `computeIsRepeatOrder` (`src/services/reservation-core.service.ts`) kini deterministik kronologis: bandingkan `booking_date`, tie-breaker `created_at`, lalu `id`; status qualifying tetap `confirmed/en_route/completed`. Caller create/merge meneruskan tuple (bookingDate/createdAt/excludeId). Baris tanpa `booking_date` tidak membuat baris bertanggal jadi repeat (anti false-repeat); bila keduanya tanpa tanggal, urut by created_at/id.
+- **Skrip rekonsiliasi data historis (belum dijalankan):** `src/scripts/reconcile-repeat-order-flag.ts` (default `--dry-run`, `--apply` eksplisit, backup `_backup_repeat_order_20261222`, update per-row hanya mismatch, audit). Fungsi murni diekstrak + unit test.
+- **Status:** Kode deterministik selesai (2026-12-22). **Data historis menunggu approval owner** untuk menjalankan skrip `--dry-run` lalu `--apply` di DB live; saya tidak menjalankan `--apply`.
 
+## 390. [Setting] Jam Operasional Hardcode (DITUNDA — menunggu persetujuan visual owner) (2026-12-23, OPEN/DITUNDA)
+
+- **Status:** **DITUNDA / OPEN.** Belum boleh ditandai selesai.
+- **Temuan:** Jam operasional klinik masih hardcode di jalur kode/konfigurasi (bukan sepenuhnya tenant-aware dari setting visual yang disetujui owner).
+- **Risiko:** Perubahan jam operasional butuh ubah kode/deploy; rawan mismatch dengan ekspektasi operasional owner.
+- **Keputusan owner (2026-12-23):** Perbaikan ditunda sampai owner memberikan persetujuan visual atas desain/penempatan pengaturan jam operasional. DILARANG menandai selesai atau mengubah perilaku jam operasional tanpa persetujuan visual owner.
+- **Arah solusi fondasional (saat disetujui):** sumber jam operasional tenant-aware dari setting DB (`Tenant.settings`) + UI setting yang disetujui owner, dipakai semua jalur (booking/reminder/validasi) tanpa hardcode.
+
+## 398. [Loyalty/Data] Skrip `reconcile-children-birth-dates-and-moms.ts` tidak mengisi `birth_date_source` (temuan Fase 3, 2026-12-23, OPEN KECIL)
+
+- **Status:** OPEN (kecil, non-blocking). Belum deploy live; tidak ada migrasi live tambahan.
+- **Temuan:** `src/scripts/reconcile-children-birth-dates-and-moms.ts` merekonsiliasi `birth_date`/nama dari data anak/reservasi, tetapi **tidak mengisi/menormalkan `children.birth_date_source`** (`estimated`/`confirmed`).
+- **Dampak:** Baris anak yang hanya tersentuh skrip ini bisa punya `birth_date` terisi tetapi `birth_date_source` masih `null`/tidak konsisten, sehingga audit asal tanggal lahir kurang lengkap.
+- **Arah solusi fondasional:** saat skrip mengisi/menyimpulkan birth date, set `birth_date_source` sesuai sumber (mis. `estimated` bila diturunkan dari usia/teks; jangan meng-claim `confirmed` tanpa bukti eksplisit). Tetap idempoten + dry-run/apply + backup.
+
+## Keputusan Owner (2026-12-23) — GB/GC/GD (Fase 4C)
+
+- **GB (soft-delete LiveChat) = AUDIT by-design (tetap).** Pesan yang di-soft-delete **tetap menyimpan teks asli** di DB (`messages.content`/payload) dan disiarkan apa adanya; hanya ditandai `is_revoked=true` (`revoked_at`/`revoked_by`). Staf tetap bisa membaca isi pesan yang dihapus (bubble abu-abu audit). **Tidak ada perubahan perilaku kode Fase 4C**; dikunci test regresi `tests/unit/message-actions-vertical.test.ts` (kasus "S4/GB"). Referensi kode: `src/services/message.service.ts` (`markMessageDeleted`).
+- **GC (fail-closed DB error untuk guard staf internal) = KEPUTUSAN OWNER (tetap).** `isStaffPhoneInTenant` fail-closed (anggap staf) saat DB error untuk guard transaksional (CAPI/follow-up/reservasi). **Catatan opt-out:** `getOrCreateCustomer`/klasifikasi memakai jalur opt-out fail-open agar outage DB tidak meracuni `is_internal_staff` pada record pasien nyata (`customer.service.ts`, `src/utils/customer-bypass.ts` / `contact-policy`). Ini keputusan risiko owner, bukan bug.
+- **GD (URL publik loyalty pakai nomor HP) = ACCEPTED RISK Fase 1.** Lihat #392 (tidak diubah). Tidak ada token/OTP pada Fase 1.
 ## 392. [AG] [Loyalty/Security] URL Tracking Publik `/loyalty/:phone` Masih Memakai Nomor HP Tanpa Token/OTP (A-001) (2026-12-09, ACCEPTED RISK FASE 1)
 
 - **Status:** **ACCEPTED RISK (Fase 1).** Sesuai arahan bisnis, halaman tracking publik saat ini dibuka langsung dengan `/loyalty/:phone` (dan `/loyalty/:tenantSlug/:phone`) agar 1-klik mudah diakses customer.
@@ -9356,3 +9377,16 @@ px prisma db push + generate penuh (kill dev server dulu, EPERM DLL lock trap) �
   2. `packages/admin-dashboard/scripts/check-dark-parity.mjs`: 6 kelas palet tanpa `dark:` di `DayOfMonthProfileCard.tsx`, 3 di `MultiMonthGrowthCard.tsx`.
   3. Gate lain hijau: `check:a11y` (272 pola), `check:contrast`, `check:dates`, `check:ui-reuse` (0 pelanggaran baru).
 - **Tindak lanjut:** ganti hex/palet dengan token `src/index.css` (atau pasangkan `dark:`) lalu turunkan baseline; **jangan** menaikkan baseline karena akan melegalkan debt baru.
+
+
+## 399. [Loyalty/S-4] Kebijakan nominal diskon loyalty (diputuskan, fondasional)
+
+- **Ditemukan:** 2026-12-23 (audit loyalty Phase 5).
+- **Status:** KEPUTUSAN KEBIJAKAN (terkunci di kode Phase 5, bukan open bug).
+- **Kebijakan:**
+  1. Nominal diskon loyalty **DIKUNCI** setelah reservasi berstatus CONFIRMED (tidak direcompute otomatis saat completed/field berubah) agar tidak merusak nilai historis yang sudah disepakati.
+  2. Recompute otomatis HANYA berlaku pada reservasi **PENDING** ketika syarat terpenuhi (completed count + perubahan nilai/purchase_value) melalui jalur `applyAutoLoyaltyForReservation` (S-4 auto-recompute).
+  4. **Klarifikasi istilah (Fase 6):** "PENDING" di poin ini = status **klaim loyalty** (ledger), bukan status reservasi. Klaim bisa berstatus PENDING pada reservasi yang statusnya sudah completed dalam request yang sama sebelum confirm selesai.
+  3. Perubahan manual/override tetap lewat jalur eksplisit admin; tidak ada recompute senyap di belakang.
+- **Bukti test:** `tests/unit/loyalty-phase5-remediation.test.ts` (kasus S-4: PENDING direcompute, CONFIRMED terkunci) + `tests/unit/loyalty-auto-apply.test.ts`.
+- **Prasyarat migrasi live S-1 (partial unique index `20261223120000_loyalty_slot_unique_index`)**: (1) Pra-cek duplikat slot aktif WAJIB 0 baris sebelum apply: `SELECT tenant_id, customer_id, cycle_number, treatment_number, COUNT(*) AS dup_count FROM loyalty_redemptions WHERE status IN ('PENDING','CONFIRMED') AND reservation_id IS NOT NULL GROUP BY tenant_id, customer_id, cycle_number, treatment_number HAVING COUNT(*) > 1;` (juga ada di komentar file migrasi). (2) Jalankan `npx tsx scripts/normalize-loyalty-claim-keys.ts` (dry-run) untuk mendeteksi duplikat; jika ada, resolve manual (append-only void salah satu) sebelum apply. (3) Pasca-apply di live: jalankan `npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script` harus empty / tidak ada drift tak terduga (documented). **JANGAN jalankan migrasi ke live tanpa persetujuan eksplisit.**

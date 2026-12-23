@@ -9,6 +9,11 @@ import { tenantScopedRow } from '../utils/tenant-scope';
 import { activeReservationWhere, isActiveReservation } from '../domain/reservation-status';
 import { buildLiveChatLocationOverrides } from './live-chat.serializer';
 import { logBestEffortError } from '../utils/safe-catch';
+import {
+  tokenizeCustomerSearch,
+  buildCustomerSearchWhereForConversation,
+  resolvePreferenceMatchedIds,
+} from '../domain/customer-search';
 
 const memoryConversations = new Map<string, any>();
 
@@ -366,27 +371,13 @@ export class ConversationService {
 
       if (search && search.trim()) {
         const query = search.trim();
-        const digitsOnly = query.replace(/\D/g, '');
-        let normalizedPhone = digitsOnly;
-        if (normalizedPhone.startsWith('0')) normalizedPhone = '62' + normalizedPhone.slice(1);
-        else if (normalizedPhone.startsWith('8')) normalizedPhone = '62' + normalizedPhone;
-
-        const phoneConditions: any[] = [{ phone: { contains: query } }];
-        if (digitsOnly && digitsOnly.length >= 3) {
-          phoneConditions.push({ phone: { contains: digitsOnly } });
+        const tokens = tokenizeCustomerSearch(query);
+        if (tokens.length > 0) {
+          const prefIds = await resolvePreferenceMatchedIds(prisma as any, tenantId, tokens).catch(() => new Map<string, string[]>());
+          for (const clause of buildCustomerSearchWhereForConversation(query, prefIds)) {
+            andClauses.push(clause);
+          }
         }
-        if (normalizedPhone && normalizedPhone.length >= 4 && normalizedPhone !== digitsOnly) {
-          phoneConditions.push({ phone: { contains: normalizedPhone } });
-        }
-
-        andClauses.push({
-          OR: [
-            { customer: { name: { contains: query, mode: 'insensitive' } } },
-            ...phoneConditions.map((p) => ({ customer: p })),
-            { customer: { children: { some: { name: { contains: query, mode: 'insensitive' } } } } },
-            { messages: { some: { content: { contains: query, mode: 'insensitive' } } } },
-          ],
-        });
       }
 
       // 4. Filter unread: inbound belum dibaca ATAU ditandai belum dibaca manual.

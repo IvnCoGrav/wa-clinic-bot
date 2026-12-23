@@ -823,6 +823,54 @@ export class ToolExecutionPipeline {
           logBestEffortError('tool_pipeline.customer_updateCustomerZipcodeIfEmpty', _scErr2);
         }
       }
+      // Fase 6C.3: persist koordinat presisi dari pesan customer turn ini (URL Maps/
+      // geo/pin teks) ke profil customer via seam kanonis. Hanya bila bukti pin
+      // benar-benar berasal dari teks masuk turn ini (anti riwayat/halusinasi LLM).
+      const pinEv = (toolResult as any).__internalPinEvidence;
+      if (pinEv && customerId) {
+        try {
+          const { evidenceMatchesIncoming } = await import('../../../domain/location-evidence');
+          // Kontrak internal calculate_delivery memakai kosakata provenance
+          // (url_coords/geo_coords/pin_text + rawEvidence); seam domain memakai
+          // kosakata bukti (maps_url/geo_uri/pin_coords + raw). Petakan di sini.
+          const evidenceKind =
+            pinEv.kind === 'pin_text' ? 'pin_coords' : pinEv.kind === 'geo_coords' ? 'geo_uri' : 'maps_url';
+          if (
+            evidenceMatchesIncoming(
+              { kind: evidenceKind, lat: pinEv.lat, lng: pinEv.lng, raw: pinEv.rawEvidence },
+              cleanIncomingText || ''
+            )
+          ) {
+            const { locationIngestService } = await import('../../../services/location-ingest.service');
+            await locationIngestService.persistResolvedPin({
+              customerId,
+              tenantId,
+              lat: pinEv.lat,
+              lng: pinEv.lng,
+              kind: pinEv.kind,
+              isLive: pinEv.isLive === true,
+              rawAddress: toolResult.formattedAddress,
+              precomputed: {
+                kelurahan: toolResult.kelurahan,
+                kecamatan: toolResult.kecamatan,
+                kota: toolResult.kota,
+                zipcode: toolResult.__internalZipcode,
+                distanceKm: (toolResult as any).__internalDistanceKm ?? toolResult.distanceKm,
+                ongkir: (toolResult as any).__internalOngkirPromo ?? toolResult.ongkirPromo
+                  ?? (toolResult as any).__internalOngkirNormal ?? toolResult.ongkirNormal,
+                isOutOfCoverage: toolResult.isOutOfCoverage,
+                isEstimatedCentroid: toolResult.isEstimatedCentroid === true,
+              },
+              markShareSent: pinEv.kind === 'url_coords' || pinEv.kind === 'geo_coords',
+              source: 'chat_v3',
+            });
+          } else {
+            console.log(JSON.stringify({ event: 'V3_PIN_PERSIST_SKIPPED_NOT_IN_TURN', conversationId, customerId, timestamp: new Date().toISOString() }));
+          }
+        } catch (e) {
+          console.warn(JSON.stringify({ event: 'V3_PIN_PERSIST_FAILED', conversationId, customerId, error: (e as any)?.message || String(e), timestamp: new Date().toISOString() }));
+        }
+      }
       // Buku alamat (Fase 3): pilihan rumah tersimpan DIKUNCI ke sesi agar
       // save_reservation pada giliran berikutnya tahu titik kunjungan mana
       // yang disepakati. Lokasi baru (bukan pilihan tersimpan) → kunci dibuka.

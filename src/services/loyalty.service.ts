@@ -1,10 +1,11 @@
-import { prisma } from '../db/client';
+﻿import { prisma } from '../db/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { getBrandIdentityAsync } from '../config/brand';
 import { getLoyaltySettings, type LoyaltySettings } from '../config/tenant-settings.config';
 import {
   calculateLoyaltyDiscountAmount,
   computeLoyaltyState,
+  decideLoyaltyApplication,
   normalizeLoyaltyPhone,
   type LoyaltyState,
 } from '../domain/loyalty-calculator';
@@ -30,6 +31,7 @@ export interface AdminLoyaltySummary {
   history: LoyaltyHistoryItem[];
   notes: string | null;
   trackingPath: string;
+  referenceDateBasis?: 'upcoming_booking' | 'explicit_booking_date' | 'current_month';
 }
 
 export interface PublicLoyaltyPayload {
@@ -56,6 +58,7 @@ export interface PublicLoyaltyPayload {
     loyaltyDiscountPct: number | null;
     loyaltyRedemptionType: string | null;
   }>;
+  referenceDateBasis?: 'upcoming_booking' | 'explicit_booking_date' | 'current_month';
 }
 
 export type PublicLoyaltyResult =
@@ -68,13 +71,48 @@ export interface OfflineSlotInput {
   redemptionType?: 'milestone' | 'birthday';
 }
 
-function buildActiveClaimKey(
-  tenantId: string,
-  customerId: string,
-  cycleNumber: number,
-  discountPct: number
-): string {
-  return `${tenantId}:${customerId}:${cycleNumber}:${discountPct}`;
+/** [AG] Fase 2: input baseline tidak valid -> HTTP 400 (validasi terhadap config tenant). */
+export class LoyaltyInputError extends Error {
+  public readonly statusCode = 400;
+  public readonly code = 'LOYALTY_INPUT_INVALID';
+  constructor(message: string) {
+    super(message);
+    this.name = 'LoyaltyInputError';
+  }
+}
+
+export interface ApplyAutoLoyaltyParams {
+  tenantId: string;
+  reservationId: string;
+  manualDiscountAmount?: number | null;
+  existingDiscountAmountBeforeUpdate?: number | null; // nilai SEBELUM mutasi route/core (evaluasi legacy)
+  recomputePending?: boolean;
+  trigger?: string;
+}
+
+export interface ApplyAutoLoyaltyResult {
+  applied: boolean;
+  reason: string;
+  discountPct?: number;
+  discountAmount?: number;
+  redemptionType?: 'milestone' | 'birthday' | null;
+  reservation?: any;
+}
+
+/** [AG] Fase 2: basis manual max(manual,loyalty): param -> pre_loyalty -> legacy(0) -> discount_amount. */
+function computeManualBaseAmount(reservation: any, manualDiscountAmount?: number | null): number {
+  if (manualDiscountAmount !== undefined) { const n = Number(manualDiscountAmount); return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0; }
+  if (reservation?.pre_loyalty_discount_amount != null) { const n = Number(reservation.pre_loyalty_discount_amount); return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0; }
+  if (reservation?.loyalty_discount_pct != null) return 0;
+  const d = Number(reservation?.discount_amount ?? 0);
+  return Number.isFinite(d) ? Math.max(0, Math.round(d)) : 0;
+}
+
+function purchaseValueOf(reservation: any): number { const n = Number(reservation?.purchase_value ?? 0); return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0; }
+
+function buildActiveClaimKey(tenantId: string, customerId: string, cycleNumber: number, treatmentNumber: number): string {
+  // [AG][S-1] Kunci per slot treatment (bukan per pct) agar satu slot hanya punya 1 klaim aktif.
+  return `${tenantId}:${customerId}:${cycleNumber}:${treatmentNumber}`;
 }
 
 function extractFirstNameGreeting(name: string | null | undefined): string {
@@ -107,12 +145,24 @@ class LoyaltyService {
     return `/loyalty/${encodeURIComponent(normalized)}`;
   }
 
+  /** [AG][S-5] Acuan bulan tampilan: booking mendatang terdekat, else null (= now). */
+  private async resolveUpcomingBookingReferenceDate(tenantId: string, customerId: string): Promise<Date | null> {
+    try {
+      const row = await prisma.reservation.findFirst({
+        where: { tenant_id: tenantId, customer_id: customerId, status: { in: ['pending', 'confirmed', 'en_route', 'hold'] }, booking_date: { gte: new Date() } },
+        select: { booking_date: true }, orderBy: [{ booking_date: 'asc' }, { created_at: 'asc' }],
+      });
+      return (row as any)?.booking_date ?? null;
+    } catch { return null; }
+  }
+
   /**
    * [AG] Ambil ringkasan loyalty lengkap untuk Admin Dashboard & AI Tool.
    */
   public async getCustomerLoyaltySummary(
     tenantId: string,
-    customerId: string
+    customerId: string,
+    opts?: { referenceDate?: Date | null }
   ): Promise<AdminLoyaltySummary | null> {
     const config = await getLoyaltySettings(tenantId);
     const customer = await prisma.customer.findFirst({
@@ -147,6 +197,7 @@ class LoyaltyService {
         tenant_id: tenantId,
         customer_id: customerId,
         status: 'completed',
+        counts_for_loyalty: true,
       },
       select: {
         id: true,
@@ -160,6 +211,19 @@ class LoyaltyService {
       orderBy: [{ booking_date: 'desc' }, { created_at: 'desc' }],
     });
 
+    // [AG][S-5/Fase 6] Acuan bulan tampilan:
+    // - referenceDate eksplisit dari form -> 'explicit_booking_date'
+    // - auto upcoming booking terdekat -> 'upcoming_booking'
+    // - fallback -> 'current_month'
+    let upcomingRef: Date | null | undefined;
+    let referenceDateBasis: 'upcoming_booking' | 'explicit_booking_date' | 'current_month';
+    if (opts?.referenceDate !== undefined) {
+      upcomingRef = opts.referenceDate;
+      referenceDateBasis = upcomingRef ? 'explicit_booking_date' : 'current_month';
+    } else {
+      upcomingRef = await this.resolveUpcomingBookingReferenceDate(tenantId, customerId);
+      referenceDateBasis = upcomingRef ? 'upcoming_booking' : 'current_month';
+    }
     const state = computeLoyaltyState({
       completedCount: completedReservations.length,
       offset: customer.loyalty_offset ?? 0,
@@ -175,6 +239,7 @@ class LoyaltyService {
         name: c.name,
         birthDate: c.birth_date ?? null,
       })),
+      referenceDate: upcomingRef,
       config,
     });
 
@@ -203,6 +268,7 @@ class LoyaltyService {
       history,
       notes: customer.loyalty_notes ?? null,
       trackingPath: this.buildTrackingPath(customer.phone),
+      referenceDateBasis,
     };
   }
 
@@ -281,11 +347,21 @@ class LoyaltyService {
         };
       }
 
+      const completedCount = await prisma.reservation.count({
+        where: {
+          tenant_id: tenantId,
+          customer_id: customer.id,
+          status: 'completed',
+          counts_for_loyalty: true,
+        },
+      });
+
       const completedReservations = await prisma.reservation.findMany({
         where: {
           tenant_id: tenantId,
           customer_id: customer.id,
           status: 'completed',
+          counts_for_loyalty: true,
         },
         select: {
           booking_date: true,
@@ -306,6 +382,7 @@ class LoyaltyService {
           tenant_id: tenantId,
           customer_id: customer.id,
           status: { in: ['confirmed', 'en_route', 'pending', 'hold'] },
+          booking_date: { gte: new Date() },
         },
         select: {
           booking_date: true,
@@ -318,8 +395,12 @@ class LoyaltyService {
         orderBy: [{ booking_date: 'asc' }, { created_at: 'asc' }],
       }).catch(() => null);
 
+      // [AG][S-5] Acuan bulan tampilan publik: booking mendatang terdekat bila ada, else bulan saat ini.
+      const referenceDate = upcomingRow?.booking_date ?? null;
+      const referenceDateBasis: 'upcoming_booking' | 'current_month' = referenceDate ? 'upcoming_booking' : 'current_month';
+
       const state = computeLoyaltyState({
-        completedCount: completedReservations.length,
+        completedCount,
         offset: customer.loyalty_offset ?? 0,
         redemptions: (customer.loyalty_redemptions ?? []).map((r) => ({
           cycleNumber: r.cycle_number,
@@ -333,6 +414,7 @@ class LoyaltyService {
           name: c.name,
           birthDate: c.birth_date ?? null,
         })),
+        referenceDate,
         config,
       });
 
@@ -453,6 +535,7 @@ class LoyaltyService {
               loyaltyRedemptionType: r.loyalty_redemption_type ?? null,
             };
           }),
+          referenceDateBasis,
         },
       };
     } catch (err: any) {
@@ -467,19 +550,31 @@ class LoyaltyService {
     }
   }
 
-  /**
-   * [AG] Klaim slot diskon loyalty secara atomik untuk reservasi (anti-over-redemption).
-   * Menggunakan `active_claim_key` unik agar 2 booking paralel tidak bisa mengklaim slot yang sama.
-   */
-  public async claimLoyaltyForReservation(params: {
-    tenantId: string;
-    customerId: string;
-    reservationId: string;
-    treatmentSubtotalRp: number;
-    requestedPct?: number | null;
-    requestedType?: 'milestone' | 'birthday' | string | null;
-    status?: 'PENDING' | 'CONFIRMED';
-  }): Promise<{
+  /** [AG] Fase 2: catat milestone terlewat sebagai LAPSED idempoten (kunci lapse:{tenant}:{customer}:{cycle}:{treatment}). */
+  public async recordLapsedMilestones(tx: any, tenantId: string, customerId: string, state: LoyaltyState, config?: LoyaltySettings): Promise<void> {
+    const cfg = config ?? (await getLoyaltySettings(tenantId));
+    for (const m of state.lapsedMilestones ?? []) {
+      const activeKey = `lapse:${tenantId}:${customerId}:${state.currentCycle}:${m.treatmentNumber}`;
+      if (await tx.loyaltyRedemption.findFirst({ where: { active_claim_key: activeKey } })) continue;
+      await tx.loyaltyRedemption.create({ data: { tenant_id: tenantId, customer_id: customerId, reservation_id: null, cycle_number: state.currentCycle, treatment_number: m.treatmentNumber, discount_pct: m.discountPct, discount_amount: 0, redemption_type: 'milestone', source: 'milestone_lapse', status: 'LAPSED', active_claim_key: activeKey, policy_version: cfg.policyVersion ?? 1, child_id: null } });
+    }
+  }
+
+  /** [AG] Fase 2: inti klaim dalam tx pemanggil (jalur legacy); referenceDate wajib dari booking_date pemanggil. */
+  public async claimInTx(
+    tx: any,
+    params: {
+      tenantId: string;
+      customerId: string;
+      reservationId: string;
+      treatmentSubtotalRp: number;
+      requestedPct?: number | null;
+      requestedType?: 'milestone' | 'birthday' | string | null;
+      status?: 'PENDING' | 'CONFIRMED';
+      referenceDate?: Date | null;
+      config?: LoyaltySettings;
+    }
+  ): Promise<{
     ok: boolean;
     discountPct: number;
     discountAmount: number;
@@ -487,7 +582,7 @@ class LoyaltyService {
     error?: string;
   }> {
     const { tenantId, customerId, reservationId, treatmentSubtotalRp } = params;
-    const config = await getLoyaltySettings(tenantId);
+    const config = params.config ?? (await getLoyaltySettings(tenantId));
     if (!config.enabled) {
       return {
         ok: false,
@@ -497,9 +592,7 @@ class LoyaltyService {
         error: 'Program loyalty tidak aktif untuk tenant ini.',
       };
     }
-
-    try {
-      return await prisma.$transaction(async (tx) => {
+    {
         // Idempotensi: jika reservasi ini sudah punya klaim aktif, kembalikan saja
         const existingClaim = await tx.loyaltyRedemption.findFirst({
           where: {
@@ -521,7 +614,7 @@ class LoyaltyService {
           where: { id: customerId, tenant_id: tenantId, deleted_at: null },
           select: {
             loyalty_offset: true,
-            children: { select: { id: true, name: true, birth_date: true } },
+            children: { select: { id: true, name: true, birth_date: true, birth_date_source: true } },
             loyalty_redemptions: {
               where: { tenant_id: tenantId, status: { in: ['PENDING', 'CONFIRMED'] } },
               select: {
@@ -549,6 +642,7 @@ class LoyaltyService {
             tenant_id: tenantId,
             customer_id: customerId,
             status: 'completed',
+            counts_for_loyalty: true,
             id: { not: reservationId },
           },
         });
@@ -556,20 +650,24 @@ class LoyaltyService {
         const state = computeLoyaltyState({
           completedCount,
           offset: customer.loyalty_offset ?? 0,
-          redemptions: customer.loyalty_redemptions.map((r) => ({
+          redemptions: customer.loyalty_redemptions.map((r: any) => ({
             cycleNumber: r.cycle_number,
             treatmentNumber: r.treatment_number,
             discountPct: r.discount_pct,
             redemptionType: r.redemption_type,
             status: r.status,
           })),
-          children: customer.children.map((c) => ({
+          children: customer.children.map((c: any) => ({
             id: c.id,
             name: c.name,
             birthDate: c.birth_date ?? null,
           })),
+          referenceDate: params.referenceDate,
           config,
         });
+
+        // [AG] Fase 2: milestone terlewat dicatat LAPSED (idempoten) tanpa kredit retroaktif.
+        await this.recordLapsedMilestones(tx, tenantId, customerId, state, config);
 
         if (!state.nextDiscount) {
           return {
@@ -602,7 +700,7 @@ class LoyaltyService {
           tenantId,
           customerId,
           state.currentCycle,
-          discountPct
+          state.nextTreatmentNumber
         );
 
         await tx.loyaltyRedemption.create({
@@ -629,16 +727,494 @@ class LoyaltyService {
           discountAmount,
           redemptionType,
         };
+    }
+  }
+
+  /** [AG] Klaim atomik legacy via active_claim_key unik; jalur booking otomatis memakai applyAutoLoyaltyForReservation. */
+  public async claimLoyaltyForReservation(params: { tenantId: string; customerId: string; reservationId: string; treatmentSubtotalRp: number; requestedPct?: number | null; requestedType?: 'milestone' | 'birthday' | string | null; status?: 'PENDING' | 'CONFIRMED'; referenceDate?: Date | null; }): Promise<{ ok: boolean; discountPct: number; discountAmount: number; redemptionType: 'milestone' | 'birthday'; error?: string; }> {
+    const config = await getLoyaltySettings(params.tenantId);
+    if (!config.enabled) return { ok: false, discountPct: 0, discountAmount: 0, redemptionType: 'milestone', error: 'Program loyalty tidak aktif untuk tenant ini.' };
+    try {
+      return await prisma.$transaction(async (tx) => this.claimInTx(tx, { ...params, config }));
+    } catch (err: any) {
+      if (err?.code === 'P2002') return { ok: false, discountPct: 0, discountAmount: 0, redemptionType: 'milestone', error: 'Voucher loyalty untuk siklus ini sudah diklaim oleh reservasi lain.' };
+      throw err;
+    }
+  }
+
+  /** [AG] Fase 2: loyalty OTOMATIS per reservasi, max(manual,loyalty) tanpa dobel; P2002 di luar tx tidak menggagalkan booking. */
+  public async applyAutoLoyaltyForReservation(
+    params: ApplyAutoLoyaltyParams
+  ): Promise<ApplyAutoLoyaltyResult> {
+    const { tenantId, reservationId } = params;
+    const recomputePending = params.recomputePending === true;
+    const config = await getLoyaltySettings(tenantId);
+    if (!config.enabled) {
+      return { applied: false, reason: 'disabled' };
+    }
+
+    const reservationSelect = {
+      id: true,
+      tenant_id: true,
+      customer_id: true,
+      status: true,
+      booking_date: true,
+      purchase_value: true,
+      discount_amount: true,
+      loyalty_discount_pct: true,
+      loyalty_redemption_type: true,
+      pre_loyalty_discount_amount: true,
+      counts_for_loyalty: true,
+    } as const;
+
+    const reservation = await prisma.reservation.findFirst({
+      where: { id: reservationId, tenant_id: tenantId },
+      select: reservationSelect,
+    });
+    if (!reservation) {
+      return { applied: false, reason: 'reservation_missing' };
+    }
+    if (reservation.status === 'cancelled' || reservation.status === 'rejected') {
+      return { applied: false, reason: 'terminal' };
+    }
+
+    const customerId = reservation.customer_id;
+    const manualBase = computeManualBaseAmount(reservation, params.manualDiscountAmount);
+    const purchaseValue = purchaseValueOf(reservation);
+    const manualCapped = manualBase > 0 ? Math.min(manualBase, purchaseValue) : null;
+
+    let voidedClaimId: string | null = null;
+
+    // Klaim aktif untuk reservasi ini: idempotensi / recompute deterministik.
+    const activeClaim = await (prisma as any).loyaltyRedemption.findFirst({
+      where: {
+        tenant_id: tenantId,
+        reservation_id: reservationId,
+        status: { in: ['PENDING', 'CONFIRMED'] },
+      },
+    });
+
+    if (activeClaim) {
+      const claimType: 'milestone' | 'birthday' =
+        activeClaim.redemption_type === 'birthday' ? 'birthday' : 'milestone';
+      if (activeClaim.status === 'CONFIRMED') {
+        // [AG][S-4b] Nominal CONFIRMED dikunci (uang sudah dikonfirmasi). Recompute hanya untuk PENDING.
+        return {
+          applied: true,
+          reason: 'idempotent',
+          discountPct: activeClaim.discount_pct,
+          discountAmount: activeClaim.discount_amount,
+          redemptionType: claimType,
+        };
+      }
+      // PENDING
+      const isCompleted = reservation.status === 'completed';
+      if (!recomputePending) {
+        if (isCompleted) {
+          await (prisma as any).loyaltyRedemption.updateMany({
+            where: { tenant_id: tenantId, reservation_id: reservationId, status: 'PENDING' },
+            data: { status: 'CONFIRMED' },
+          });
+        }
+        return {
+          applied: true,
+          reason: 'idempotent',
+          discountPct: activeClaim.discount_pct,
+          discountAmount: activeClaim.discount_amount,
+          redemptionType: claimType,
+        };
+      }
+
+      // [AG][S-4a] PENDING + recomputePending (termasuk completed pada request yang sama
+      // dengan perubahan purchase_value): hitung ulang nominal/pct dulu, baru confirm.
+      const prelimCustomer = await prisma.customer.findFirst({
+        where: { id: customerId, tenant_id: tenantId, deleted_at: null },
+        select: {
+          loyalty_offset: true,
+          children: { select: { id: true, name: true, birth_date: true, birth_date_source: true } },
+          loyalty_redemptions: {
+            where: { tenant_id: tenantId, status: { in: ['PENDING', 'CONFIRMED'] } },
+            select: {
+              id: true,
+              reservation_id: true,
+              cycle_number: true,
+              treatment_number: true,
+              discount_pct: true,
+              redemption_type: true,
+              status: true,
+            },
+          },
+        },
+      });
+      if (prelimCustomer) {
+        const prelimCount = await prisma.reservation.count({
+          where: {
+            tenant_id: tenantId,
+            customer_id: customerId,
+            status: 'completed',
+            counts_for_loyalty: true,
+            id: { not: reservationId },
+          },
+        });
+        const prelimState = computeLoyaltyState({
+          completedCount: prelimCount,
+          offset: prelimCustomer.loyalty_offset ?? 0,
+          redemptions: (prelimCustomer.loyalty_redemptions ?? [])
+            .filter((r: any) => String(r.id ?? '') !== String(activeClaim.id ?? '') && r.reservation_id !== reservationId)
+            .map((r: any) => ({
+              cycleNumber: r.cycle_number,
+              treatmentNumber: r.treatment_number,
+              discountPct: r.discount_pct,
+              redemptionType: r.redemption_type,
+              status: r.status,
+            })),
+          children: (prelimCustomer.children ?? []).map((c: any) => ({
+            id: c.id,
+            name: c.name,
+            birthDate: c.birth_date ?? null,
+          })),
+          referenceDate: reservation.booking_date ?? null,
+          config,
+        });
+        const prelimDecision = decideLoyaltyApplication({
+          nextDiscount: prelimState.nextDiscount,
+          treatmentSubtotalRp: purchaseValue,
+          manualDiscountAmount: manualBase,
+          config,
+        });
+        if (
+          prelimDecision.apply &&
+          prelimDecision.discountPct === activeClaim.discount_pct &&
+          prelimDecision.redemptionType === claimType
+        ) {
+          // Sama persis: update nominal saja (voucher tidak di-void / dibuat ulang).
+          // Bila reservasi sudah completed pada request ini, konfirmasi nominal baru.
+          try {
+            const updatedReservation = await prisma.$transaction(async (tx: any) => {
+              await this.recordLapsedMilestones(tx, tenantId, customerId, prelimState, config);
+              await tx.loyaltyRedemption.update({
+                where: { id: activeClaim.id },
+                data: {
+                  discount_amount: prelimDecision.discountAmount,
+                  ...(isCompleted ? { status: 'CONFIRMED' } : {}),
+                },
+              });
+              return tx.reservation.update({
+                where: { id: reservationId },
+                data: {
+                  discount_amount: prelimDecision.discountAmount,
+                  loyalty_discount_pct: prelimDecision.discountPct,
+                  loyalty_redemption_type: prelimDecision.redemptionType,
+                  pre_loyalty_discount_amount: manualCapped,
+                },
+              });
+            });
+            return {
+              applied: true,
+              reason: 'applied',
+              discountPct: prelimDecision.discountPct,
+              discountAmount: prelimDecision.discountAmount,
+              redemptionType: prelimDecision.redemptionType,
+              reservation: updatedReservation,
+            };
+          } catch (err: any) {
+            if (err?.code === 'P2002') return { applied: false, reason: 'conflict' };
+            throw err;
+          }
+        }
+
+        // Berbeda / tidak diterapkan: VOID klaim lama (append-only, ter-commit)
+        // lalu reservasi dikembalikan ke basis manual sebelum hitung ulang utama.
+        voidedClaimId = String(activeClaim.id);
+        await prisma.$transaction(async (tx: any) => {
+          await tx.loyaltyRedemption.update({
+            where: { id: activeClaim.id },
+            data: {
+              status: 'VOIDED',
+              active_claim_key: null,
+              voided_at: new Date(),
+              void_reason: 'auto_reconcile',
+            },
+          });
+          await tx.reservation.update({
+            where: { id: reservationId },
+            data: {
+              discount_amount: manualCapped,
+              loyalty_discount_pct: null,
+              loyalty_redemption_type: null,
+              pre_loyalty_discount_amount: null,
+            },
+          });
+        });
+      }
+    } else {
+      // [AG][Fase 6][K-1/K-2] Legacy = pct ada DAN tidak ada ledger sama sekali (VOIDED/LAPSED pun dihitung).
+      if (reservation?.loyalty_discount_pct != null) {
+        const anyLedger = await (prisma as any).loyaltyRedemption.findFirst({ where: { tenant_id: tenantId, reservation_id: reservationId }, select: { id: true } });
+        if (!anyLedger) {
+          if (params.manualDiscountAmount !== undefined) {
+            const incomingManual = Math.max(0, Math.round(Number(params.manualDiscountAmount) || 0));
+            if (incomingManual !== Math.max(0, Math.round(Number((params.existingDiscountAmountBeforeUpdate !== undefined ? params.existingDiscountAmountBeforeUpdate : reservation?.discount_amount) ?? 0) || 0))) {
+              const cappedManual = manualBase > 0 ? Math.min(manualBase, purchaseValue) : null;
+              const updatedReservation = await prisma.reservation.update({ where: { id: reservationId }, data: { discount_amount: cappedManual, loyalty_discount_pct: null, loyalty_redemption_type: null, pre_loyalty_discount_amount: null } });
+              return { applied: false, reason: 'legacy_manual_override', discountAmount: cappedManual ?? 0, redemptionType: null, reservation: updatedReservation } as ApplyAutoLoyaltyResult;
+            }
+          }
+          return { applied: false, reason: 'legacy_preserved', discountPct: Number(reservation.loyalty_discount_pct), discountAmount: Number(reservation.discount_amount ?? 0), redemptionType: (reservation.loyalty_redemption_type as any) ?? null } as ApplyAutoLoyaltyResult;
+        }
+      }
+    }
+
+    // Transaksi utama: hitung ulang dari DB terkini, catat LAPSED, putuskan, terapkan.
+    try {
+      return await prisma.$transaction(async (tx: any) => {
+        const resTx = await tx.reservation.findFirst({
+          where: { id: reservationId, tenant_id: tenantId },
+          select: reservationSelect,
+        });
+        if (!resTx) return { applied: false, reason: 'reservation_missing' } as ApplyAutoLoyaltyResult;
+        if (resTx.status === 'cancelled' || resTx.status === 'rejected') {
+          return { applied: false, reason: 'terminal' } as ApplyAutoLoyaltyResult;
+        }
+        const txCustomerId = resTx.customer_id || customerId;
+        const txPurchase = purchaseValueOf(resTx);
+        const txManualCapped = manualBase > 0 ? Math.min(manualBase, txPurchase) : null;
+
+        const completedCount = await tx.reservation.count({
+          where: {
+            tenant_id: tenantId,
+            customer_id: txCustomerId,
+            status: 'completed',
+            counts_for_loyalty: true,
+            id: { not: reservationId },
+          },
+        });
+
+        const customer = await tx.customer.findFirst({
+          where: { id: txCustomerId, tenant_id: tenantId, deleted_at: null },
+          select: {
+            loyalty_offset: true,
+            children: { select: { id: true, name: true, birth_date: true, birth_date_source: true } },
+            loyalty_redemptions: {
+              where: { tenant_id: tenantId, status: { in: ['PENDING', 'CONFIRMED'] } },
+              select: {
+                id: true,
+                reservation_id: true,
+                cycle_number: true,
+                treatment_number: true,
+                discount_pct: true,
+                redemption_type: true,
+                status: true,
+              },
+            },
+          },
+        });
+        if (!customer) {
+          return { applied: false, reason: 'customer_missing' } as ApplyAutoLoyaltyResult;
+        }
+
+        const state = computeLoyaltyState({
+          completedCount,
+          offset: customer.loyalty_offset ?? 0,
+          redemptions: (customer.loyalty_redemptions ?? []).map((r: any) => ({
+            cycleNumber: r.cycle_number,
+            treatmentNumber: r.treatment_number,
+            discountPct: r.discount_pct,
+            redemptionType: r.redemption_type,
+            status: r.status,
+          })),
+          children: (customer.children ?? []).map((c: any) => ({
+            id: c.id,
+            name: c.name,
+            birthDate: c.birth_date ?? null,
+          })),
+          referenceDate: resTx.booking_date ?? null,
+          config,
+        });
+
+        await this.recordLapsedMilestones(tx, tenantId, txCustomerId, state, config);
+
+        const decision = decideLoyaltyApplication({
+          nextDiscount: state.nextDiscount,
+          treatmentSubtotalRp: txPurchase,
+          manualDiscountAmount: manualBase,
+          config,
+        });
+
+        if (!decision.apply) {
+          const updatedReservation = await tx.reservation.update({
+            where: { id: reservationId },
+            data: {
+              discount_amount: txManualCapped,
+              loyalty_discount_pct: null,
+              loyalty_redemption_type: null,
+              pre_loyalty_discount_amount: null,
+            },
+          });
+          return {
+            applied: false,
+            reason: decision.reason,
+            discountPct: decision.discountPct,
+            discountAmount: 0,
+            redemptionType: decision.redemptionType,
+            reservation: updatedReservation,
+          } as ApplyAutoLoyaltyResult;
+        }
+
+        await tx.loyaltyRedemption.create({
+          data: {
+            tenant_id: tenantId,
+            customer_id: txCustomerId,
+            reservation_id: reservationId,
+            cycle_number: state.currentCycle,
+            treatment_number: state.nextTreatmentNumber,
+            discount_pct: decision.discountPct,
+            discount_amount: decision.discountAmount,
+            redemption_type: decision.redemptionType,
+            source: 'reservation',
+            status: resTx.status === 'completed' ? 'CONFIRMED' : 'PENDING',
+            active_claim_key: buildActiveClaimKey(tenantId, txCustomerId, state.currentCycle, state.nextTreatmentNumber),
+            policy_version: config.policyVersion,
+            child_id: decision.redemptionType === 'birthday' ? (state.nextDiscount?.childId ?? null) : null,
+          },
+        });
+
+        const updatedReservation = await tx.reservation.update({
+          where: { id: reservationId },
+          data: {
+            discount_amount: decision.discountAmount,
+            loyalty_discount_pct: decision.discountPct,
+            loyalty_redemption_type: decision.redemptionType,
+            pre_loyalty_discount_amount: txManualCapped,
+          },
+        });
+
+        return {
+          applied: true,
+          reason: 'applied',
+          discountPct: decision.discountPct,
+          discountAmount: decision.discountAmount,
+          redemptionType: decision.redemptionType,
+          reservation: updatedReservation,
+        } as ApplyAutoLoyaltyResult;
       });
     } catch (err: any) {
       if (err?.code === 'P2002') {
-        return {
-          ok: false,
-          discountPct: 0,
-          discountAmount: 0,
-          redemptionType: 'milestone',
-          error: 'Voucher loyalty untuk siklus ini sudah diklaim oleh reservasi lain.',
-        };
+        // Booking tidak boleh gagal: bila klaim lama sudah di-void karena
+        // recompute, pastikan reservasi kembali ke basis manual + metadata null.
+        if (voidedClaimId) {
+          await prisma.reservation
+            .update({
+              where: { id: reservationId },
+              data: {
+                discount_amount: manualCapped,
+                loyalty_discount_pct: null,
+                loyalty_redemption_type: null,
+                pre_loyalty_discount_amount: null,
+              },
+            })
+            .catch(() => undefined);
+        }
+        return { applied: false, reason: 'conflict' };
+      }
+      throw err;
+    }
+  }
+
+  /** [AG] Fase 2: pulihkan klaim dari VOIDED `reservation_archived:{id}` customer sama; tanpa kandidat tidak mengarang klaim. */
+  public async restoreLoyaltyAfterArchive(params: {
+    tenantId: string;
+    reservationId: string;
+  }): Promise<{ ok: boolean; reason: string }> {
+    const { tenantId, reservationId } = params;
+    const reservation = await prisma.reservation.findFirst({
+      where: { id: reservationId, tenant_id: tenantId },
+      select: {
+        id: true,
+        customer_id: true,
+        status: true,
+        purchase_value: true,
+        discount_amount: true,
+        loyalty_discount_pct: true,
+        loyalty_redemption_type: true,
+        pre_loyalty_discount_amount: true,
+      },
+    });
+    if (!reservation) return { ok: false, reason: 'reservation_missing' };
+    const pct = Number(reservation.loyalty_discount_pct ?? 0);
+    if (!Number.isFinite(pct) || pct <= 0) return { ok: false, reason: 'no_metadata' };
+
+    const active = await (prisma as any).loyaltyRedemption.findFirst({
+      where: {
+        tenant_id: tenantId,
+        reservation_id: reservationId,
+        status: { in: ['PENDING', 'CONFIRMED'] },
+      },
+    });
+    if (active) return { ok: true, reason: 'already_active' };
+
+    const candidate = await (prisma as any).loyaltyRedemption.findFirst({
+      where: {
+        tenant_id: tenantId,
+        customer_id: reservation.customer_id,
+        status: 'VOIDED',
+        void_reason: `reservation_archived:${reservationId}`,
+      },
+      orderBy: { created_at: 'desc' },
+    });
+    if (!candidate) {
+      console.warn('[LOYALTY] restoreLoyaltyAfterArchive: tanpa kandidat voided, klaim tidak dibuat', {
+        tenantId,
+        reservationId,
+        customerId: reservation.customer_id,
+      });
+      return { ok: false, reason: 'no_candidate' };
+    }
+
+    try {
+      await (prisma as any).loyaltyRedemption.create({
+        data: {
+          tenant_id: tenantId,
+          customer_id: candidate.customer_id,
+          reservation_id: reservationId,
+          cycle_number: candidate.cycle_number,
+          treatment_number: candidate.treatment_number,
+          discount_pct: candidate.discount_pct,
+          discount_amount: candidate.discount_amount,
+          redemption_type: candidate.redemption_type,
+          source: candidate.source ?? 'reservation',
+          status: reservation.status === 'completed' ? 'CONFIRMED' : 'PENDING',
+          active_claim_key: buildActiveClaimKey(
+            tenantId,
+            candidate.customer_id,
+            candidate.cycle_number,
+            candidate.treatment_number
+          ),
+          policy_version: candidate.policy_version ?? 1,
+          child_id: candidate.child_id ?? null,
+        },
+      });
+      return { ok: true, reason: 'restored' };
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        const manualBase = computeManualBaseAmount(reservation, undefined);
+        const capped = manualBase > 0 ? Math.min(manualBase, purchaseValueOf(reservation)) : null;
+        await prisma.reservation
+          .update({
+            where: { id: reservationId },
+            data: {
+              discount_amount: capped,
+              loyalty_discount_pct: null,
+              loyalty_redemption_type: null,
+              pre_loyalty_discount_amount: null,
+            },
+          })
+          .catch(() => undefined);
+        console.warn('[LOYALTY] restoreLoyaltyAfterArchive: konflik klaim, metadata dibersihkan ke manual', {
+          tenantId,
+          reservationId,
+        });
+        return { ok: false, reason: 'conflict' };
       }
       throw err;
     }
@@ -663,7 +1239,8 @@ class LoyaltyService {
       });
 
       if (updated.count === 0) {
-        // Cek apakah reservasi punya metadata loyalty_discount_pct namun belum tercatat di ledger
+        // [AG] Fase 2 (keputusan owner): metadata lama tanpa ledger aktif dianggap
+        // sudah diklaim di masa lalu â€” JANGAN buat klaim baru senyap. Warn saja.
         const reservation = await prisma.reservation.findFirst({
           where: { id: reservationId, tenant_id: tenantId },
           select: {
@@ -675,17 +1252,22 @@ class LoyaltyService {
           },
         });
         if (reservation?.loyalty_discount_pct && reservation.loyalty_discount_pct > 0) {
-          await this.claimLoyaltyForReservation({
-            tenantId,
-            customerId: reservation.customer_id,
-            reservationId: reservation.id,
-            treatmentSubtotalRp: reservation.purchase_value ?? 0,
-            requestedPct: reservation.loyalty_discount_pct,
-            requestedType: reservation.loyalty_redemption_type,
-            status: 'CONFIRMED',
-          }).catch((err) => {
-            console.warn('[LOYALTY] confirm fallback claim skipped:', err?.message || err);
+          const activeLedger = await (prisma as any).loyaltyRedemption.findFirst({
+            where: {
+              tenant_id: tenantId,
+              reservation_id: reservationId,
+              status: { in: ['PENDING', 'CONFIRMED'] },
+            },
           });
+          if (!activeLedger) {
+            console.warn('[LOYALTY] confirm: metadata pct tanpa ledger aktif (diabaikan, tanpa klaim baru)', {
+              tenantId,
+              reservationId,
+              customerId: reservation.customer_id,
+              loyaltyDiscountPct: reservation.loyalty_discount_pct,
+              loyaltyRedemptionType: reservation.loyalty_redemption_type,
+            });
+          }
         }
       }
     } catch (err: any) {
@@ -695,21 +1277,25 @@ class LoyaltyService {
     }
   }
 
-  /**
-   * [AG] Void klaim loyalty secara append-only saat reservasi dibatalkan/dihapus.
-   * Melepas `active_claim_key = null` agar voucher kembali ke pool customer tanpa menghapus audit trail.
-   */
+  /** [AG][Fase 6] Ada ledger loyalty apa pun (VOIDED/LAPSED termasuk)? Fail-safe: anggap ada. */
+  public async hasAnyLoyaltyLedger(tenantId: string, reservationId: string): Promise<boolean> {
+    try { return Boolean(await (prisma as any).loyaltyRedemption.findFirst({ where: { tenant_id: tenantId, reservation_id: reservationId }, select: { id: true } })); }
+    catch (err: any) { if (!isDbOfflineError(err)) console.warn('[LOYALTY] hasAnyLoyaltyLedger fail-safe:', err?.message || err); return true; }
+  }
+
+  /** [AG] Void klaim loyalty append-only (active_claim_key=null) agar voucher kembali ke pool. */
   public async voidLoyaltyForReservation(
     tenantId: string,
     reservationId: string,
-    reason: string = 'reservation_cancelled'
+    reason: string = 'reservation_cancelled',
+    statuses: Array<'PENDING' | 'CONFIRMED'> = ['PENDING', 'CONFIRMED']
   ): Promise<void> {
     try {
       await prisma.loyaltyRedemption.updateMany({
         where: {
           tenant_id: tenantId,
           reservation_id: reservationId,
-          status: { in: ['PENDING', 'CONFIRMED'] },
+          status: { in: statuses },
         },
         data: {
           status: 'VOIDED',
@@ -725,9 +1311,7 @@ class LoyaltyService {
     }
   }
 
-  /**
-   * [AG] Sinkronisasi baseline kartu fisik offline (offset jumlah treatment + voucher yang sudah terpakai).
-   */
+  /** [AG] Sinkronisasi baseline kartu fisik offline (offset + voucher terpakai). */
   public async adjustCustomerLoyaltyBaseline(
     tenantId: string,
     customerId: string,
@@ -739,6 +1323,57 @@ class LoyaltyService {
   ): Promise<AdminLoyaltySummary | null> {
     const config = await getLoyaltySettings(tenantId);
     const safeOffset = Math.max(-1000, Math.min(1000, Math.round(params.offset)));
+    const cycleLength = Math.max(1, Math.round(config.cycleLength || 12));
+
+    // [AG] Fase 2: validasi slot terhadap CONFIG tenant. Milestone: treatmentNumber
+    // diturunkan dari config bila tak dikirim (dilarang default 4), wajib cocok bila dikirim.
+    // Birthday: treatmentNumber valid 1..cycleLength + pct == birthdayDiscountPct.
+    type NormalizedSlot = { discountPct: number; treatmentNumber: number; redemptionType: 'milestone' | 'birthday' };
+    const normalizedSlots: NormalizedSlot[] = [];
+    if (params.usedOfflineSlots !== undefined) {
+      if (!Array.isArray(params.usedOfflineSlots)) {
+        throw new LoyaltyInputError('usedOfflineSlots harus berupa array.');
+      }
+      for (const slot of params.usedOfflineSlots) {
+        const rawPct = Number(slot?.discountPct);
+        if (!Number.isFinite(rawPct)) {
+          throw new LoyaltyInputError('discountPct slot loyalty tidak valid.');
+        }
+        const pct = Math.round(rawPct);
+        const type: string = slot?.redemptionType ?? 'milestone';
+        if (type === 'birthday') {
+          if (pct !== Math.round(config.birthdayDiscountPct)) {
+            throw new LoyaltyInputError(
+              `Diskon ulang tahun harus ${config.birthdayDiscountPct}%.`
+            );
+          }
+          const tn = slot.treatmentNumber;
+          if (tn === undefined || tn === null || !Number.isInteger(Number(tn)) || Number(tn) < 1 || Number(tn) > cycleLength) {
+            throw new LoyaltyInputError(
+              `Slot ulang tahun wajib memiliki treatmentNumber valid (1..${cycleLength}).`
+            );
+          }
+          normalizedSlots.push({ discountPct: pct, treatmentNumber: Math.round(Number(tn)), redemptionType: 'birthday' });
+        } else if (type === 'milestone') {
+          const milestone = (config.milestones ?? []).find((m) => Math.round(m.discountPct) === pct);
+          if (!milestone) {
+            throw new LoyaltyInputError(`Persentase diskon ${pct}% tidak dikenal dalam konfigurasi milestone tenant.`);
+          }
+          if (
+            slot.treatmentNumber !== undefined &&
+            slot.treatmentNumber !== null &&
+            Math.round(Number(slot.treatmentNumber)) !== milestone.treatmentNumber
+          ) {
+            throw new LoyaltyInputError(
+              `treatmentNumber ${slot.treatmentNumber} tidak cocok dengan milestone ${pct}% (treatment ke-${milestone.treatmentNumber}).`
+            );
+          }
+          normalizedSlots.push({ discountPct: pct, treatmentNumber: milestone.treatmentNumber, redemptionType: 'milestone' });
+        } else {
+          throw new LoyaltyInputError(`redemptionType slot loyalty tidak dikenal: ${type}.`);
+        }
+      }
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.customer.updateMany({
@@ -749,20 +1384,84 @@ class LoyaltyService {
         },
       });
 
-      if (Array.isArray(params.usedOfflineSlots) && params.usedOfflineSlots.length > 0) {
+      // Sinkronisasi diff append-only hanya bila daftar slot dikirim eksplisit
+      // (undefined = pemanggil tidak menyampaikan informasi slot -> jangan void).
+      if (params.usedOfflineSlots !== undefined) {
         const completedCount = await tx.reservation.count({
-          where: { tenant_id: tenantId, customer_id: customerId, status: 'completed' },
+          where: { tenant_id: tenantId, customer_id: customerId, status: 'completed', counts_for_loyalty: true },
         });
         const pos = Math.max(0, completedCount + safeOffset);
-        const cycleLength = Math.max(1, config.cycleLength || 12);
         const cycleNumber = Math.floor(pos / cycleLength) + 1;
 
-        for (const slot of params.usedOfflineSlots) {
-          const pct = Math.round(slot.discountPct);
-          if (pct <= 0 || pct > 100) continue;
-          const activeKey = buildActiveClaimKey(tenantId, customerId, cycleNumber, pct);
+        const desiredByKey = new Map<string, NormalizedSlot>();
+        for (const slot of normalizedSlots) {
+          desiredByKey.set(buildActiveClaimKey(tenantId, customerId, cycleNumber, slot.treatmentNumber), slot);
+        }
+
+        const existingActiveOffline = await tx.loyaltyRedemption.findMany({
+          where: {
+            tenant_id: tenantId,
+            customer_id: customerId,
+            cycle_number: cycleNumber,
+            source: 'offline_card',
+            status: { in: ['PENDING', 'CONFIRMED'] },
+          },
+          select: { id: true, active_claim_key: true, discount_pct: true, treatment_number: true },
+        });
+
+        const existingKeys = new Set<string>();
+        for (const row of existingActiveOffline ?? []) {
+          // [AG][S-1] Cocokkan per slot treatment; fallback ke active_claim_key lama (format pct) agar migrasi key mulus.
+          const treatmentNo = Number(row.treatment_number);
+          const slotKey = Number.isFinite(treatmentNo) && treatmentNo > 0
+            ? buildActiveClaimKey(tenantId, customerId, cycleNumber, treatmentNo)
+            : (row.active_claim_key || buildActiveClaimKey(tenantId, customerId, cycleNumber, treatmentNo || 0));
+          existingKeys.add(slotKey);
+          // Juga tandai key lama (format pct) sebagai "dikenal" agar tidak double-create saat format key berubah.
+          if (row.active_claim_key) existingKeys.add(row.active_claim_key);
+          const keep = desiredByKey.has(slotKey) || (row.active_claim_key ? desiredByKey.has(row.active_claim_key) : false);
+          if (!keep) {
+            await tx.loyaltyRedemption.update({
+              where: { id: row.id },
+              data: {
+                status: 'VOIDED',
+                active_claim_key: null,
+                voided_at: new Date(),
+                void_reason: 'baseline_sync_removed',
+              },
+            });
+          } else if (row.active_claim_key && row.active_claim_key !== slotKey && desiredByKey.has(slotKey)) {
+            // [Fase 6][S-1] Migrasi eksplisit key lama (format pct) -> key slot baru.
+            // Konflik unique = bentrok nyata; lempar agar admin tahu (jangan massal/senyap).
+            try {
+              await tx.loyaltyRedemption.update({ where: { id: row.id }, data: { active_claim_key: slotKey } });
+              existingKeys.add(slotKey);
+            } catch (e: any) {
+              if (e?.code === 'P2002') {
+                throw new LoyaltyInputError(`Bentrok migrasi key loyalty (slot ${slotKey}) pada baris ${row.id}. Periksa duplikat manual.`);
+              }
+              throw e;
+            }
+          }
+        }
+
+        for (const [activeKey, slot] of desiredByKey.entries()) {
+          if (existingKeys.has(activeKey)) continue;
+          // Cek by key baru maupun by slot treatment_number (migrasi key lama pct->slot).
           const existing = await tx.loyaltyRedemption.findFirst({
-            where: { active_claim_key: activeKey },
+            where: {
+              OR: [
+                { active_claim_key: activeKey },
+                {
+                  tenant_id: tenantId,
+                  customer_id: customerId,
+                  cycle_number: cycleNumber,
+                  treatment_number: slot.treatmentNumber,
+                  source: 'offline_card',
+                  status: { in: ['PENDING', 'CONFIRMED'] },
+                },
+              ],
+            },
           });
           if (!existing) {
             await tx.loyaltyRedemption.create({
@@ -771,16 +1470,22 @@ class LoyaltyService {
                 customer_id: customerId,
                 reservation_id: null,
                 cycle_number: cycleNumber,
-                treatment_number: slot.treatmentNumber ?? 4,
-                discount_pct: pct,
+                treatment_number: slot.treatmentNumber,
+                discount_pct: slot.discountPct,
                 discount_amount: 0,
-                redemption_type: slot.redemptionType ?? 'milestone',
+                redemption_type: slot.redemptionType,
                 source: 'offline_card',
                 status: 'CONFIRMED',
                 active_claim_key: activeKey,
                 policy_version: config.policyVersion,
               },
             });
+          } else if (existing.active_claim_key !== activeKey && !existing.reservation_id) {
+            // Migrasi format key lama -> key per-slot (tanpa membuat duplikat).
+            await tx.loyaltyRedemption.update({
+              where: { id: existing.id },
+              data: { active_claim_key: activeKey },
+            }).catch(() => undefined);
           }
         }
       }
@@ -791,3 +1496,4 @@ class LoyaltyService {
 }
 
 export const loyaltyService = new LoyaltyService();
+

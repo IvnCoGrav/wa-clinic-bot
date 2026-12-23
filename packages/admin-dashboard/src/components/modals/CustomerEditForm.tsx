@@ -18,7 +18,7 @@ import {
   Plus,
   Trash2
 } from 'lucide-react';
-import { getCurrentDeviceLocation } from '../../utils/geoUtils';
+import { getCurrentDeviceLocation, formatCoord } from '../../utils/geoUtils';
 import { useMapsShortlinkResolver } from '../../hooks/useMapsShortlinkResolver';
 import { apiRequest } from '../../services/api';
 import { RefreshCw } from 'lucide-react';
@@ -29,6 +29,10 @@ export interface EditableChildItem {
   name: string;
   ageText: string;
   birthDate?: string | null;
+  // [ISU-1/D2] true hanya bila user benar-benar mengubah input tanggal lahir baris ini.
+  // Anak existing yang tidak disentuh tanggalnya mengirim payload TANPA key `birthDate`
+  // sehingga server mempertahankan `birth_date` lama (bukan mengosongkannya).
+  birthDateTouched?: boolean;
 }
 
 interface CustomerEditFormProps {
@@ -91,10 +95,15 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
         name: c.name || '',
         ageText: c.raw_age_text || c.ageText || '',
         birthDate: c.birth_date ? new Date(c.birth_date).toISOString().split('T')[0] : (c.birthDate || ''),
+        birthDateTouched: false,
       }));
     }
     return [];
   });
+
+  // [ISU-1/D2] Id anak existing yang dihapus user di form ini. Default [] = tidak ada hapus;
+  // hanya terisi saat user menekan tombol hapus pada baris ber-id dan mengonfirmasi.
+  const [removedChildIds, setRemovedChildIds] = useState<string[]>([]);
 
   // Smart Coordinate Assistant states
   const [mapsUrlInput, setMapsUrlInput] = useState('');
@@ -125,6 +134,10 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
       lng: customer.lng !== null && customer.lng !== undefined ? String(customer.lng) : '',
     });
 
+    // [ISU-1/D2] Buka edit untuk customer lain / muat ulang: reset permintaan hapus anak.
+    // Saat detail belum termuat (children kosong) removed_child_ids tetap [] — tidak ada hapus.
+    setRemovedChildIds([]);
+
     const rawList = customer.children || customer.preferences?.children || [];
     if (Array.isArray(rawList) && rawList.length > 0) {
       setChildren(
@@ -133,6 +146,7 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
           name: c.name || '',
           ageText: c.raw_age_text || c.ageText || '',
           birthDate: c.birth_date ? new Date(c.birth_date).toISOString().split('T')[0] : (c.birthDate || ''),
+          birthDateTouched: false,
         }))
       );
     } else {
@@ -151,6 +165,7 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
         name: '',
         ageText: '',
         birthDate: '',
+        birthDateTouched: false,
       },
     ]);
   };
@@ -158,12 +173,32 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
   const handleChildChange = (index: number, field: keyof EditableChildItem, value: string) => {
     setChildren((prev) => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
+      updated[index] = {
+        ...updated[index],
+        [field]: value,
+        // [ISU-1/D2] Ubah tanggal lahir = satu-satunya pemicu pengiriman key `birthDate` untuk anak existing.
+        ...(field === 'birthDate' ? { birthDateTouched: true } : {}),
+      };
       return updated;
     });
   };
 
-  const handleRemoveChild = (index: number) => {
+  const handleRemoveChild = async (index: number) => {
+    const target = children[index];
+    // [ISU-1/D2] Baris ber-id mutable di server: wajib konfirmasi + catat id-nya ke removed_child_ids.
+    // Baris baru (belum tersimpan, tanpa id) cukup dibuang dari form tanpa perintah hapus ke server.
+    if (target?.id) {
+      const ok = await confirm({
+        title: 'Hapus Data Anak?',
+        message: `Data anak "${target.name || 'ini'}" akan dihapus permanen saat perubahan disimpan. Lanjutkan?`,
+        confirmText: 'Ya, Hapus',
+        cancelText: 'Batal',
+        danger: true,
+      });
+      if (!ok) return;
+      const removedId = target.id;
+      setRemovedChildIds((prev) => (prev.includes(removedId) ? prev : [...prev, removedId]));
+    }
     setChildren((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -176,8 +211,8 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
     if (result) {
       setFormData((prev) => ({
         ...prev,
-        lat: result.lat.toFixed(6),
-        lng: result.lng.toFixed(6),
+        lat: String(result.lat),
+        lng: String(result.lng),
         kelurahan: result.kelurahan || prev.kelurahan,
         kecamatan: result.kecamatan || prev.kecamatan,
         kota: result.kota || prev.kota,
@@ -193,8 +228,8 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
       const loc = await getCurrentDeviceLocation(10000);
       setFormData((prev) => ({
         ...prev,
-        lat: loc.lat.toFixed(6),
-        lng: loc.lng.toFixed(6),
+        lat: String(loc.lat),
+        lng: String(loc.lng),
       }));
       setGpsAccuracy(loc.accuracy);
       toast(`Titik GPS berhasil dikunci (Akurasi: ±${loc.accuracy}m)!`, 'success');
@@ -303,6 +338,9 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
         landmark: formData.landmark.trim() || null,
         lat: formData.lat ? parseFloat(formData.lat) : null,
         lng: formData.lng ? parseFloat(formData.lng) : null,
+        // [ISU-1/D2] `children` = upsert list. Anak existing yang tanggal lahirnya tidak diubah
+        // user TIDAK dikirim key `birthDate`-nya agar server mempertahankan nilai lama;
+        // anak baru selalu mengirim `birthDate` (string terpilih atau null).
         children: children
           .filter((c) => c.name && c.name.trim().length > 0)
           .map((c) => ({
@@ -310,8 +348,11 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
             name: c.name.trim(),
             raw_age_text: c.ageText?.trim() || null,
             ageText: c.ageText?.trim() || null,
-            birthDate: c.birthDate || null,
+            ...(c.id
+              ? (c.birthDateTouched ? { birthDate: c.birthDate || null } : {})
+              : { birthDate: c.birthDate || null }),
           })),
+        removed_child_ids: removedChildIds,
       };
 
       await onSave(payload);
@@ -443,6 +484,18 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
                           className="w-full px-2.5 py-1.5 bg-surface dark:bg-fill-1 border border-divider rounded-lg text-xs text-ink focus:outline-none focus:border-success"
                         />
                       </div>
+                    </div>
+
+                    {/* [ISU-1/D2] Tanggal lahir: mengubah input ini yang menandai baris sebagai touched.
+                        Dikosongkan dari tanggal terisi = minta server mengosongkan birth_date. */}
+                    <div className="space-y-1 sm:max-w-[220px]">
+                      <label className="block text-[10px] font-semibold text-ink dark:text-ink-3">Tanggal Lahir (opsional)</label>
+                      <input
+                        type="date"
+                        value={child.birthDate || ''}
+                        onChange={(e) => handleChildChange(idx, 'birthDate', e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-surface dark:bg-fill-1 border border-divider rounded-lg text-xs text-ink focus:outline-none focus:border-success"
+                      />
                     </div>
                   </div>
                 ))}
@@ -609,7 +662,7 @@ export const CustomerEditForm: React.FC<CustomerEditFormProps> = ({
               <div className="p-2.5 bg-bubble-out/70 dark:bg-accent-soft border border-accent/40 dark:border-accent/50 rounded-xl flex items-center justify-between text-xs text-accent">
                 <div className="flex items-center space-x-1.5 font-mono font-bold">
                   <CheckCircle2 size={14} className="text-accent shrink-0" />
-                  <span>Titik: {parseFloat(formData.lat).toFixed(6)}, {parseFloat(formData.lng).toFixed(6)}</span>
+                  <span>Titik: {formatCoord(parseFloat(formData.lat))}, {formatCoord(parseFloat(formData.lng))}</span>
                   {gpsAccuracy && <span className="text-[10px] text-ink-2 font-normal">(±{gpsAccuracy}m)</span>}
                 </div>
                 <button
