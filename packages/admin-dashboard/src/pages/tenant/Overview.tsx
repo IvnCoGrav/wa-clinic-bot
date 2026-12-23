@@ -67,7 +67,7 @@ export const Overview: React.FC = () => {
 
   const { visible: chartVisible, toggle: toggleChartSeries } = useChartSeriesToggles(
     'overview:daily-series',
-    { revenue: true, bookings: true, lastMonth: true, baseline: true }
+    { current: true, revenue: false, bookings: true, lastMonth: true, baseline: true }
   );
 
   const baselineAvailable = Boolean(baselineMeta?.available);
@@ -99,7 +99,7 @@ export const Overview: React.FC = () => {
     const isRevenue = metricType === 'revenue';
     return [
       {
-        key: isRevenue ? 'revenue' : 'bookings',
+        key: 'current',
         label: isRevenue ? 'Nilai Booking' : 'Treatment (Hari Ini)',
         color: 'rgb(var(--c-accent))',
         shape: isRevenue ? 'area' : 'bar',
@@ -124,6 +124,10 @@ export const Overview: React.FC = () => {
             ? 'Belum ada riwayat transaksi 6 bulan sebelumnya'
             : 'Data baseline tidak tersedia',
       },
+      // Pembanding silang pada sumbu-Y kedua (perilaku dual-axis 0829151d)
+      isRevenue
+        ? { key: 'bookings', label: 'Treatment', color: 'rgb(var(--c-info))', shape: 'area' }
+        : { key: 'revenue', label: 'Nilai Booking', color: 'rgb(var(--c-info))', shape: 'line' },
     ];
   }, [metricType, prevMonthLabel, baselineLabel, baselineAvailable, baselineMeta]);
 
@@ -382,16 +386,22 @@ export const Overview: React.FC = () => {
                       <stop offset="5%" stopColor="rgb(var(--c-accent))" stopOpacity={0.25}/>
                       <stop offset="95%" stopColor="rgb(var(--c-accent))" stopOpacity={0}/>
                     </linearGradient>
+                    <linearGradient id="colorBookings" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="rgb(var(--c-accent))" stopOpacity={0.25}/>
+                      <stop offset="95%" stopColor="rgb(var(--c-accent))" stopOpacity={0}/>
+                    </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                   <XAxis dataKey="name" stroke="rgb(var(--c-ink-3))" fontSize={11} tickFormatter={(val) => `Tgl ${val}`} />
+                  {/* Sumbu kiri: jumlah treatment. Sumbu kanan: nilai booking (Rp) — perilaku dual-axis 0829151d. */}
+                  <YAxis yAxisId="left" width={48} stroke="rgb(var(--c-accent))" fontSize={11} allowDecimals={false} />
                   <YAxis
-                    yAxisId="left"
-                    width={72}
-                    stroke={metricType === 'revenue' ? 'rgb(var(--c-accent))' : 'rgb(var(--c-info))'}
+                    yAxisId="right"
+                    orientation="right"
+                    width={56}
+                    stroke="rgb(var(--c-info))"
                     fontSize={11}
-                    tickFormatter={dailyKeys.axisTick}
-                    allowDecimals={metricType === 'revenue'}
+                    tickFormatter={(val) => (val >= 1000000 ? `${(val / 1000000).toFixed(1)}jt` : `${(val / 1000).toFixed(0)}k`)}
                   />
                   <Tooltip
                     content={
@@ -403,9 +413,10 @@ export const Overview: React.FC = () => {
                       />
                     }
                   />
-                  {metricType === 'revenue' && chartVisible.revenue && (
+                  {/* Seri utama mengikuti toggle metrik (desain lokal) */}
+                  {metricType === 'revenue' && chartVisible.current && (
                     <Area
-                      yAxisId="left"
+                      yAxisId="right"
                       type="monotone"
                       dataKey="revenue"
                       name="Nilai Booking (Rp)"
@@ -415,7 +426,7 @@ export const Overview: React.FC = () => {
                       fill="url(#colorRevenue)"
                     />
                   )}
-                  {metricType === 'bookings' && chartVisible.bookings && (
+                  {metricType === 'bookings' && chartVisible.current && (
                     <Bar
                       yAxisId="left"
                       dataKey="bookings"
@@ -424,12 +435,37 @@ export const Overview: React.FC = () => {
                       radius={[4, 4, 0, 0]}
                     />
                   )}
-                  {chartVisible.lastMonth && (
+                  {/* Pembanding silang pada sumbu-Y kedua */}
+                  {metricType === 'bookings' && chartVisible.revenue && (
                     <Line
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey="revenue"
+                      name="Nilai Booking (Rp)"
+                      stroke="rgb(var(--c-info))"
+                      strokeWidth={2}
+                      dot={{ r: 2 }}
+                      connectNulls={false}
+                    />
+                  )}
+                  {metricType === 'revenue' && chartVisible.bookings && (
+                    <Area
                       yAxisId="left"
                       type="monotone"
+                      dataKey="bookings"
+                      name="Treatment"
+                      stroke="rgb(var(--c-info))"
+                      strokeWidth={2}
+                      fillOpacity={0.15}
+                      fill="url(#colorBookings)"
+                    />
+                  )}
+                  {chartVisible.lastMonth && (
+                    <Line
+                      yAxisId={metricType === 'revenue' ? 'right' : 'left'}
+                      type="monotone"
                       dataKey={dailyKeys.lastMonth}
-                      name="Bulan Lalu"
+                      name={prevMonthLabel}
                       stroke="rgb(var(--c-info))"
                       strokeDasharray="4 4"
                       strokeWidth={2}
@@ -439,10 +475,10 @@ export const Overview: React.FC = () => {
                   )}
                   {chartVisible.baseline && baselineAvailable && (
                     <Line
-                      yAxisId="left"
+                      yAxisId={metricType === 'revenue' ? 'right' : 'left'}
                       type="monotone"
                       dataKey={dailyKeys.baseline}
-                      name={metricType === 'revenue' ? 'Rata-rata 6 Bln' : 'Rata-rata Baseline'}
+                      name={baselineLabel}
                       stroke="rgb(var(--c-warning))"
                       strokeWidth={2.5}
                       dot={false}

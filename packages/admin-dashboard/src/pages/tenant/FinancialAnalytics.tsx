@@ -393,7 +393,7 @@ export const FinancialAnalytics: React.FC = () => {
     () => [
       {
         key: 'current',
-        label: currentMonthLabel,
+        label: metricType === 'revenue' ? currentMonthLabel : 'Treatment (Hari Ini)',
         color: chartTheme.accent,
         shape: 'bar',
       },
@@ -418,7 +418,7 @@ export const FinancialAnalytics: React.FC = () => {
             : 'Data baseline tidak tersedia',
       },
     ],
-    [currentMonthLabel, prevMonthLabel, baselineLabel, baselineAvailable, data?.baseline]
+    [metricType, currentMonthLabel, prevMonthLabel, baselineLabel, baselineAvailable, data?.baseline]
   );
 
   const cumulativeToggleItems: ChartSeriesToggleItem[] = useMemo(
