@@ -18,7 +18,9 @@ const ADMIN_HEADERS = { 'x-api-key': ADMIN_KEY };
  */
 describe('Admin Customer Label (DB-column) API', () => {
   let app: FastifyInstance;
-  const phone = `6285551${Date.now()}`;
+  // 12 digit (4 prefix + 8 digit timestamp) → tidak terklasifikasi dummy/sandbox
+  // oleh isDummyOrTestContact (panjang digit 8–16, tanpa keyword test).
+  const phone = '6285' + String(Date.now()).slice(-8);
   let customerId: string;
 
   beforeAll(async () => {
