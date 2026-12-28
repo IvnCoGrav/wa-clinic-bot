@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { GoogleSheetsGateway, SHEET_LAYOUT_MISMATCH } from '../../src/services/sheets/sheets-client';
-import { SHEET_COLUMN_COUNT } from '../../src/services/sheets/row-formatter';
+import { SHEET_COLUMN_COUNT, SHEET_HEADER_LABELS } from '../../src/services/sheets/row-formatter';
 
 function makeGatewayWithHeader(header: unknown[] | null | undefined, opts?: { tabTitle?: string }) {
   const tabTitle = opts?.tabTitle ?? 'okt';
@@ -31,7 +31,7 @@ const HEADER_17 = ['Tanggal', 'Hari', 'Customer', 'Lokasi', 'Bayi / Layanan', 'T
 const HEADER_16 = ['Tanggal', 'Hari', 'Customer', 'Lokasi', 'Bayi / Layanan', 'Tipe Customer', 'Layanan / Detail', 'Ongkir', 'Total', 'Diskon', 'Harga Akhir', 'Metode Bayar', 'Bidan', 'Tip', 'Follow up', 'Catatan'];
 
 describe('GoogleSheetsGateway.ensureMonthlyTab — gerbang layout header (anti tulis bergeser)', () => {
-  it('header 17 kolom (A-Q) → lolos dan mengembalikan tab found', async () => {
+  it('header 17 kolom (A-Q) -> lolos dan mengembalikan tab found', async () => {
     const { gateway, valuesGet } = makeGatewayWithHeader(HEADER_17);
     const res = await gateway.ensureMonthlyTab({
       tenantId: 'default-tenant',
@@ -47,7 +47,7 @@ describe('GoogleSheetsGateway.ensureMonthlyTab — gerbang layout header (anti t
     }));
   });
 
-  it('header 16 kolom (layout lama) → throw SHEET_LAYOUT_MISMATCH:<tab>:16', async () => {
+  it('header 16 kolom (layout lama) -> throw SHEET_LAYOUT_MISMATCH:<tab>:16', async () => {
     const { gateway } = makeGatewayWithHeader(HEADER_16);
     await expect(gateway.ensureMonthlyTab({
       tenantId: 'default-tenant',
@@ -69,7 +69,7 @@ describe('GoogleSheetsGateway.ensureMonthlyTab — gerbang layout header (anti t
     expect(res.tabName).toBe('okt');
   });
 
-  it('values kosong (header row tidak ada) → throw SHEET_LAYOUT_MISMATCH:<tab>:0', async () => {
+  it('values kosong (header row tidak ada) -> throw SHEET_LAYOUT_MISMATCH:<tab>:0', async () => {
     const { gateway } = makeGatewayWithHeader([]);
     await expect(gateway.ensureMonthlyTab({
       tenantId: 'default-tenant',
@@ -79,7 +79,7 @@ describe('GoogleSheetsGateway.ensureMonthlyTab — gerbang layout header (anti t
     })).rejects.toThrow(`${SHEET_LAYOUT_MISMATCH}:okt:0`);
   });
 
-  it('ADVERSARIAL: values undefined dari API → throw SHEET_LAYOUT_MISMATCH:<tab>:0', async () => {
+  it('ADVERSARIAL: values undefined dari API -> throw SHEET_LAYOUT_MISMATCH:<tab>:0', async () => {
     const { gateway } = makeGatewayWithHeader(undefined);
     await expect(gateway.ensureMonthlyTab({
       tenantId: 'default-tenant',
@@ -227,7 +227,67 @@ describe('GoogleSheetsGateway.ensureMonthlyTab — gerbang layout header (anti t
     expect(valuesGet).toHaveBeenCalledWith(expect.objectContaining({ range: 'des!1:1' }));
   });
 
-  it('kontrak: SHEET_COLUMN_COUNT adalah 17 (sumber kebenaran tunggal)', () => {
+  it('header benar dengan \"bukti bayar\" huruf kecil (variasi kapitalisasi) -> lolos', async () => {
+    const lower = [...HEADER_17];
+    lower[12] = 'bukti bayar'; // M
+    const { gateway } = makeGatewayWithHeader(lower);
+    const res = await gateway.ensureMonthlyTab({
+      tenantId: 'default-tenant',
+      spreadsheetId: 'sheet-1',
+      tabName: 'okt',
+      templateSheetName: '_TEMPLATE',
+    });
+    expect(res.tabName).toBe('okt');
+    expect(res.created).toBe(false);
+  });
+
+  it('header 17 tapi M=\"Bidan\" (layout lama tersalin) -> throw SHEET_LAYOUT_MISMATCH:<tab>:header:M:<actual>', async () => {
+    // Skenario celah nyata: template lama punya M="Bidan" (total 16 kolom dulu), lalu
+    // baris baru ditulis dengan kontrak 17 kolom (M=nominal) sehingga data bergeser.
+    const oldLayout17 = [
+      'Tanggal', 'Hari', 'Customer', 'Lokasi', 'Bayi / Layanan', 'Tipe Customer',
+      'Layanan / Detail', 'Ongkir', 'Total', 'Diskon', 'Harga Akhir', 'Metode Bayar',
+      'Bidan', 'Tip', 'Follow up', 'Catatan', 'Catatan Ekstra',
+    ];
+    const { gateway } = makeGatewayWithHeader(oldLayout17, { tabTitle: 'feb' });
+    await expect(gateway.ensureMonthlyTab({
+      tenantId: 'default-tenant',
+      spreadsheetId: 'sheet-1',
+      tabName: 'feb',
+      templateSheetName: '_TEMPLATE',
+    })).rejects.toThrow(`${SHEET_LAYOUT_MISMATCH}:feb:header:M:Bidan`);
+  });
+
+  it('header 17 tapi kolom A salah nama -> throw mismatch header:A', async () => {
+    const bad = [...HEADER_17];
+    bad[0] = 'Date';
+    const { gateway } = makeGatewayWithHeader(bad);
+    await expect(gateway.ensureMonthlyTab({
+      tenantId: 'default-tenant',
+      spreadsheetId: 'sheet-1',
+      tabName: 'okt',
+      templateSheetName: '_TEMPLATE',
+    })).rejects.toThrow(`${SHEET_LAYOUT_MISMATCH}:okt:header:A:Date`);
+  });
+
+  it('header dengan kapitalisasi/spasi/slash beda tetap lolos (toleran)', async () => {
+    const variant = [
+      'TANGGAL', ' hari ', 'CUSTOMER', 'lokasi', 'Bayi/Layanan', 'tipe customer',
+      'Layanan Detail', 'ONGKIR', 'total', 'DISKON', 'HARGA AKHIR', 'metode bayar',
+      'BUKTI BAYAR', 'bidan', 'TIP', 'FOLLOW UP', 'catatan',
+    ];
+    const { gateway } = makeGatewayWithHeader(variant);
+    const res = await gateway.ensureMonthlyTab({
+      tenantId: 'default-tenant',
+      spreadsheetId: 'sheet-1',
+      tabName: 'okt',
+      templateSheetName: '_TEMPLATE',
+    });
+    expect(res.tabName).toBe('okt');
+  });
+
+  it('kontrak: SHEET_COLUMN_COUNT adalah 17 dan SHEET_HEADER_LABELS selaras', () => {
     expect(SHEET_COLUMN_COUNT).toBe(17);
+    expect(SHEET_HEADER_LABELS).toHaveLength(SHEET_COLUMN_COUNT);
   });
 });
