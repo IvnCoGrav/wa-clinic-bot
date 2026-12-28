@@ -1,10 +1,11 @@
 import { prisma } from '../../db/client';
-import { formatReservationToRow, resolveTotalCellNote } from './row-formatter';
-import { resolveSheetTarget } from './month-resolver';
+import { formatReservationToRow, resolveTotalCellNote, SHEET_PROTECTED_COLUMN_INDEXES } from './row-formatter';
+import { resolveSheetTarget, resolveSpreadsheetIdFromConfig } from './month-resolver';
 import {
   SheetsGateway,
   googleSheetsGateway,
   SHEETS_NOT_CONNECTED,
+  SHEET_LAYOUT_MISMATCH,
   TEMPLATE_SHEET_NOT_FOUND,
 } from './sheets-client';
 import { logBestEffortError } from '../../utils/safe-catch';
@@ -152,7 +153,7 @@ function isEnvNotReadyError(err: unknown): boolean {
 /** Error data reservasi yang perlu ditunda dengan batasan attempts (anti infinite-defer). */
 function isDataNotReadyError(err: unknown): boolean {
   const msg = (err as Error)?.message || '';
-  return msg === 'INVALID_BOOKING_DATE' || msg === SHEETS_YEAR_NOT_CONFIGURED;
+  return msg === 'INVALID_BOOKING_DATE' || msg === SHEETS_YEAR_NOT_CONFIGURED || msg.startsWith(SHEET_LAYOUT_MISMATCH);
 }
 
 export class SheetsSyncService {
@@ -303,12 +304,11 @@ export class SheetsSyncService {
         });
       }
 
-      // Update: TULIS ULANG semua kolom KECUALI H/I/J/K (ongkir/harga write-once)
-      // dan N/O/P (Tip/Follow up/Catatan manual admin klinik) agar tidak tertimpa.
-      const PROTECTED = new Set([10, 13, 14, 15]); // 0-based: K(10) + N..P(13..15) — H/I dibuka agar promo ter-update
+      // Update: TULIS ULANG semua kolom KECUALI K (harga akhir, rumus sheet) dan
+      // O/P/Q (Tip/Follow up/Catatan manual admin klinik) agar tidak tertimpa.
       const cells = row
         .map((value, idx) => ({ col: idx + 1, value }))
-        .filter((c) => !PROTECTED.has(c.col - 1));
+        .filter((c) => !SHEET_PROTECTED_COLUMN_INDEXES.has(c.col - 1));
       await this.gateway.updateCells({
         tenantId,
         spreadsheetId,
@@ -356,10 +356,7 @@ export class SheetsSyncService {
 
   /** Resolusi ID file untuk tahun target (peta tahun dari DB, bukan tebakan). */
   private resolveSpreadsheetId(config: SheetsConfigRow, year: number): string {
-    const map = config.yearly_file_ids || {};
-    const id = map[String(year)];
-    if (id) return id;
-    throw new Error(SHEETS_YEAR_NOT_CONFIGURED);
+    return resolveSpreadsheetIdFromConfig(config, year);
   }
 
   /**
@@ -688,3 +685,27 @@ export class PrismaSheetsSyncStore implements SheetsSyncStore {
 }
 
 export const sheetsSyncService = new SheetsSyncService();
+
+/**
+ * Nominal bukti bayar untuk disimpan ke reservation.receipt_amount.
+ * Murni: membulatkan total terverifikasi ke integer >= 0.
+ */
+export function resolveReceiptAmountForStorage(totalPaid: number): number {
+  return Math.max(0, Math.round(totalPaid));
+}
+
+/**
+ * Enqueue sinkronisasi Sheets secara best-effort.
+ * Tidak melempar error agar tidak mengganggu alur utama (pembayaran/verifikasi).
+ */
+export async function enqueueSheetsSyncBestEffort(
+  reservationId: string,
+  tenantId: string,
+  logPrefix = '[SHEETS]',
+): Promise<void> {
+  try {
+    await sheetsSyncService.enqueue(reservationId, tenantId);
+  } catch (err: any) {
+    console.warn(`${logPrefix} sheets enqueue failed:`, err?.message);
+  }
+}

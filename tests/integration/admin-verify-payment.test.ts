@@ -3,6 +3,7 @@ import { buildApp } from '../../src/app';
 import { prisma } from '../../src/db/client';
 import { auditService } from '../../src/services/audit.service';
 import { reservationStatusService } from '../../src/services/reservation-status.service';
+import { sheetsSyncService } from '../../src/services/sheets/sheets-sync.service';
 
 /**
  * Seam kanonis verifikasi pembayaran CS/Admin.
@@ -20,6 +21,7 @@ describe('Admin Verify Payment Integration Tests (POST /api/admin/reservation/:i
   beforeEach(() => {
     vi.restoreAllMocks();
     process.env.ADMIN_API_KEY = ADMIN_KEY;
+    vi.spyOn(sheetsSyncService, 'enqueue').mockResolvedValue({} as any);
   });
 
   const baseReservation = (overrides: any = {}) => ({
@@ -129,6 +131,28 @@ describe('Admin Verify Payment Integration Tests (POST /api/admin/reservation/:i
     // Tagihan riil Rp 60.000, tetapi kolom purchase_value menyimpan GROSS Rp 70.000.
     expect(updateArg.data.purchase_value).toBe(70000);
     expect(JSON.parse(res.body).data.purchaseValue).toBe(70000);
+  });
+
+  it('menyimpan receipt_amount = total terverifikasi dan enqueue Sheets', async () => {
+    vi.spyOn(auditService, 'logAdminAction').mockResolvedValue({} as any);
+    const enqueueSpy = vi.spyOn(sheetsSyncService, 'enqueue').mockResolvedValue({} as any);
+
+    (prisma.reservation.findFirst as any).mockResolvedValue(
+      baseReservation({ purchase_value: 70000, discount_amount: 10000, delivery_fee: 20000 })
+    );
+    mockUpdatePreservingStatus('confirmed');
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/reservation/res-verify-1/verify-payment',
+      headers: { 'x-api-key': ADMIN_KEY },
+      payload: { paymentMethod: 'TRANSFER' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const updateArg = (prisma.reservation.update as any).mock.calls[0][0];
+    expect(updateArg.data.receipt_amount).toBe(80000);
+    expect(enqueueSpy).toHaveBeenCalledWith('res-verify-1', 'default-tenant');
   });
 
   it('menolak nominal klien yang tidak sesuai tagihan resmi (HTTP 400, tanpa menulis)', async () => {

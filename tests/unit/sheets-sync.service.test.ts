@@ -9,6 +9,7 @@ import {
   SHEETS_YEAR_NOT_CONFIGURED,
   SHEETS_SKIP_NON_COMPLETED,
 } from '../../src/services/sheets/sheets-sync.service';
+import { SHEET_COLUMN_COUNT } from '../../src/services/sheets/row-formatter';
 import { prisma } from '../../src/db/client';
 import {
   SheetsGateway,
@@ -177,7 +178,7 @@ describe('SheetsSyncService — append/update idempoten', () => {
     expect(gw.tabs).toHaveLength(1);
     expect(gw.tabs[0].tabName).toBe('okt');
     expect(gw.appended).toHaveLength(1);
-    expect(gw.appended[0].row).toHaveLength(16);
+    expect(gw.appended[0].row).toHaveLength(SHEET_COLUMN_COUNT);
     expect(store.savedRefs[0].ref).toEqual({ spreadsheetId: YEAR_ID, tabName: 'okt', rowIndex: 2 });
     expect(gw.updated).toHaveLength(0);
   });
@@ -192,21 +193,74 @@ describe('SheetsSyncService — append/update idempoten', () => {
     expect(gw.updated[0].rowIndex).toBe(2);
   });
 
-  it('WRITE-ONCE HARGA & PROTEKSI MANUAL: update TIDAK menyentuh kolom H/I/J/K dan N/O/P', async () => {
+  it('WRITE-ONCE HARGA & PROTEKSI MANUAL: update TIDAK menyentuh kolom K/O/P/Q, dan MENULIS M Bukti Bayar', async () => {
     store.reservations.set('res-1', makeReservation());
     await svc.syncReservation('res-1', TENANT);
     await svc.syncReservation('res-1', TENANT);
 
     const cols = gw.updated[0].cells.map((c) => c.col);
-    // Kolom 1-based: H=8, I=9, J=10, K=11 serta N=14, O=15, P=16 HARAM ditulis saat update.
-    for (const protectedCol of [11, 14, 15, 16]) {
+    // Kolom 1-based: K=11, O=15, P=16, Q=17 HARAM ditulis saat update.
+    for (const protectedCol of [11, 15, 16, 17]) {
       expect(cols).not.toContain(protectedCol);
     }
-    // Kolom non-protected (mis. L Metode Bayar=12, M Bidan=13) tetap diperbarui.
+    // Kolom non-protected (H=8, I=9, L=12, M=13, N=14) tetap diperbarui.
     expect(cols).toContain(8);
     expect(cols).toContain(9);
     expect(cols).toContain(12);
     expect(cols).toContain(13);
+    expect(cols).toContain(14);
+  });
+
+  it('bukti masuk belakangan pada baris existing → update menulis kolom M (col 13) = nominal', async () => {
+    store.reservations.set('res-1', makeReservation());
+    await svc.syncReservation('res-1', TENANT); // append pertama (tanpa bukti)
+
+    // Bukti masuk belakangan: reservation diperbarui dengan proof + receipt_amount.
+    // Pertahankan row ref yang sudah disimpan agar sync berikutnya masuk jalur UPDATE (bukan append).
+    const saved = store.reservations.get('res-1')!;
+    store.reservations.set('res-1', makeReservation({
+      proof_url: 'https://example.com/bukti.jpg',
+      receipt_amount: 150000,
+      payment_method: 'Transfer BCA',
+      sheets_spreadsheet_id: saved.sheets_spreadsheet_id,
+      sheets_tab_name: saved.sheets_tab_name,
+      sheets_row_index: saved.sheets_row_index,
+    }));
+    await svc.syncReservation('res-1', TENANT); // update baris existing
+
+    expect(gw.appended).toHaveLength(1);
+    expect(gw.updated).toHaveLength(1);
+    const mCell = gw.updated[0].cells.find((c) => c.col === 13);
+    expect(mCell?.value).toBe(150000);
+  });
+
+  it('tanpa bukti → update menulis kolom M (col 13) = ""', async () => {
+    store.reservations.set('res-1', makeReservation());
+    await svc.syncReservation('res-1', TENANT);
+    await svc.syncReservation('res-1', TENANT); // update, tetap tanpa bukti
+
+    const mCell = gw.updated[0].cells.find((c) => c.col === 13);
+    expect(mCell?.value).toBe('');
+  });
+
+  it('proof ada receipt null → update menulis kolom M (col 13) = "" (aman, bukan 0/NaN)', async () => {
+    store.reservations.set('res-1', makeReservation());
+    await svc.syncReservation('res-1', TENANT);
+
+    // Pertahankan row ref agar jalur UPDATE (bukan append ulang).
+    const saved = store.reservations.get('res-1')!;
+    store.reservations.set('res-1', makeReservation({
+      proof_url: 'https://example.com/bukti.jpg',
+      receipt_amount: null,
+      payment_method: 'Transfer BCA',
+      sheets_spreadsheet_id: saved.sheets_spreadsheet_id,
+      sheets_tab_name: saved.sheets_tab_name,
+      sheets_row_index: saved.sheets_row_index,
+    }));
+    await svc.syncReservation('res-1', TENANT);
+
+    const mCell = gw.updated[0].cells.find((c) => c.col === 13);
+    expect(mCell?.value).toBe('');
   });
 
   it('GERBANG COMPLETED-ONLY: status non-completed melempar SHEETS_SKIP_NON_COMPLETED', async () => {

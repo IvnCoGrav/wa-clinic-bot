@@ -1,5 +1,6 @@
 import { google } from 'googleapis';
 import { googleOAuthClientManager } from '../../integrations/google-contacts/google-oauth.client';
+import { SHEET_COLUMN_COUNT } from './row-formatter';
 
 /**
  * sheets-client.ts — Adaptor tipis di atas Google Sheets API v4 memakai token
@@ -86,6 +87,7 @@ export interface SheetsGateway {
 
 export const SHEETS_NOT_CONNECTED = 'SHEETS_NOT_CONNECTED';
 export const TEMPLATE_SHEET_NOT_FOUND = 'TEMPLATE_SHEET_NOT_FOUND';
+export const SHEET_LAYOUT_MISMATCH = 'SHEET_LAYOUT_MISMATCH';
 
 /**
  * Ambil nomor baris dari `updatedRange` Google, mis. "okt!A5:P5" → 5.
@@ -99,7 +101,7 @@ export function parseRowIndexFromRange(updatedRange: string | null | undefined):
   return n;
 }
 
-/** Angka kolom 1-based → huruf (1 → A, 16 → P). */
+/** Angka kolom 1-based → huruf (1 → A, 17 → Q). */
 export function columnLetter(count: number): string {
   let n = count;
   let s = '';
@@ -131,9 +133,28 @@ export class GoogleSheetsGateway implements SheetsGateway {
       return meta.data.sheets || [];
     };
 
+    const assertHeaderLayout = async (resolvedTabName: string): Promise<void> => {
+      const res = await sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: `${resolvedTabName}!1:1`,
+        valueRenderOption: 'FORMATTED_VALUE',
+      });
+      const header = ((res?.data?.values?.[0] || []) as unknown[]).map((v) => String(v ?? '').trim());
+      // Validasi HANYA 17 kolom pertama (A-Q). Kolom manual admin di kanan Q (R+)
+      // diabaikan agar tidak memicu SHEET_LAYOUT_MISMATCH palsu.
+      const first17 = header.slice(0, SHEET_COLUMN_COUNT);
+      const count = first17.filter((v) => v !== '').length;
+      if (count !== SHEET_COLUMN_COUNT) {
+        throw new Error(`${SHEET_LAYOUT_MISMATCH}:${resolvedTabName}:${count}`);
+      }
+    };
+
     let list = await readSheets();
     const found = list.find((s: any) => (s.properties?.title || '').trim().toLowerCase() === wanted);
-    if (found) return { tabName: found.properties.title, created: false, sheetId: found.properties.sheetId };
+    if (found) {
+      await assertHeaderLayout(found.properties.title);
+      return { tabName: found.properties.title, created: false, sheetId: found.properties.sheetId };
+    }
 
     const template = list.find(
       (s: any) => (s.properties?.title || '').trim().toLowerCase() === templateSheetName.trim().toLowerCase()
@@ -162,7 +183,10 @@ export class GoogleSheetsGateway implements SheetsGateway {
       // Re-fetch; bila sudah ada → anggap sukses (idempoten), bukan gagal.
       list = await readSheets();
       const after = list.find((s: any) => (s.properties?.title || '').trim().toLowerCase() === wanted);
-      if (after) return { tabName: after.properties.title, created: false, sheetId: after.properties.sheetId };
+      if (after) {
+        await assertHeaderLayout(after.properties.title);
+        return { tabName: after.properties.title, created: false, sheetId: after.properties.sheetId };
+      }
       throw err;
     }
 
@@ -170,8 +194,10 @@ export class GoogleSheetsGateway implements SheetsGateway {
     // dan dropdown Bidan pada tab hasil duplikasi template.
     await sheets.spreadsheets.values.clear({
       spreadsheetId,
-      range: `${tabName}!A2:P1000`,
+      range: `${tabName}!A2:${columnLetter(SHEET_COLUMN_COUNT)}1000`,
     });
+
+    await assertHeaderLayout(tabName);
 
     list = await readSheets();
     const createdSheet = list.find((s: any) => (s.properties?.title || '').trim().toLowerCase() === wanted);

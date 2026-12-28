@@ -87,6 +87,14 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           ipAddress: request.ip,
         });
 
+        if ((updated as any).status === 'completed') {
+          import('../../services/sheets/sheets-sync.service')
+            .then(({ enqueueSheetsSyncBestEffort }) => enqueueSheetsSyncBestEffort(id, tenantId, '[Admin API]'))
+            .catch((err: any) => {
+              console.warn(`[Admin API] Gagal enqueue Sheets sync setelah upload/hapus bukti bayar (${id}):`, err?.message || err);
+            });
+        }
+
         return reply.status(200).send({ success: true, data: updated });
       } catch (error) {
         const mock = memoryReservations.get(id);

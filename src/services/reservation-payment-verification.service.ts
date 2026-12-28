@@ -1,6 +1,7 @@
 import { prisma } from '../db/client';
 import { auditService } from './audit.service';
 import { resolveReservationBilling } from './reservation-billing.service';
+import { resolveReceiptAmountForStorage } from './sheets/sheets-sync.service';
 
 /**
  * reservation-payment-verification.service.ts — Seam kanonis verifikasi bukti
@@ -120,6 +121,7 @@ export async function verifyReservationPayment(
   // dibiarkan apa adanya agar bidan tetap menutup kunjungan via `completeTask`
   // (Gate 6.1 wajib bidan tidak bisa dilewati dari dashboard).
   const now = new Date();
+  const receiptAmount = resolveReceiptAmountForStorage(billing.totalFee);
   const updated = await prisma.reservation.update({
     where: { id: reservationId },
     data: {
@@ -128,9 +130,12 @@ export async function verifyReservationPayment(
       purchase_value: billing.treatmentFee,
       payment_method: paymentMethod,
       proof_url: proofUrl,
+      receipt_amount: receiptAmount,
       needs_staff_verification: false,
     },
   });
+
+  await import('./sheets/sheets-sync.service').then(({ enqueueSheetsSyncBestEffort }) => enqueueSheetsSyncBestEffort(reservationId, tenantId, '[ADMIN VERIFY PAYMENT]')).catch(() => {});
 
   try {
     if (reservation.customer_id) {

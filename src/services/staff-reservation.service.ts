@@ -13,6 +13,7 @@ import { resolveDeliveryFeeSnapshot } from './reservation-core.service';
 import { resolveNextPurchaseReviewStatus } from './capi-review-status';
 import { resolveReservationBilling } from './reservation-billing.service';
 import { evaluatePurchaseValueMutation } from '../domain/purchase-value-guard';
+import { resolveReceiptAmountForStorage } from './sheets/sheets-sync.service';
 import {
   getStaffChatWindowConfig,
   StaffChatWindowConfig,
@@ -1819,13 +1820,7 @@ export class StaffReservationService {
       // simpan sebagai "Perlu Verifikasi" agar admin memutuskan.
       if (receivedAmount != null && receivedAmount !== Math.round(expectedTotal)) {
         const delta = receivedAmount - Math.round(expectedTotal);
-        await prisma.reservation.update({
-          where: { id: reservationId },
-          data: {
-            proof_url: proofUrl,
-            payment_method: paymentMethod,
-          },
-        });
+        await prisma.reservation.update({ where: { id: reservationId }, data: { proof_url: proofUrl, payment_method: paymentMethod, receipt_amount: resolveReceiptAmountForStorage(receivedAmount) } });
 
         const { auditService } = await import('./audit.service');
         await auditService.logAdminAction({
@@ -1846,6 +1841,8 @@ export class StaffReservationService {
             notes,
           },
         });
+
+        if ((reservation as any).status === 'completed') await import('./sheets/sheets-sync.service').then(({ enqueueSheetsSyncBestEffort }) => enqueueSheetsSyncBestEffort(reservationId, tenantId, '[STAFF RESERVATION]')).catch(() => {});
 
         return {
           success: true,
@@ -1903,7 +1900,7 @@ export class StaffReservationService {
             purchase_review_status: purchaseReviewStatus,
             purchase_event_sent_at: purchaseEventSentAt,
             payment_method: paymentMethod,
-            proof_url: proofUrl,
+            proof_url: proofUrl, receipt_amount: resolveReceiptAmountForStorage(totalPaid),
           },
         });
         if (applied.ok) {
@@ -1917,7 +1914,7 @@ export class StaffReservationService {
               purchase_review_status: purchaseReviewStatus,
               purchase_event_sent_at: purchaseEventSentAt,
               payment_method: paymentMethod,
-              proof_url: proofUrl,
+              proof_url: proofUrl, receipt_amount: resolveReceiptAmountForStorage(totalPaid),
             },
           });
         }
@@ -1932,7 +1929,7 @@ export class StaffReservationService {
             purchase_review_status: purchaseReviewStatus,
             purchase_event_sent_at: purchaseEventSentAt,
             payment_method: paymentMethod,
-            proof_url: proofUrl,
+            proof_url: proofUrl, receipt_amount: resolveReceiptAmountForStorage(totalPaid),
           },
         });
       }
