@@ -84,6 +84,8 @@ export interface LiveChatModalsProps {
   allLabels: CustomerLabelData[];
   togglingLabelId: string | null;
   handleTogglePin: (chat: LiveChatItem) => Promise<void>;
+  handleToggleFavorite: (chat: LiveChatItem) => Promise<void>;
+  favoritePendingId?: string | null;
   handleToggleReadStatus: (chat: LiveChatItem) => Promise<void>;
   handleTakeover: (chat: LiveChatItem) => Promise<void>;
   handleRelease: (chat: LiveChatItem) => Promise<void>;
@@ -160,6 +162,8 @@ export const LiveChatModals: React.FC<LiveChatModalsProps> = ({
   allLabels,
   togglingLabelId,
   handleTogglePin,
+  handleToggleFavorite,
+  favoritePendingId = null,
   handleToggleReadStatus,
   handleTakeover,
   handleRelease,
@@ -461,6 +465,8 @@ export const LiveChatModals: React.FC<LiveChatModalsProps> = ({
         togglingLabelId={togglingLabelId}
         onClose={() => setContextMenu(null)}
         onTogglePin={handleTogglePin}
+        onToggleFavorite={handleToggleFavorite}
+        favoritePendingId={favoritePendingId}
         onToggleReadStatus={handleToggleReadStatus}
         onTakeover={handleTakeover}
         onRelease={handleRelease}
