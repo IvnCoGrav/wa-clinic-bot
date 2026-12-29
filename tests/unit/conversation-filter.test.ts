@@ -169,10 +169,15 @@ describe('conversationService.listConversations — fallback memory (DB offline)
 });
 
 describe('domain/reservation-status — isActiveReservation & hold expiry', () => {
-  it('confirmed & pending aktif bila booking_date null', () => {
+  it('confirmed aktif bila booking_date null (legacy fail-open); pending null booking_date ikut TTL created_at', () => {
     const now = Date.now();
+    const oneDayAgo = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const eightDaysAgo = new Date(now - 8 * 24 * 60 * 60 * 1000).toISOString();
     expect(isActiveReservation({ status: 'confirmed', booking_date: null }, now)).toBe(true);
-    expect(isActiveReservation({ status: 'pending', booking_date: null }, now)).toBe(true);
+    // Pending tanpa booking_date: fail-safe tanpa created_at, aktif bila created_at segar, gugur bila basi.
+    expect(isActiveReservation({ status: 'pending', booking_date: null }, now)).toBe(false);
+    expect(isActiveReservation({ status: 'pending', booking_date: null, created_at: oneDayAgo }, now)).toBe(true);
+    expect(isActiveReservation({ status: 'pending', booking_date: null, created_at: eightDaysAgo }, now)).toBe(false);
   });
 
   it('hold aktif hanya bila booking_date dalam jendela 2 jam', () => {

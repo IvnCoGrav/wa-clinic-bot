@@ -44,6 +44,7 @@ import { AddressBookDrawer } from '../customer/AddressBookDrawer';
 import { extractDurationMinutes } from '../../utils/durationCalculator';
 import { getCleanTreatmentName, getTotalDurationLabel } from '../../utils/treatmentFormatter';
 import { formatWib, formatWibClock } from '../../utils/dateWib';
+import { getReservationPaymentState, isPaymentVerified } from '../../utils/reservationPayment';
 
 interface StaffOption {
   id: string;
@@ -208,6 +209,9 @@ export const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
   const [assigningStaff, setAssigningStaff] = useState(false);
   const [proofUploading, setProofUploading] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [unmarkingLegacy, setUnmarkingLegacy] = useState(false);
+  const [showUnmarkReason, setShowUnmarkReason] = useState(false);
+  const [unmarkReason, setUnmarkReason] = useState('Data lama tercatat lunas tanpa bukti verifikasi kasir');
   const [submittingLocation, setSubmittingLocation] = useState(false);
   const proofFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -255,14 +259,18 @@ export const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
     onUpdate();
   };
 
-  const handleVerifyPaymentClick = async () => {
-    if (!displayReservation.proof_url) {
-      toast('Belum ada bukti transfer untuk diverifikasi.', 'error');
+  const handleVerifyPaymentClick = async (methodOverride?: 'CASH' | 'TRANSFER' | 'QRIS') => {
+    const paymentMethod = methodOverride || (displayReservation.payment_method as any) || 'TRANSFER';
+    if (!displayReservation.proof_url && paymentMethod !== 'CASH') {
+      toast('Belum ada bukti transfer untuk diverifikasi. Untuk tanpa bukti, gunakan verifikasi tunai.', 'error');
       return;
     }
+    const isCash = paymentMethod === 'CASH';
     const ok = await confirm({
-      title: 'Verifikasi Pembayaran Transfer',
-      message: 'Tandai reservasi ini sebagai LUNAS berdasarkan bukti transfer yang telah diunggah?',
+      title: isCash ? 'Verifikasi Pembayaran Tunai' : 'Verifikasi Pembayaran Transfer',
+      message: isCash
+        ? 'Tandai reservasi ini sebagai LUNAS (tunai) tanpa bukti transfer? Pastikan uang sudah diterima.'
+        : 'Tandai reservasi ini sebagai LUNAS berdasarkan bukti transfer yang telah diunggah?',
       confirmText: 'Ya, Verifikasi Lunas',
     });
     if (!ok) return;
@@ -271,19 +279,18 @@ export const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
     try {
       const res = await apiRequest(`/api/admin/reservation/${displayReservation.id}/verify-payment`, {
         method: 'POST',
-        body: JSON.stringify({
-          paymentMethod: displayReservation.payment_method || 'TRANSFER',
-        }),
+        body: JSON.stringify({ paymentMethod }),
       });
       if (res?.success) {
-        toast('Pembayaran transfer berhasil diverifikasi lunas!', 'success');
+        toast(isCash ? 'Pembayaran tunai berhasil diverifikasi lunas!' : 'Pembayaran transfer berhasil diverifikasi lunas!', 'success');
         if (res.data?.status) {
           setActiveRes((prev: any) => ({
             ...prev,
             status: res.data.status,
-            purchase_occurred_at: res.data.purchaseOccurredAt || new Date().toISOString(),
+            payment_verified_at: res.data.paymentVerifiedAt || new Date().toISOString(),
+            purchase_occurred_at: res.data.purchaseOccurredAt || prev?.purchase_occurred_at,
             purchase_value: res.data.purchaseValue ?? prev?.purchase_value,
-            payment_method: res.data.paymentMethod || prev?.payment_method,
+            payment_method: res.data.paymentMethod || prev?.payment_method || paymentMethod,
           }));
         }
         onUpdate();
@@ -294,6 +301,44 @@ export const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
       toast(`Gagal memverifikasi: ${err.message}`, 'error');
     } finally {
       setVerifyingPayment(false);
+    }
+  };
+
+  const handleUnmarkLegacyPaymentClick = async () => {
+    const reason = unmarkReason.trim();
+    if (reason.length < 5) {
+      toast('Alasan minimal 5 karakter.', 'error');
+      return;
+    }
+    const ok = await confirm({
+      title: 'Tandai Belum Bayar (Data Lama)',
+      message: `Status lunas data lama akan dilepas karena tidak ada bukti verifikasi kasir.\n\nAlasan: ${reason}`,
+      danger: true,
+      confirmText: 'Ya, Tandai Belum Bayar',
+    });
+    if (!ok) return;
+    setUnmarkingLegacy(true);
+    try {
+      const res = await apiRequest(`/api/admin/reservation/${displayReservation.id}/unmark-legacy-payment`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      if (res?.success) {
+        toast('Data lama ditandai belum bayar.', 'success');
+        setShowUnmarkReason(false);
+        setActiveRes((prev: any) => ({
+          ...prev,
+          purchase_occurred_at: null,
+          payment_verified_at: null,
+        }));
+        onUpdate();
+      } else {
+        toast(`Gagal: ${res?.error || 'Terjadi kesalahan'}`, 'error');
+      }
+    } catch (err: any) {
+      toast(`Gagal: ${err.message}`, 'error');
+    } finally {
+      setUnmarkingLegacy(false);
     }
   };
 
@@ -822,53 +867,143 @@ export const ReservationDetailModal: React.FC<ReservationDetailModalProps> = ({
                       </div>
 
                       {/* Verifikasi Pembayaran oleh CS/Admin */}
-                      {!displayReservation.purchase_occurred_at ? (
-                        <div className="pt-2 border-t border-divider">
-                          <button
-                            type="button"
-                            aria-label="Verifikasi Pembayaran Lunas (Transfer)"
-                            onClick={handleVerifyPaymentClick}
-                            disabled={verifyingPayment}
-                            className="w-full py-2 px-3 rounded-xl bg-accent hover:bg-accent-hover text-on-solid text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
-                          >
-                            {verifyingPayment ? (
-                              <>
-                                <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                                <span>Memverifikasi...</span>
-                              </>
-                            ) : (
-                              <>
-                                <CheckCircle size={14} />
-                                <span>Verifikasi Pembayaran Lunas (Transfer)</span>
-                              </>
+                      {(() => {
+                        const verified = isPaymentVerified(displayReservation);
+                        const paymentState = getReservationPaymentState(displayReservation);
+                        if (verified) {
+                          return (
+                            <div className="pt-2 border-t border-divider flex items-center justify-between text-[11px] text-success font-semibold">
+                              <span className="flex items-center gap-1">
+                                <CheckCircle size={13} />
+                                <span>Pembayaran Telah Diverifikasi Lunas</span>
+                              </span>
+                              <span className="text-ink-3 text-[10px]">
+                                {formatWib((displayReservation.payment_verified_at || displayReservation.purchase_occurred_at) as string, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="pt-2 border-t border-divider space-y-2">
+                            {paymentState.state === 'PERLU_VERIFIKASI' && (
+                              <p className="text-[10px] text-warning font-semibold">
+                                Bukti/jejak bayar ada, tapi belum diverifikasi kasir. Jangan tandai lunas sebelum dicek.
+                              </p>
                             )}
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="pt-2 border-t border-divider flex items-center justify-between text-[11px] text-success font-semibold">
-                          <span className="flex items-center gap-1">
-                            <CheckCircle size={13} />
-                            <span>Pembayaran Telah Diverifikasi Lunas</span>
-                          </span>
-                          <span className="text-ink-3 text-[10px]">
-                            {formatWib(displayReservation.purchase_occurred_at, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                          </span>
-                        </div>
-                      )}
+                            <button
+                              type="button"
+                              aria-label="Verifikasi Pembayaran Lunas (Transfer)"
+                              onClick={() => {
+                                const rawMethod = String(displayReservation.payment_method || 'TRANSFER').toUpperCase();
+                                const method: 'CASH' | 'TRANSFER' | 'QRIS' = rawMethod === 'CASH' || rawMethod === 'QRIS' ? rawMethod : 'TRANSFER';
+                                void handleVerifyPaymentClick(method);
+                              }}
+                              disabled={verifyingPayment}
+                              className="w-full py-2 px-3 rounded-xl bg-accent hover:bg-accent-hover text-on-solid text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+                            >
+                              {verifyingPayment ? (
+                                <>
+                                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                                  <span>Memverifikasi...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle size={14} />
+                                  <span>Verifikasi Pembayaran Lunas (Transfer)</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ) : (
-                    <button
-                      onClick={() => proofFileInputRef.current?.click()}
-                      disabled={proofUploading}
-                      className="w-full py-3 rounded-xl border-2 border-dashed border-divider hover:border-accent hover:bg-accent-soft/20 text-xs text-ink-2 hover:text-accent font-semibold transition flex items-center justify-center space-x-2 disabled:opacity-50"
-                    >
-                      {proofUploading ? (
-                        <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent border-t-transparent"></div>
-                      ) : (
-                        <Upload size={14} />
-                      )}
-                      <span>{proofUploading ? 'Menyimpan...' : 'Unggah Bukti Bayar (maks 8 MB)'}</span>
-                    </button>
+                    <div className="space-y-2">
+                      {(() => {
+                        const verified = isPaymentVerified(displayReservation);
+                        const paymentState = getReservationPaymentState(displayReservation);
+                        const hasProofEvidence =
+                          Boolean(displayReservation.proof_url)
+                          || Boolean((displayReservation as any).receipt_reference)
+                          || (typeof (displayReservation as any).receipt_amount === 'number' && Number((displayReservation as any).receipt_amount) > 0);
+                        const legacyAnomaly = !verified && !hasProofEvidence && Boolean(displayReservation.purchase_occurred_at);
+                        if (legacyAnomaly) {
+                          return (
+                            <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/20 p-3 space-y-2">
+                              <p className="text-[11px] font-semibold text-amber-800 dark:text-warning">Anomali data lama: tercatat lunas tanpa bukti verifikasi kasir.</p>
+                              <p className="text-[10px] text-ink-2">Pilih tindakan yang benar. Jangan tandai lunas bila uang belum diterima.</p>
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleVerifyPaymentClick('CASH')}
+                                  disabled={verifyingPayment || unmarkingLegacy}
+                                  className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-50"
+                                >
+                                  {verifyingPayment ? 'Memproses...' : 'Verifikasi Lunas Tunai'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowUnmarkReason((v) => !v)}
+                                  disabled={verifyingPayment || unmarkingLegacy}
+                                  className="flex-1 py-2 px-3 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 text-[11px] font-bold disabled:opacity-50"
+                                >
+                                  {showUnmarkReason ? 'Tutup Alasan' : 'Tandai Belum Bayar (Data Lama)'}
+                                </button>
+                              </div>
+                              {showUnmarkReason && (
+                                <div className="rounded-lg border border-rose-200 bg-white p-2 space-y-2">
+                                  <label className="block text-[10px] font-semibold text-ink-2">Alasan (wajib, minimal 5 karakter)</label>
+                                  <select
+                                    className="w-full text-[11px] border border-slate-200 rounded-md px-2 py-1.5 bg-white"
+                                    value={unmarkReason}
+                                    onChange={(e) => setUnmarkReason(e.target.value)}
+                                  >
+                                    <option value="Data lama tercatat lunas tanpa bukti verifikasi kasir">Data lama tercatat lunas tanpa bukti verifikasi kasir</option>
+                                    <option value="Uang belum diterima / belum ada bukti bayar">Uang belum diterima / belum ada bukti bayar</option>
+                                    <option value="Salah input admin sebelumnya">Salah input admin sebelumnya</option>
+                                  </select>
+                                  <textarea
+                                    className="w-full text-[11px] border border-slate-200 rounded-md px-2 py-1.5 min-h-[56px]"
+                                    value={unmarkReason}
+                                    onChange={(e) => setUnmarkReason(e.target.value)}
+                                    placeholder="Tulis alasan singkat..."
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUnmarkLegacyPaymentClick()}
+                                    disabled={verifyingPayment || unmarkingLegacy || unmarkReason.trim().length < 5}
+                                    className="w-full py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold disabled:opacity-50"
+                                  >
+                                    {unmarkingLegacy ? 'Memproses...' : 'Simpan: Tandai Belum Bayar'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+                        if (paymentState.state === 'PERLU_VERIFIKASI') {
+                          return (
+                            <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/20 p-3">
+                              <p className="text-[11px] font-semibold text-amber-800 dark:text-warning">Status: Perlu Verifikasi Admin.</p>
+                              <p className="text-[10px] text-ink-2 mt-1">Ada jejak pembayaran tapi belum diverifikasi kasir.</p>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
+                      <button
+                        onClick={() => proofFileInputRef.current?.click()}
+                        disabled={proofUploading}
+                        className="w-full py-3 rounded-xl border-2 border-dashed border-divider hover:border-accent hover:bg-accent-soft/20 text-xs text-ink-2 hover:text-accent font-semibold transition flex items-center justify-center space-x-2 disabled:opacity-50"
+                      >
+                        {proofUploading ? (
+                          <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent border-t-transparent"></div>
+                        ) : (
+                          <Upload size={14} />
+                        )}
+                        <span>{proofUploading ? 'Menyimpan...' : 'Unggah Bukti Bayar (maks 8 MB)'}</span>
+                      </button>
+                    </div>
                   )}
                   <input
                     ref={proofFileInputRef}

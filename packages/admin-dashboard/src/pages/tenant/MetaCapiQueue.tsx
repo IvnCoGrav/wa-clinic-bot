@@ -36,6 +36,9 @@ interface QueueItem {
   raw_text: string;
   child_name?: string | null;
   purchase_occurred_at: string | null;
+  /** Waktu event CAPI (bukan status lunas). */
+  event_occurred_at?: string | null;
+  event_time_source?: string;
   purchase_event_sent_at: string | null;
   purchase_event_id?: string | null;
   purchase_event_value?: number | null;
@@ -74,6 +77,9 @@ interface QueueItem {
   expiresInDays: number;
   metaDropRisk: boolean;
 }
+
+const getEventOccurredAt = (item: Pick<QueueItem, 'event_occurred_at' | 'purchase_occurred_at'>): string | null =>
+  item.event_occurred_at || item.purchase_occurred_at || null;
 
 const formatDateTime = (iso: string | null | undefined) => {
   if (!iso) return '-';
@@ -248,8 +254,9 @@ export function cleanTreatmentList(detail: string): string[] {
 export const buildCapiJsonPayload = (item: QueueItem, wabaConfigured: boolean = false) => {
   const eventName = item.eventType || 'Purchase';
   const cleanTreatments = cleanTreatmentList(item.treatment_detail);
-  const occurredTimestamp = item.purchase_occurred_at
-    ? Math.floor(new Date(item.purchase_occurred_at).getTime() / 1000)
+  const eventOccurredAt = getEventOccurredAt(item);
+  const occurredTimestamp = eventOccurredAt
+    ? Math.floor(new Date(eventOccurredAt).getTime() / 1000)
     : Math.floor(Date.now() / 1000);
 
   let landingUrl = item.attribution.landingUrl || undefined;
@@ -344,8 +351,8 @@ export const buildCapiJsonPayload = (item: QueueItem, wabaConfigured: boolean = 
   const isCtwaAny = isCtwaNative || isCtwaFuzzy;
 
   // _fbc memakai timestamp MILIDETIK (spek Meta), bukan detik.
-  const occurredMs = item.purchase_occurred_at
-    ? new Date(item.purchase_occurred_at).getTime()
+  const occurredMs = eventOccurredAt
+    ? new Date(eventOccurredAt).getTime()
     : Date.now();
   if (fbclid) {
     resolvedFbc = `fb.1.${occurredMs}.${fbclid}`;
@@ -591,7 +598,7 @@ export const MetaCapiQueue: React.FC = () => {
       const ok = await confirm({
         title: 'Event Lebih dari 7 Hari',
         message:
-          `Event terjadi pada ${formatDateTime(item.purchase_occurred_at)} (${item.daysOld} hari lalu). ` +
+          `Event terjadi pada ${formatDateTime(getEventOccurredAt(item))} (${item.daysOld} hari lalu). Ini waktu event CAPI, bukan status tagihan. ` +
           `Meta CAPI akan menjepit event_time ke waktu sekarang agar konversi tetap tercatat di Meta Pixel (ROAS). ` +
           `Tanggal transaksi asli dicatat di custom_data.original_event_time.${isCustom ? ' Menggunakan JSON custom.' : ''} Lanjutkan?`,
         confirmText: 'Ya, Kirim dengan Timestamp Sekarang',
@@ -865,7 +872,7 @@ export const MetaCapiQueue: React.FC = () => {
                   <th className="py-3 px-4">Treatment</th>
                   <th className="py-3 px-4">Event &amp; Nilai</th>
                   <th className="py-3 px-4">UTM</th>
-                  <th className="py-3 px-4">Waktu Transaksi</th>
+                  <th className="py-3 px-4">Waktu Event (bukan status lunas)</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-center">JSON</th>
                   <th className="py-3 px-4 text-right">Aksi</th>
@@ -946,12 +953,13 @@ export const MetaCapiQueue: React.FC = () => {
                         )}
                       </td>
 
-                      {/* 5. Waktu Transaksi */}
+                      {/* 5. Waktu Event (bukan status lunas) */}
                       <td className="py-3.5 px-4 align-top">
-                        <div className="text-xs text-ink font-medium">{formatDateTime(item.purchase_occurred_at)}</div>
+                        <div className="text-xs text-ink font-medium">{formatDateTime(getEventOccurredAt(item))}</div>
                         <div className="text-[10px] text-ink-3 mt-0.5">
                           {item.ageHours < 1 ? 'baru saja' : item.ageHours < 24 ? `${item.ageHours} jam lalu` : `${item.daysOld} hari lalu`}
                         </div>
+                        <div className="text-[10px] text-ink-4 mt-0.5">Waktu event, bukan status lunas</div>
                       </td>
 
                       {/* 6. Status */}
@@ -1133,7 +1141,7 @@ export const MetaCapiQueue: React.FC = () => {
                     </div>
 
                     <div className="text-right text-[11px] text-ink-3">
-                      {formatDateTime(item.purchase_occurred_at)}
+                      {formatDateTime(getEventOccurredAt(item))}
                     </div>
                   </div>
 

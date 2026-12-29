@@ -39,6 +39,7 @@ import {
   isTimeForArrival,
   formatTaskTime,
 } from './staffTaskLogic';
+import { resolveStaffPaymentPresentation } from '../../utils/staffPaymentPresentation';
 
 export type CardImageKind = 'house' | 'proof';
 
@@ -53,6 +54,7 @@ interface StaffTodayTaskCardProps {
   isSupervisor: boolean;
   onOpenDetail: (task: StaffTask) => void;
   onOpenPayment: (task: StaffTask) => void;
+  onUploadProof: (task: StaffTask) => void;
   onReassign: (task: StaffTask) => void;
   onReassignStaffChange: (staffId: string) => void;
   onShowImage: (kind: CardImageKind, url: string | null) => void;
@@ -76,6 +78,7 @@ export const StaffTodayTaskCard: React.FC<StaffTodayTaskCardProps> = ({
   isSupervisor,
   onOpenDetail,
   onOpenPayment,
+  onUploadProof,
   onReassign,
   onReassignStaffChange,
   onShowImage,
@@ -88,7 +91,7 @@ export const StaffTodayTaskCard: React.FC<StaffTodayTaskCardProps> = ({
   onToast,
   index,
 }) => {
-  const isLunas = task.pricing.paymentStatus === 'LUNAS';
+  const paymentUi = resolveStaffPaymentPresentation(task.pricing);
   const catInfo = getCategoryIcon(task.treatmentCategory);
 
   /**
@@ -446,24 +449,62 @@ export const StaffTodayTaskCard: React.FC<StaffTodayTaskCardProps> = ({
           </span>
         </div>
 
-        {isLunas ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (task.pricing.proofUrl) {
-                onShowImage('proof', task.pricing.proofUrl);
-              } else {
-                onOpenPayment(task);
-              }
-            }}
-            className="text-[10px] font-extrabold uppercase tracking-wide text-on-solid bg-success hover:bg-success-hover px-2.5 py-1 rounded-full shadow-xs transition active:scale-95 flex items-center gap-1"
-            title={task.pricing.proofUrl ? 'Lihat bukti pembayaran yang tersimpan' : 'Unggah bukti pembayaran / invoice susulan'}
-          >
-            <CheckCircle2 size={12} />
-            <span>SUDAH LUNAS: JANGAN TAGIH</span>
-            {task.pricing.proofUrl && <span className="text-[9px] font-bold">• BUKTI</span>}
-          </button>
+        {task.pricing.paymentStatus === 'LUNAS' ? (
+          task.pricing.proofUrl ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onShowImage('proof', task.pricing.proofUrl ?? null);
+              }}
+              className="text-[10px] font-extrabold uppercase tracking-wide text-on-solid bg-success hover:bg-success-hover px-2.5 py-1 rounded-full shadow-xs transition active:scale-95 flex items-center gap-1"
+              title={paymentUi.helperText}
+            >
+              <CheckCircle2 size={12} />
+              <span>{paymentUi.badgeLabel}</span>
+              <span className="text-[9px] font-bold">• BUKTI</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-extrabold uppercase tracking-wide text-on-solid bg-success px-2.5 py-1 rounded-full shadow-xs flex items-center gap-1" title={paymentUi.helperText}>
+                <CheckCircle2 size={12} />
+                <span>{paymentUi.badgeLabel}</span>
+              </span>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onUploadProof(task); }}
+                className="text-[10px] font-bold text-accent bg-bubble-out hover:bg-accent-soft px-2 py-0.5 rounded-full border border-accent/30 transition active:scale-95"
+                title="Unggah bukti pembayaran susulan"
+              >
+                Unggah Bukti
+              </button>
+            </div>
+          )
+        ) : task.pricing.paymentStatus === 'PERLU_VERIFIKASI' ? (
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-extrabold uppercase tracking-wide text-warning bg-warning-soft px-2.5 py-1 rounded-full border border-warning-line flex items-center gap-1" title={paymentUi.helperText}>
+              <CreditCard size={12} />
+              <span>{paymentUi.badgeLabel}</span>
+            </span>
+            {task.pricing.proofUrl && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onShowImage('proof', task.pricing.proofUrl ?? null); }}
+                className="text-[10px] font-bold text-accent bg-bubble-out hover:bg-accent-soft px-2 py-0.5 rounded-full border border-accent/30 transition active:scale-95"
+                title="Lihat bukti pembayaran"
+              >
+                Lihat Bukti
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onUploadProof(task); }}
+              className="text-[10px] font-bold text-accent bg-bubble-out hover:bg-accent-soft px-2 py-0.5 rounded-full border border-accent/30 transition active:scale-95"
+              title={task.pricing.proofUrl ? 'Perbaiki/unggah ulang bukti pembayaran' : 'Unggah bukti pembayaran'}
+            >
+              {task.pricing.proofUrl ? 'Perbaiki Bukti' : 'Unggah Bukti'}
+            </button>
+          </div>
         ) : (
           <div className="flex items-center gap-1.5">
             <button

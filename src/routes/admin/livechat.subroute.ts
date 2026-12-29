@@ -16,6 +16,7 @@ import { registerLiveChatEventsRoute } from './livechat-events.route';
 import { registerLiveChatPinRoutes } from './livechat-pin.route';
 import { logRouteError } from '../shared/route-error-logger';
 import { logBestEffortError } from '../../utils/safe-catch';
+import { labelSyncService } from '../../services/label-sync.service';
 
 /**
  * AUDIT FASE 2 (T-01): verifikasi kebenaran status baca SEBELUM menyiarkan
@@ -991,20 +992,22 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         ipAddress: request.ip,
       });
 
-      // Auto cleanup Hold label and flag in database
+      // Auto cleanup Hold label and flag in database (+ seam sync WAHA opt-in)
+      let holdLabelSync: { status: string } = { status: 'skipped' };
       try {
         const customer = await prisma.customer.findUnique({ where: { id: updated.customer_id } });
         if (customer) {
-          await prisma.customer.update({
-            where: { id: customer.id },
-            data: { is_hold_labeled: false },
-          });
           const holdLabel = await prisma.label.findFirst({
             where: { tenant_id: tenantId, name: { equals: 'Hold', mode: 'insensitive' } },
           });
+          await customerService.setLabelFlags(customer.phone, { isHoldLabeled: false }, tenantId);
           if (holdLabel) {
-            await prisma.customerLabel.deleteMany({
-              where: { customer_id: customer.id, label_id: holdLabel.id },
+            holdLabelSync = await labelSyncService.syncCustomerLabelsToWhatsApp({
+              tenantId,
+              customerId: customer.id,
+              phone: customer.phone,
+              removeLabelIds: [holdLabel.id],
+              origin: 'livechat_manual_release',
             });
           }
         }
@@ -1012,8 +1015,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         console.warn(`[LABEL ERROR] Failed to auto-clear hold label during manual admin release:`, err.message);
       }
 
-      // Mandat Anti-Label WAHA: hold release via DB internal (is_human_handling), zero WAHA label
-      console.log(`[LABEL SKIP] Manual release: DB-only hold clearance, zero WAHA label mutation.`);
+      console.log(`[LABEL SYNC] Manual release: hold DB cleared, wahaSync=${holdLabelSync.status}`);
 
       getLiveChatHub()
         .publish({
@@ -1130,10 +1132,7 @@ export async function livechatAdminRoutes(fastify: FastifyInstance) {
         if (updated?.customer_id) {
           const customer = await prisma.customer.findUnique({ where: { id: updated.customer_id } });
           if (customer) {
-            await prisma.customer.update({
-              where: { id: customer.id },
-              data: { is_hold_labeled: true },
-            });
+            await customerService.setLabelFlags(customer.phone, { isHoldLabeled: true }, tenantId);
           }
         }
       } catch (err: any) {

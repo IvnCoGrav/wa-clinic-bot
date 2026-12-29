@@ -85,6 +85,7 @@ describe('Fase 1.1 — integrasi getTodayTasks', () => {
         status: 'confirmed',
         purchase_value: 120000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-a', name: 'Bidan A', role: 'staff' },
         customer: makeCustomer({
           children: [
@@ -114,6 +115,7 @@ describe('Fase 1.2 — isolasi & determinisme rute berantai', () => {
         status: 'confirmed',
         purchase_value: 100000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-a', name: 'Bidan A', role: 'staff' },
         customer: makeCustomer({ name: 'Bunda A1', lat: -7.30, lng: 112.75, distance_km: 3.1 }),
         children: [],
@@ -126,6 +128,7 @@ describe('Fase 1.2 — isolasi & determinisme rute berantai', () => {
         status: 'confirmed',
         purchase_value: 100000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-b', name: 'Bidan B', role: 'staff' },
         customer: makeCustomer({ name: 'Bunda B1', lat: -7.40, lng: 112.80, distance_km: 5.2 }),
         children: [],
@@ -138,6 +141,7 @@ describe('Fase 1.2 — isolasi & determinisme rute berantai', () => {
         status: 'confirmed',
         purchase_value: 100000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-b', name: 'Bidan B', role: 'staff' },
         customer: makeCustomer({ name: 'Bunda B2', lat: -7.41, lng: 112.81, distance_km: 5.6 }),
         children: [],
@@ -166,6 +170,7 @@ describe('Fase 1.2 — isolasi & determinisme rute berantai', () => {
         status: 'confirmed',
         purchase_value: 100000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-a', name: 'Bidan A', role: 'staff' },
         customer: makeCustomer({ name: 'Bunda Satu', lat: -7.30, lng: 112.75, distance_km: 3.1 }),
         children: [],
@@ -178,6 +183,7 @@ describe('Fase 1.2 — isolasi & determinisme rute berantai', () => {
         status: 'confirmed',
         purchase_value: 100000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-a', name: 'Bidan A', role: 'staff' },
         customer: makeCustomer({ name: 'Bunda Dua', lat: -7.36, lng: 112.76, distance_km: 4.8 }),
         children: [],
@@ -208,6 +214,7 @@ describe('Fase 1.2 — isolasi & determinisme rute berantai', () => {
         status: 'confirmed',
         purchase_value: 100000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-a', name: 'Bidan A', role: 'staff' },
         customer: makeCustomer({ name: 'Bunda Tanpa Koor', lat: null, lng: null, distance_km: 4.2 }),
         children: [],
@@ -220,6 +227,7 @@ describe('Fase 1.2 — isolasi & determinisme rute berantai', () => {
         status: 'confirmed',
         purchase_value: 100000,
         purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
         assigned_staff: { id: 'staff-a', name: 'Bidan A', role: 'staff' },
         customer: makeCustomer({ name: 'Bunda Ada Koor', lat: -7.30, lng: 112.75, distance_km: 3.0 }),
         children: [],
@@ -284,6 +292,7 @@ describe('Fase 1.3 — gerbang pelunasan completeTask', () => {
       tenant_id: 'default-tenant',
       assigned_staff_id: 'staff-a',
       purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
       customer_id: 'cust-1',
     });
     (prisma.reservation.update as any).mockResolvedValue({ id: 'res-paid', status: 'completed' });
@@ -303,6 +312,7 @@ describe('Fase 1.3 — gerbang pelunasan completeTask', () => {
       tenant_id: 'tenant-lain',
       assigned_staff_id: 'staff-lain',
       purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
       customer_id: 'cust-1',
     });
 
@@ -318,6 +328,7 @@ describe('Fase 1.3 — gerbang pelunasan completeTask', () => {
       tenant_id: 'default-tenant',
       assigned_staff_id: 'staff-lain',
       purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
       customer_id: 'cust-1',
     });
     const notOwner = await StaffReservationService.completeTask({

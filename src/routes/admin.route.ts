@@ -35,6 +35,7 @@ import { ctwaCatchersAdminRoutes } from './admin/ctwa-catchers.subroute';
 import { exportAdminRoutes } from './admin/export.subroute';
 import { staffManagementAdminRoutes } from './admin/staff-management.subroute';
 import { labelsAdminRoutes } from './admin/labels.subroute';
+import { favoritesAdminRoutes } from './admin/favorites.subroute';
 import { pushSubroutes } from './admin/push.subroute';
 import { rolesAdminRoutes } from './admin/roles.subroute';
 import { followUpAdminRoutes } from './admin/follow-up.subroute';
@@ -341,6 +342,7 @@ export async function adminRoutes(fastify: FastifyInstance) {
   fastify.register(exportAdminRoutes);
   fastify.register(staffManagementAdminRoutes);
   fastify.register(labelsAdminRoutes);
+  fastify.register(favoritesAdminRoutes);
   fastify.register(pushSubroutes);
   fastify.register(rolesAdminRoutes);
   fastify.register(followUpAdminRoutes);

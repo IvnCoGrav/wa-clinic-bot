@@ -13,6 +13,7 @@ import { resolvePaymentProofPolicy } from './payment-proof-config.service';
 import { selectPaymentProofCandidate } from '../domain/select-payment-proof-candidate';
 import { resolveReservationBilling } from './reservation-billing.service';
 import { logBestEffortError } from '../utils/safe-catch';
+import { isPaymentVerified } from '../domain/reservation-payment';
 
 const auditService = new AuditService();
 
@@ -183,7 +184,9 @@ export async function attachCustomerPaymentProof(params: {
           customer_id: customerId,
           tenant_id: tenantId,
           status: { in: matchStatuses },
-          purchase_occurred_at: null,
+          // Fase 2: kandidat = yang BELUM terverifikasi kasir. purchase_occurred_at
+          // bisa ada pada anomali legacy; itu tetap perlu kandidat (di-skip nanti jika verified).
+          payment_verified_at: null,
           proof_url: null,
           OR: [
             {
@@ -240,7 +243,7 @@ export async function attachCustomerPaymentProof(params: {
       return { attached: false, reason: 'NO_ACTIVE_RESERVATION' };
     }
 
-    if (reservation.purchase_occurred_at) {
+    if (isPaymentVerified(reservation)) {
       if (waMessageId) releaseProcessedWaMessage(waMessageId);
       return { attached: false, reason: 'ALREADY_PAID', reservationId: reservation.id };
     }
@@ -311,22 +314,31 @@ export async function attachCustomerPaymentProof(params: {
       }
     }
 
+    const amountUnreadable = !(typeof signal.amount === 'number' && Number.isFinite(signal.amount) && signal.amount > 0);
     const shouldVerify =
       !methodInfo.isOfficialDestination ||
+      amountUnreadable ||
       isUnderpaid ||
       isMismatch ||
       isTransferDateSuspicious ||
-      Boolean(reservation.needs_staff_verification);
+      // Anomali legacy (purchase_occurred_at ada tapi belum verified) tetap wajib diverifikasi admin.
+      Boolean((reservation as any).purchase_occurred_at);
 
     // 8. Pertahankan 'approved' bila CAPI sudah pernah terkirim (kontrak kanonik).
+    // Fase 2: bukti auto-proof yang perlu verifikasi TIDAK menulis kolom kasir.
+    // needs_staff_verification adalah flag verifikasi slot/jadwal (bukan bukti bayar) - jangan disentuh.
     const updateData: any = {
       proof_url: finalProofUrl,
       payment_method: methodInfo.label,
-      purchase_occurred_at: purchaseOccurredAt,
       purchase_review_status: resolveNextPurchaseReviewStatus(reservation as any),
-      needs_staff_verification: shouldVerify,
       purchase_value: finalPurchaseValue,
     };
+
+    if (!shouldVerify) {
+      // Auto-verified (CG-2): rekening resmi + nominal cocok + tidak suspicious + bukan legacy anomaly.
+      updateData.purchase_occurred_at = purchaseOccurredAt;
+      updateData.payment_verified_at = new Date();
+    }
 
     if (signal.amount != null && signal.amount > 0) {
       updateData.receipt_amount = signal.amount;

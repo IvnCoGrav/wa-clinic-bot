@@ -50,6 +50,7 @@ describe('Admin Verify Payment Integration Tests (POST /api/admin/reservation/:i
         status,
         purchase_value: args.data?.purchase_value,
         purchase_occurred_at: args.data?.purchase_occurred_at ?? new Date(),
+        payment_verified_at: args.data?.payment_verified_at ?? null,
         payment_method: args.data?.payment_method,
         proof_url: args.data?.proof_url,
       })
@@ -100,6 +101,8 @@ describe('Admin Verify Payment Integration Tests (POST /api/admin/reservation/:i
     const updateArg = (prisma.reservation.update as any).mock.calls[0][0];
     expect(updateArg.data.status).toBeUndefined();
     expect(updateArg.data.purchase_occurred_at).toBeInstanceOf(Date);
+    expect(updateArg.data.payment_verified_at).toBeInstanceOf(Date);
+    expect(body.data.paymentVerifiedAt).toBeTruthy();
     expect(applySpy).not.toHaveBeenCalled();
     expect(auditSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -200,6 +203,7 @@ describe('Admin Verify Payment Integration Tests (POST /api/admin/reservation/:i
       baseReservation({
         status: 'confirmed',
         purchase_occurred_at: existingDate,
+        payment_verified_at: existingDate,
         purchase_value: 100000,
         payment_method: 'TRANSFER',
       })
@@ -216,7 +220,41 @@ describe('Admin Verify Payment Integration Tests (POST /api/admin/reservation/:i
     const body = JSON.parse(res.body);
     expect(body.data.alreadyPaid).toBe(true);
     expect(body.data.purchaseOccurredAt).toBe(existingDate.toISOString());
+    expect(body.data.paymentVerifiedAt).toBe(existingDate.toISOString());
     expect(prisma.reservation.update).not.toHaveBeenCalled();
     expect(auditSpy).not.toHaveBeenCalled();
+  });
+
+  it('legacy anomaly (purchase_occurred_at ada, payment_verified_at null) bisa diverifikasi admin dan purchase_occurred_at lama dipertahankan', async () => {
+    vi.spyOn(auditService, 'logAdminAction').mockResolvedValue({} as any);
+    const legacyOccurredAt = new Date('2026-11-01T03:00:00Z');
+
+    (prisma.reservation.findFirst as any).mockResolvedValue(
+      baseReservation({
+        status: 'completed',
+        purchase_occurred_at: legacyOccurredAt,
+        payment_verified_at: null,
+        purchase_value: 100000,
+        discount_amount: 0,
+        delivery_fee: 20000,
+      })
+    );
+    mockUpdatePreservingStatus('completed');
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/reservation/res-verify-1/verify-payment',
+      headers: { 'x-api-key': ADMIN_KEY },
+      payload: { paymentMethod: 'TRANSFER' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.success).toBe(true);
+    expect(body.data.alreadyPaid).toBe(false);
+
+    const updateArg = (prisma.reservation.update as any).mock.calls[0][0];
+    expect(updateArg.data.purchase_occurred_at).toEqual(legacyOccurredAt);
+    expect(updateArg.data.payment_verified_at).toBeInstanceOf(Date);
   });
 });

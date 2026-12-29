@@ -4,6 +4,7 @@ import { AdminSessionService, SessionStoreUnavailable } from '../services/admin-
 import { DEFAULT_TENANT_ID } from '../config/tenant';
 import { staffAuthRoutes } from './staff/auth.subroute';
 import { staffTodayRoutes } from './staff/today.subroute';
+import { staffPaymentProofRoutes } from './staff/payment-proof.subroute';
 import { staffQuickRepliesRoutes } from './staff/quick-replies.subroute';
 import { staffScorecardRoutes } from './staff/scorecard.subroute';
 import { staffDelayWatchdogRoutes } from './staff/delay-watchdog.subroute';
@@ -112,6 +113,7 @@ export async function staffRoutes(fastify: FastifyInstance) {
   // Daftarkan subroute staff
   fastify.register(staffAuthRoutes);
   fastify.register(staffTodayRoutes);
+  fastify.register(staffPaymentProofRoutes);
   fastify.register(staffQuickRepliesRoutes);
   fastify.register(staffScorecardRoutes);
   fastify.register(staffDelayWatchdogRoutes);

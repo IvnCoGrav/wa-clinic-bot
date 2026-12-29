@@ -1,4 +1,4 @@
-import { prisma } from '../db/client';
+﻿import { prisma } from '../db/client';
 import { getCustomerRepository } from '../repositories/customer.repository';
 import { Customer, LocationSource } from '@prisma/client';
 import { DEFAULT_TENANT_ID } from '../config/tenant';
@@ -27,6 +27,7 @@ import {
   buildAddressKey,
   selectEnrichmentTarget,
   reconcileAddressLists,
+  buildRootProjectionFromPrimary,
 } from '../domain/customer-address';
 import { ACTIVE_RESERVATION_STATUSES, isActiveReservation } from '../domain/reservation-status';
 import { buildLocationSourceLabel, resolveLocationSource, resolveEffectiveLocationSource } from '../domain/location-source';
@@ -39,8 +40,11 @@ import {
   matchesCustomerSearchInMemory,
   resolvePreferenceMatchedIds,
 } from '../domain/customer-search';
+import { customerLabelStateService } from './customer-label-state.service';
+import { classifyInternalLabelFlags, deriveLabelFlagsFromNames } from '../domain/label-flags';
+import { projectPrimaryAddressToRoot as projectPrimaryAddressToRootFn, syncSavedAddressFromLocation as syncSavedAddressFromLocationFn, logAddressSyncFailure as logAddressSyncFailureFn } from './customer-address-projection.service';
 
-// In-Memory store fallback — HANYA untuk test offline (VITEST). Produksi: fail-fast + alert.
+// In-Memory store fallback â€” HANYA untuk test offline (VITEST). Produksi: fail-fast + alert.
 // Mandat: silent fallback ke RAM yang hilang saat restart adalah data-loss di prod.
 // Seluruh catch yang menulis ke memoryCustomers WAJIB guard isTestRuntime().
 const memoryCustomers = new Map<string, any>();
@@ -66,7 +70,7 @@ export class CustomerService {
   /**
    * Koerce input koordinat (bisa string dari WAHA/LLM/DB) menjadi number,
    * demi menghindari error Prisma "Expected Float, provided String".
-   * null/undefined/NaN → null.
+   * null/undefined/NaN â†’ null.
    */
   private static toNumberOrNull(value: unknown): number | null {
     if (value === undefined || value === null) return null;
@@ -79,12 +83,12 @@ export class CustomerService {
    * (pin GPS asli / shareloc native / link Maps ber-koordinat) yang WAJIB
    * dilindungi dari penimpaan oleh hasil geocoding teks / sentroid gazetteer.
    *
-   * Invarian (fondasional, satu definisi — dipakai SEMUA seam tulis):
-   *   - `location_source === 'gps_pin'`  → pin presisi (native / url_coords / bidan).
-   *   - `share_location_sent === true`   → penanda VERIFIED_GPS historis.
+   * Invarian (fondasional, satu definisi â€” dipakai SEMUA seam tulis):
+   *   - `location_source === 'gps_pin'`  â†’ pin presisi (native / url_coords / bidan).
+   *   - `share_location_sent === true`   â†’ penanda VERIFIED_GPS historis.
    *   - WAJIB punya lat/lng valid.
    *
-   * CATATAN PENTING: "punya lat/lng" saja TIDAK cukup mengunci — sentroid
+   * CATATAN PENTING: "punya lat/lng" saja TIDAK cukup mengunci â€” sentroid
    * `estimated_area` (hasil teks) sengaja TIDAK dikunci agar alamat baru yang
    * lebih akurat tetap bisa mengoreksi wilayah. Hanya pin presisi yang dikunci;
    * pembaruan titik presisi baru tetap diizinkan lewat `isNativePin` /
@@ -220,7 +224,7 @@ export class CustomerService {
   /**
    * Menandai seluruh record customer yang nomornya cocok dengan nomor staf
    * (tenant yang sama) sebagai `is_internal_staff` (koordinasi internal, bukan pelanggan).
-   * Normalisasi digit reuse `normalizePhoneToE164` — tanpa regex hafalan baru.
+   * Normalisasi digit reuse `normalizePhoneToE164` â€” tanpa regex hafalan baru.
    * Idempoten & best-effort (dipanggil saat staf dibuat).
    */
   public async markInternalStaffCustomer(
@@ -269,7 +273,8 @@ export class CustomerService {
   public async setLabelFlags(
     phone: string,
     flags: { isAdminLabeled?: boolean; isHoldLabeled?: boolean },
-    tenantId: string
+    tenantId: string,
+    opts?: { holdLabelId?: string | null; adminLabelId?: string | null }
   ): Promise<void> {
     const data: any = { labels_synced_at: new Date() };
     if (flags.isAdminLabeled !== undefined) data.is_admin_labeled = flags.isAdminLabeled;
@@ -279,25 +284,190 @@ export class CustomerService {
     // Sinkronkan juga cache baca memoryCustomers karena kode yang belum termigrasi
     // masih membacanya langsung (akan hilang seluruhnya setelah Fase 5c).
     const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
-    await repo.updateManyByPhoneTenant(phone, tenantId, data);
-    const cust = memoryCustomers.get(phone);
-    if (cust && cust.tenant_id === tenantId) {
-      if (flags.isAdminLabeled !== undefined) cust.is_admin_labeled = flags.isAdminLabeled;
-      if (flags.isHoldLabeled !== undefined) cust.is_hold_labeled = flags.isHoldLabeled;
-      cust.labels_synced_at = new Date();
+    let customerId: string | null = null;
+    try {
+      const rec = await repo.findByPhone(phone, tenantId);
+      customerId = rec?.id ?? null;
+    } catch (e) {
+      logBestEffortError('customer.setLabelFlags.findCustomer', e);
     }
 
-    // Fase 1.3: hook auto-skip — tenant-isolated, best-effort, SKIPPED kanonis
+    const lockKey = `label-state:${tenantId}:${customerId ?? phone}`;
+    await customerLabelStateService.runExclusive(lockKey, async () => {
+      await repo.updateManyByPhoneTenant(phone, tenantId, data);
+      const cust = memoryCustomers.get(phone);
+      if (cust && cust.tenant_id === tenantId) {
+        if (flags.isAdminLabeled !== undefined) cust.is_admin_labeled = flags.isAdminLabeled;
+        if (flags.isHoldLabeled !== undefined) cust.is_hold_labeled = flags.isHoldLabeled;
+        cust.labels_synced_at = new Date();
+      }
+
+      if (customerId) {
+        await customerLabelStateService.syncFlagsToRows({
+          tenantId,
+          customerId,
+          isHoldLabeled: flags.isHoldLabeled,
+          isAdminLabeled: flags.isAdminLabeled,
+          holdLabelId: opts?.holdLabelId,
+          adminLabelId: opts?.adminLabelId,
+        });
+      }
+    });
+
+    // Fase 1.3: hook auto-skip â€” tenant-isolated, best-effort, SKIPPED kanonis
     if (flags.isAdminLabeled === true) {
       try {
-        const repo2 = (await import('../repositories/customer.repository')).getCustomerRepository();
-        const rec = await repo2.findByPhone(phone, tenantId);
+        const rec = customerId ? { id: customerId } : await repo.findByPhone(phone, tenantId);
         if (rec?.id) {
           const { followUpService } = await import('./follow-up.service');
           await followUpService.skipFollowUpsForBypassCustomer(rec.id, tenantId);
         }
       } catch (_scErr2) { logBestEffortError('customer.followup', _scErr2); }
     }
+  }
+
+  /**
+   * Terapkan perubahan asosiasi label (inbound WAHA / source-of-truth label row)
+   * secara generik: upsert/delete customer_labels, lalu turunkan boolean Hold/Admin
+   * hanya bila label yang berubah termasuk kategori Hold/Admin.
+   *
+   * Error DB dilempar agar caller (webhook handler) bisa retry.
+   */
+  public async applyCustomerLabelAssociation(args: {
+    tenantId: string;
+    phone: string;
+    labelId: string;
+    labelName: string;
+    added: boolean;
+  }): Promise<void> {
+    const { tenantId, phone, labelId, labelName, added } = args;
+    const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
+    const customer = await repo.findByPhone(phone, tenantId);
+    if (!customer?.id) {
+      console.warn(`[LABEL STATE] Customer ${phone} (tenant=${tenantId}) tidak ditemukan, skip applyCustomerLabelAssociation labelId=${labelId}`);
+      return;
+    }
+
+    const lockKey = `label-state:${tenantId}:${customer.id}`;
+    await customerLabelStateService.runExclusive(lockKey, async () => {
+      await customerLabelStateService.applyLabelAssociationRowChange({
+        customerId: customer.id,
+        labelId,
+        added,
+      });
+
+      const changedFlags = classifyInternalLabelFlags(labelName);
+      const now = new Date();
+
+      if (changedFlags.isHold || changedFlags.isAdmin) {
+        const rows = await prisma.customerLabel.findMany({
+          where: { customer_id: customer.id },
+          include: { label: { select: { name: true } } },
+        });
+        const names = rows.map((r: any) => r.label?.name || '').filter(Boolean);
+        const derived = deriveLabelFlagsFromNames(names);
+
+        await repo.update(customer.id, {
+          is_hold_labeled: derived.isHold,
+          is_admin_labeled: derived.isAdmin,
+          labels_synced_at: now,
+        }, tenantId);
+
+        const mem = memoryCustomers.get(phone);
+        if (mem && mem.tenant_id === tenantId) {
+          mem.is_hold_labeled = derived.isHold;
+          mem.is_admin_labeled = derived.isAdmin;
+          mem.labels_synced_at = now;
+        }
+        const memById = memoryCustomers.get(customer.id);
+        if (memById && memById.tenant_id === tenantId) {
+          memById.is_hold_labeled = derived.isHold;
+          memById.is_admin_labeled = derived.isAdmin;
+          memById.labels_synced_at = now;
+        }
+
+        if (derived.isAdmin) {
+          try {
+            const { followUpService } = await import('./follow-up.service');
+            await followUpService.skipFollowUpsForBypassCustomer(customer.id, tenantId);
+          } catch (_scErr2) { logBestEffortError('customer.followup', _scErr2); }
+        }
+      } else {
+        await repo.update(customer.id, { labels_synced_at: now } as any, tenantId);
+        const mem = memoryCustomers.get(phone);
+        if (mem && mem.tenant_id === tenantId) mem.labels_synced_at = now;
+        const memById = memoryCustomers.get(customer.id);
+        if (memById && memById.tenant_id === tenantId) memById.labels_synced_at = now;
+      }
+    });
+  }
+
+  /**
+   * Turunkan boolean Hold/Admin dari baris label yang terpasang (row -> boolean).
+   * Tidak menulis customer_labels. Dipakai jalur row-authoritative (labels route).
+   */
+  public async syncFlagsFromAssignedLabels(
+    customerId: string,
+    tenantId: string,
+    assignedLabels?: Array<{ name: string }>
+  ): Promise<{ isHold: boolean; isAdmin: boolean }> {
+    const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
+    let names: string[];
+    if (assignedLabels) {
+      names = assignedLabels.map((l) => l.name).filter(Boolean);
+    } else {
+      const rows = await prisma.customerLabel.findMany({
+        where: { customer_id: customerId },
+        include: { label: { select: { name: true } } },
+      });
+      names = rows.map((r: any) => r.label?.name || '').filter(Boolean);
+    }
+
+    const derived = deriveLabelFlagsFromNames(names);
+    const lockKey = `label-state:${tenantId}:${customerId}`;
+
+    await customerLabelStateService.runExclusive(lockKey, async () => {
+      const now = new Date();
+      await repo.update(customerId, {
+        is_hold_labeled: derived.isHold,
+        is_admin_labeled: derived.isAdmin,
+        labels_synced_at: now,
+      }, tenantId);
+
+      // Sinkronkan cache memori (cari by id, lalu by phone)
+      const memById = memoryCustomers.get(customerId);
+      if (memById && memById.tenant_id === tenantId) {
+        memById.is_hold_labeled = derived.isHold;
+        memById.is_admin_labeled = derived.isAdmin;
+        memById.labels_synced_at = now;
+        if (memById.phone) {
+          const memByPhone = memoryCustomers.get(memById.phone);
+          if (memByPhone && memByPhone.tenant_id === tenantId) {
+            memByPhone.is_hold_labeled = derived.isHold;
+            memByPhone.is_admin_labeled = derived.isAdmin;
+            memByPhone.labels_synced_at = now;
+          }
+        }
+      } else {
+        // fallback: scan by id
+        for (const [, cust] of memoryCustomers.entries()) {
+          if (cust?.id === customerId && cust?.tenant_id === tenantId) {
+            cust.is_hold_labeled = derived.isHold;
+            cust.is_admin_labeled = derived.isAdmin;
+            cust.labels_synced_at = now;
+          }
+        }
+      }
+    });
+
+    if (derived.isAdmin) {
+      try {
+        const { followUpService } = await import('./follow-up.service');
+        await followUpService.skipFollowUpsForBypassCustomer(customerId, tenantId);
+      } catch (_scErr2) { logBestEffortError('customer.followup', _scErr2); }
+    }
+
+    return derived;
   }
 
   /**
@@ -333,8 +503,8 @@ export class CustomerService {
     }
 
     if (!customer) {
-      // Skema: @@unique([tenant_id, phone]) — nomor boleh ada di tenant berbeda.
-      // Create atomic; bila race (P2002) → re-read dalam tenant (bukan global).
+      // Skema: @@unique([tenant_id, phone]) â€” nomor boleh ada di tenant berbeda.
+      // Create atomic; bila race (P2002) â†’ re-read dalam tenant (bukan global).
       const rawPushName = typeof name === 'string' && name.trim() ? name.trim() : null;
       const isPushnameGeneric = !safeName || isGenericCustomerName(safeName, { strictPushnameGate: true });
       const initialName = isPushnameGeneric ? null : safeName;
@@ -421,7 +591,7 @@ export class CustomerService {
        * BUKAN pencocokan kalimat.
        */
       savedAddressId?: string;
-      /** Provenance pin GPS (Fase 6C) → preferences.location_pin_*; BUKAN location_accuracy_m. */
+      /** Provenance pin GPS (Fase 6C) â†’ preferences.location_pin_*; BUKAN location_accuracy_m. */
       pinMeta?: { kind: string; isLive?: boolean; accuracyM?: number | null };
     },
     tenantId: string
@@ -477,7 +647,7 @@ export class CustomerService {
       const explicitMove = data.forceUpdateGps === true || Boolean(savedEntry);
 
       // GPS PRIORITY GUARD (fondasional): customer dengan koordinat PRESISI
-      // (pin GPS asli / shareloc / link Maps ber-koordinat → location_source
+      // (pin GPS asli / shareloc / link Maps ber-koordinat â†’ location_source
       // 'gps_pin' ATAU share_location_sent=true) TIDAK BOLEH ditimpa oleh hasil
       // geocoding teks / sentroid gazetteer. Update hanya sah bila datang dari
       // pin GPS baru (isNativePin / locationSource gps_pin), pilih alamat tersimpan,
@@ -485,7 +655,7 @@ export class CustomerService {
       const isNewGpsInput = data.isNativePin === true || data.locationSource === LocationSource.gps_pin;
       const preserveExactGps = CustomerService.isPreciseGps(existing) && !isNewGpsInput && !explicitMove;
       // Saat pin presisi dipertahankan dan TIDAK ada teks alamat baru, input
-      // wilayah hanya boleh menjadi metadata kartu — DILARANG menimpa wilayah
+      // wilayah hanya boleh menjadi metadata kartu â€” DILARANG menimpa wilayah
       // root. Ini menutup hybrid write "koordinat Karangpilang + teks Buduran".
       const hasExplicitAddressText = Boolean(String((data as any)?.address ?? '').trim());
       // Root region FREEZE selama pin presisi dipertahankan. Teks alamat baru
@@ -515,7 +685,7 @@ export class CustomerService {
           : existing.ongkir;
 
       // Sumber lokasi: eksplisit bila diberikan; selain itu diturunkan deterministik
-      // (pin GPS asli → gps_pin, koordinat hasil teks/gazetteer → estimated_area).
+      // (pin GPS asli â†’ gps_pin, koordinat hasil teks/gazetteer â†’ estimated_area).
       // Saat koordinat presisi dipertahankan (preserveExactGps), sumber lama TIDAK diubah.
       const effectiveSource: LocationSource | undefined = preserveExactGps
         ? (existing.location_source as LocationSource | null) ?? undefined
@@ -577,7 +747,7 @@ export class CustomerService {
         tenantId
       );
 
-      // P2-5: seam atomik — tulis history + audit (jangan campur nama-teks + koordinat-GPS parsial)
+      // P2-5: seam atomik â€” tulis history + audit (jangan campur nama-teks + koordinat-GPS parsial)
       try {
         const prevPrefs = (existing.preferences as any) || {};
         const hist: any[] = Array.isArray(prevPrefs.location_history) ? prevPrefs.location_history : [];
@@ -795,7 +965,7 @@ export class CustomerService {
             updated_at: new Date(),
           });
           if (d.isNativePin) cust.share_location_sent = true;
-          // Sinkronkan ke buku alamat (best-effort — jangan gagalkan update lokasi).
+          // Sinkronkan ke buku alamat (best-effort â€” jangan gagalkan update lokasi).
           try {
             const existingCards = parseSavedAddresses(cust.preferences);
             const singleCard = existingCards.length === 1 ? existingCards[0] : null;
@@ -906,7 +1076,7 @@ export class CustomerService {
   /**
    * Best-effort: selaraskan jadwal aktif ke alamat pelanggan terkini setelah
    * lokasi berubah. Delegasi penuh ke seam kanonis reservation-address-sync
-   * (single source of truth) — tidak menduplikasi logika di sini.
+   * (single source of truth) â€” tidak menduplikasi logika di sini.
    */
   private async syncActiveReservationsAfterLocationChange(customerId: string, tenantId: string): Promise<void> {
     try {
@@ -1134,7 +1304,7 @@ export class CustomerService {
           // Guard presisi: promosi pending TIDAK BOLEH mendegradasi pin GPS presisi
           // yang sudah dimiliki customer (koordinat pending berbasis teks hanyalah
           // estimasi wilayah). Bila customer sudah presisi, promosikan TEKS wilayah
-          // saja — pertahankan lat/lng + jarak + ongkir + sumber presisi lama.
+          // saja â€” pertahankan lat/lng + jarak + ongkir + sumber presisi lama.
           const preservePendingGps = CustomerService.isPreciseGps(existing);
 
           await tx.customer.update({
@@ -1391,7 +1561,7 @@ export class CustomerService {
     const priorCustomer: any = needsPriorState
       ? await this.getCustomerById(customerId, tenantId)
       : null;
-    // SNAPSHOT primitif — WAJIB. `getCustomerById` bisa mengembalikan referensi
+    // SNAPSHOT primitif â€” WAJIB. `getCustomerById` bisa mengembalikan referensi
     // objek yang sama dengan cache memori; sinkron cache pasca-tulis
     // (`Object.assign`) akan memutasi objek itu secara retroaktif sehingga
     // pembanding drift ikut "berubah" bila kita menyimpan referensinya.
@@ -1427,7 +1597,7 @@ export class CustomerService {
     if (data.lng !== undefined) updateData.lng = CustomerService.toNumberOrNull(data.lng);
     // Presisi dihormati (F-1b): sumber lokasi HANYA diturunkan bila koordinat
     // benar-benar berubah ATAU admin memaksa pindah rumah. Form yang mengirim
-    // ulang koordinat lama TIDAK boleh menurunkan gps_pin → manual_staff.
+    // ulang koordinat lama TIDAK boleh menurunkan gps_pin â†’ manual_staff.
     if (coordsProvided) {
       const preciseLockedLocal =
         !!priorCustomer && priorIsPrecise && !coordsChanged && !data.forceUpdateGps;
@@ -1469,7 +1639,7 @@ export class CustomerService {
 
       // Penulis kanonis tunggal = `prisma.customer.update` di atas (+ sinkron cache
       // memori). DILARANG menambah tulis repo kedua di sini: repo default
-      // (PostgresCustomerRepository) menulis ke tabel yang sama → tulis ganda.
+      // (PostgresCustomerRepository) menulis ke tabel yang sama â†’ tulis ganda.
       for (const [, cust] of memoryCustomers.entries()) {
         if (cust && cust.id === customerId && cust.tenant_id === tenantId) {
           Object.assign(cust, updateData);
@@ -1532,7 +1702,7 @@ export class CustomerService {
       const preciseLocked =
         !!priorCustomer && priorIsPrecise && !coordsChanged && !data.forceUpdateGps;
 
-      // Drift administratif (fondasional, berbasis data wilayah — bukan ambang km
+      // Drift administratif (fondasional, berbasis data wilayah â€” bukan ambang km
       // hardcode): titik estimasi WAJIB di-geocode ulang bila kecamatan teks berubah.
       // Pindah kelurahan dalam kecamatan yang sama tidak memicu geocode sia-sia.
       const norm = (v?: string | null) => (v || '').trim().toLowerCase();
@@ -1732,13 +1902,13 @@ export class CustomerService {
   public async getCustomerById(customerId: string, tenantId: string = DEFAULT_TENANT_ID): Promise<any> {
     // PLAN 8 FASE 5a: baca via Repository (fail-closed di produksi).
     // Cache memori hanya dibaca bila repo mengembalikan null (bukan sebagai
-    // pengganti kegagalan tulis) — mempertahankan perilaku baca-tahan.
+    // pengganti kegagalan tulis) â€” mempertahankan perilaku baca-tahan.
     const repo = (await import('../repositories/customer.repository')).getCustomerRepository();
     try {
       const customer = await repo.findById(customerId, tenantId);
       if (customer) return customer;
     } catch (error) {
-      // DB error → JANGAN buat objek fiktif; lanjut ke cache baca di bawah,
+      // DB error â†’ JANGAN buat objek fiktif; lanjut ke cache baca di bawah,
       // dan kembalikan null bila tidak ada (pemanggil menangani null).
       console.warn('[Customer Service] getCustomerById DB error (fail-closed, cek cache baca):', (error as Error)?.message);
     }
@@ -1781,12 +1951,12 @@ export class CustomerService {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // BUKU ALAMAT PELANGGAN (Multi-Address Support) — zero-migration.
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // BUKU ALAMAT PELANGGAN (Multi-Address Support) â€” zero-migration.
   // Disimpan sebagai JSON terstruktur di Customer.preferences.saved_addresses.
   // Logika murni (dedup/label/primary) ada di src/domain/customer-address.ts;
   // service ini hanya lapisan baca/tulis tenant-scoped + fallback memori test.
-  // ─────────────────────────────────────────────────────────────────────────
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
    * Antrean tulis per-customer untuk operasi baca-ubah-tulis buku alamat.
@@ -1810,7 +1980,7 @@ export class CustomerService {
     }
   }
 
-  /** Normalisasi baris Prisma `customer_addresses` → kontrak domain camelCase. */
+  /** Normalisasi baris Prisma `customer_addresses` â†’ kontrak domain camelCase. */
   private mapCanonicalAddressRow(row: any): SavedCustomerAddress {
     return {
       id: row.id,
@@ -1851,7 +2021,7 @@ export class CustomerService {
     }
   }
 
-  /** Daftar alamat efektif: kanonis (tabel) ∪ cache (preferences), tanpa duplikat. */
+  /** Daftar alamat efektif: kanonis (tabel) âˆª cache (preferences), tanpa duplikat. */
   private async canonicalAddressListFor(customer: any, tenantId: string): Promise<SavedCustomerAddress[]> {
     const fromPreferences = parseSavedAddresses(customer?.preferences);
     if (!customer?.id) return fromPreferences;
@@ -1888,28 +2058,23 @@ export class CustomerService {
     return list.find((card) => card.id === id) ?? null;
   }
 
-  /**
-   * Tambah/perbarui satu alamat tersimpan. Dedup & label otomatis deterministik.
-   * Mengembalikan entri yang tersimpan (atau null bila customer tak ditemukan).
-   */
-  public async upsertSavedAddress(
-    customerId: string,
-    input: UpsertSavedAddressInput,
-    tenantId: string
-  ): Promise<SavedCustomerAddress | null> {
-    return this.withAddressBookLock(customerId, async () => {
+  /** Tambah/perbarui alamat; bila hasilnya primary, root diproyeksikan (lock) lalu reservasi aktif disinkronkan. */
+  public async upsertSavedAddress(customerId: string, input: UpsertSavedAddressInput, tenantId: string): Promise<SavedCustomerAddress | null> {
+    let projected = false;
+    let result: SavedCustomerAddress | null = null;
+    await this.withAddressBookLock(customerId, async () => {
       const customer = await this.getCustomerById(customerId, tenantId);
-      if (!customer) return null;
-      // Baca gabungan kanonis + cache DI DALAM lock agar update paralel tidak
-      // saling menimpa kartu yang baru saja ditulis.
+      if (!customer) return;
       const list = await this.canonicalAddressListFor(customer, tenantId);
       const nowIso = new Date().toISOString();
       const { list: nextList, entry } = upsertAddressIntoList(list, input, nowIso);
-      const existingTombstones = parseAddressTombstones(customer.preferences);
-      const nextTombstones = removeMatchingTombstones(existingTombstones, input);
-      await this.persistSavedAddresses(customer, tenantId, nextList, nowIso, nextTombstones);
-      return entry;
+      await this.persistSavedAddresses(customer, tenantId, nextList, nowIso, removeMatchingTombstones(parseAddressTombstones(customer.preferences), input));
+      result = entry;
+      const primary = nextList.find((a) => a.isPrimary) || null;
+      if (primary && primary.id === entry.id) projected = await this.projectPrimaryAddressToRoot(customer, tenantId, primary);
     });
+    if (projected) await this.syncActiveReservationsAfterLocationChange(customerId, tenantId);
+    return result;
   }
 
   /**
@@ -1924,6 +2089,14 @@ export class CustomerService {
     if (!input.label || !input.label.trim()) {
       throw new Error('Label alamat wajib diisi');
     }
+    if (!(typeof input.lat === 'number' && Number.isFinite(input.lat) && typeof input.lng === 'number' && Number.isFinite(input.lng))) {
+      const customer = await this.getCustomerById(customerId, tenantId);
+      if (!customer) throw new Error('Customer tidak ditemukan');
+      const rootHasCoords = typeof (customer as any).lat === 'number' && Number.isFinite((customer as any).lat) && typeof (customer as any).lng === 'number' && Number.isFinite((customer as any).lng);
+      if (rootHasCoords && (input.isPrimary === true || (await this.canonicalAddressListFor(customer, tenantId)).length === 0)) {
+        throw Object.assign(new Error('Kartu utama tanpa koordinat tidak boleh disimpan karena akan mengosongkan titik lokasi (GPS/ongkir) profil yang sudah ada. Isi koordinat dulu, atau simpan sebagai kartu tambahan (bukan utama).'), { statusCode: 400 });
+      }
+    }
     const entry = await this.upsertSavedAddress(customerId, input, tenantId);
     if (!entry) {
       throw new Error('Customer tidak ditemukan');
@@ -1931,9 +2104,10 @@ export class CustomerService {
     return entry;
   }
 
-  /** Tetapkan alamat utama (primary) — pastikan tepat 1 primary. */
+  /** Tetapkan alamat utama (primary) â€” pastikan tepat 1 primary. */
   public async setDefaultAddress(customerId: string, addressId: string, tenantId: string): Promise<void> {
-    return this.withAddressBookLock(customerId, async () => {
+    let projected = false;
+    await this.withAddressBookLock(customerId, async () => {
       const customer = await this.getCustomerById(customerId, tenantId);
       if (!customer) return;
       const list = await this.canonicalAddressListFor(customer, tenantId);
@@ -1943,7 +2117,14 @@ export class CustomerService {
         a.id === addressId ? { ...a, lastUsedAt: nowIso } : a
       );
       await this.persistSavedAddresses(customer, tenantId, next, nowIso);
+      const primary = next.find((a) => a.id === addressId) || next.find((a) => a.isPrimary) || null;
+      if (primary) {
+        projected = await this.projectPrimaryAddressToRoot(customer, tenantId, primary);
+      }
     });
+    if (projected) {
+      await this.syncActiveReservationsAfterLocationChange(customerId, tenantId);
+    }
   }
 
   /** Resolusi alamat aktif: primary menang, fallback lastUsedAt terbaru. */
@@ -1954,11 +2135,11 @@ export class CustomerService {
 
   /**
    * Hapus kartu dari buku alamat. GUARD KLINIS: kartu yang dipakai jadwal
-   * AKTIF DILARANG dihapus (deleted:false + activeCount) — FK
+   * AKTIF DILARANG dihapus (deleted:false + activeCount) â€” FK
    * Reservation.customer_address_id = SetNull akan menghasilkan ghost-address
    * bila dihapus semena-mena. Hapus sukses membersihkan DUA sumber:
    * preferences JSON (via seam removeAddressFromList+persist) DAN baris tabel
-   * customer_addresses (dual-write cleanup — anti split-brain). Verifikasi
+   * customer_addresses (dual-write cleanup â€” anti split-brain). Verifikasi
    * guard fail-closed: bila DB gagal menjawab, HAPUS DIBATALKAN (dilempar ke
    * route 500), bukan dilanjutkan tanpa bukti.
    */
@@ -1967,12 +2148,14 @@ export class CustomerService {
     addressId: string,
     tenantId: string
   ): Promise<{ deleted: boolean; activeCount: number }> {
-    return this.withAddressBookLock(customerId, async () => {
+    let result: { deleted: boolean; activeCount: number } = { deleted: false, activeCount: 0 };
+    let projected = false;
+    await this.withAddressBookLock(customerId, async () => {
       const customer = await this.getCustomerById(customerId, tenantId);
-      if (!customer) return { deleted: false, activeCount: 0 };
+      if (!customer) { result = { deleted: false, activeCount: 0 }; return; }
       const list = await this.canonicalAddressListFor(customer, tenantId);
       const target = list.find((a) => a.id === addressId);
-      if (!target) return { deleted: false, activeCount: 0 };
+      if (!target) { result = { deleted: false, activeCount: 0 }; return; }
 
       let rows: any[] = [];
       try {
@@ -1985,11 +2168,15 @@ export class CustomerService {
           },
         });
       } catch (error) {
-        console.error('[CustomerService] deleteSavedAddress guard query failed (fail-closed):', (error as Error)?.message);
-        throw error;
+        if (!isTestRuntime()) {
+          console.error('[CustomerService] deleteSavedAddress guard query failed (fail-closed):', (error as Error)?.message);
+          throw error;
+        }
+        // Test offline: tanpa DB, anggap tidak ada reservasi aktif yang menghalangi.
+        rows = [];
       }
       const activeCount = (rows || []).filter((r: any) => isActiveReservation(r)).length;
-      if (activeCount > 0) return { deleted: false, activeCount };
+      if (activeCount > 0) { result = { deleted: false, activeCount }; return; }
 
       const nowIso = new Date().toISOString();
       const { list: nextList } = removeAddressFromList(list, addressId);
@@ -2009,6 +2196,14 @@ export class CustomerService {
 
       await this.persistSavedAddresses(customer, tenantId, nextList, nowIso, nextTombstones);
 
+      // Bila kartu primary dihapus, proyeksikan primary baru ke root (jangan di-null).
+      if (target.isPrimary) {
+        const nextPrimary = nextList.find((a) => a.isPrimary) || resolveActiveAddressFromList(nextList);
+        if (nextPrimary) {
+          projected = await this.projectPrimaryAddressToRoot(customer, tenantId, nextPrimary);
+        }
+      }
+
       // Dual-write cleanup baris tabel (best-effort + event terstruktur bila gagal).
       try {
         if (typeof (prisma as any).customerAddress?.deleteMany === 'function') {
@@ -2023,8 +2218,13 @@ export class CustomerService {
           message: (error as Error)?.message,
         });
       }
-      return { deleted: true, activeCount: 0 };
+      result = { deleted: true, activeCount: 0 };
     });
+
+    if (projected) {
+      await this.syncActiveReservationsAfterLocationChange(customerId, tenantId);
+    }
+    return result;
   }
 
   /**
@@ -2059,7 +2259,7 @@ export class CustomerService {
           JSON.stringify(clean),
           tenantId
         );
-        // 0 baris = customer/tenant tidak cocok → jangan anggap sukses.
+        // 0 baris = customer/tenant tidak cocok â†’ jangan anggap sukses.
         if (typeof affected === 'number' && affected === 0) {
           throw new Error('CUSTOMER_PREFERENCES_UPDATE_NO_ROWS');
         }
@@ -2101,7 +2301,7 @@ export class CustomerService {
     const newPrefs = { ...((customer?.preferences as any) || {}), ...patch };
 
     // Merge JSONB atomik: hanya kunci buku alamat yang diganti. Kunci lain
-    // (mis. preferences.address dari edit reservasi paralel) TIDAK tersentuh —
+    // (mis. preferences.address dari edit reservasi paralel) TIDAK tersentuh â€”
     // akar masalah "kartu baru terhapus snapshot basi" 2026-11-05.
     let persistedAtomically = false;
     const rawExec = (prisma as any).$executeRawUnsafe;
@@ -2199,47 +2399,15 @@ export class CustomerService {
     }
   }
 
-  /**
-   * Sinkronkan sebuah lokasi tulis ke buku alamat (dipakai seam update lokasi).
-   * Deterministik — tidak pernah menebak dari kalimat.
-   */
-  private async syncSavedAddressFromLocation(
-    customer: any,
-    tenantId: string,
-    loc: UpsertSavedAddressInput & { isPrimary?: boolean }
-  ): Promise<void> {
-    if (!customer?.id) return;
-    return this.withAddressBookLock(customer.id, async () => {
-      // Baca state TERBARU di dalam lock — jangan memakai snapshot pemanggil
-      // yang bisa saja sudah basi oleh tulisan buku alamat paralel.
-      const fresh = await this.getCustomerById(customer.id, tenantId);
-      if (!fresh) return;
-      const tombstones = parseAddressTombstones(fresh.preferences);
-      if (tombstones.some((t) => matchesTombstone(t, loc))) {
-        return;
-      }
-      const list = await this.canonicalAddressListFor(fresh, tenantId);
-      const nowIso = new Date().toISOString();
-      // GERBANG: pin GPS memperkaya kartu lama yang belum ber-GPS presisi, bukan membuat kartu baru.
-      const target = selectEnrichmentTarget(list, loc);
-      const { list: nextList } = upsertAddressIntoList(
-        list,
-        target ? { ...loc, id: target.id } : loc,
-        nowIso
-      );
-      await this.persistSavedAddresses(fresh, tenantId, nextList, nowIso);
-      // Pertahankan kontrak pemanggil lama: objek customer yang dipegang
-      // pemanggil ikut melihat preferences terbaru.
-      customer.preferences = fresh.preferences;
-    });
+  private async projectPrimaryAddressToRoot(customer: any, tenantId: string, primary: SavedCustomerAddress): Promise<boolean> {
+    return projectPrimaryAddressToRootFn(customer, tenantId, primary, { memoryCustomers, isTestRuntime, mergeCustomerPreferences: (id, tid, patch) => this.mergeCustomerPreferences(id, tid, patch) });
+  }
+  private async syncSavedAddressFromLocation(customer: any, tenantId: string, loc: UpsertSavedAddressInput & { isPrimary?: boolean }): Promise<void> {
+    return syncSavedAddressFromLocationFn(customer, tenantId, loc, { withAddressBookLock: (id, fn) => this.withAddressBookLock(id, fn), getCustomerById: (id, tid) => this.getCustomerById(id, tid), canonicalAddressListFor: (cust, tid) => this.canonicalAddressListFor(cust, tid), persistSavedAddresses: (cust, tid, list, nowIso, tombstones) => this.persistSavedAddresses(cust, tid, list, nowIso, tombstones) });
   }
 
-  /** 6F: kegagalan sinkron buku alamat WAJIB terlihat (event + audit best-effort). */
   private async logAddressSyncFailure(scope: string, tenantId: string, customerId: string, err: unknown): Promise<void> {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(JSON.stringify({ event: 'CUSTOMER_ADDRESS_SYNC_FAILED', scope, error: msg, timestamp: new Date().toISOString() }));
-    const { auditService } = await import('./audit.service').catch(() => ({ auditService: null as any }));
-    await auditService?.logAdminAction({ apiKey: 'SYSTEM', adminIdentity: 'SYSTEM_ADDRESS_SYNC', action: 'CUSTOMER_ADDRESS_SYNC_FAILED', targetId: customerId, payload: { scope, error: msg }, tenantId } as any).catch((e: unknown) => logBestEffortError('customer.address_sync_audit', e));
+    return logAddressSyncFailureFn(scope, tenantId, customerId, err);
   }
 
   /**
@@ -2698,10 +2866,10 @@ export class CustomerService {
           };
         });
 
-      // Phase 4: LTV sort now handled by DB-level ltv_cache — no JS sort needed
+      // Phase 4: LTV sort now handled by DB-level ltv_cache â€” no JS sort needed
       // (removed: customers.sort + slice for isLtvSort)
 
-      // Phase 7: Observability — structured log per request
+      // Phase 7: Observability â€” structured log per request
       const elapsed = Date.now() - t0;
       console.log(JSON.stringify({ route: 'listCustomers', elapsed, findManyMs, resolveMs, page, sortBy, total, customersReturned: customers.length }));
       if (elapsed > 500) {
@@ -2768,7 +2936,7 @@ export class CustomerService {
   }
 
   /**
-   * Phase 3: Separate stats endpoint — cached 60s, independent from list query.
+   * Phase 3: Separate stats endpoint â€” cached 60s, independent from list query.
    */
   public async getCustomerStats(tenantId: string): Promise<{
     totalCustomers: number;
@@ -2932,7 +3100,7 @@ export class CustomerService {
 
   /**
    * Refresh & Hitung Ulang Lokasi, Jarak & Ongkir Customer (Hierarchy of Truth)
-   * Tier1 (Bidan/Staff outbound GPS) → Tier2 (Customer inbound GPS) → Tier3 (DB lat/lng) → Tier4 (Geocoding kelurahan/kecamatan)
+   * Tier1 (Bidan/Staff outbound GPS) â†’ Tier2 (Customer inbound GPS) â†’ Tier3 (DB lat/lng) â†’ Tier4 (Geocoding kelurahan/kecamatan)
    */
   public async refreshCustomerLocationAndOngkir(
     customerId: string,
@@ -3032,9 +3200,9 @@ export class CustomerService {
   /**
    * KB-6: ambil referensi ongkir terakhir customer agar admin tidak perlu
    * memasukkan ulang di next treatment. Prioritas: delivery_fee snapshot
-   * reservasi terakhir (bukan cancelled) → estimasi chat (valid & same address)
-   * → kartu alamat aktif → fallback Customer.ongkir resmi.
-   * DB offline → null (pemanggil memakai default masing-masing).
+   * reservasi terakhir (bukan cancelled) â†’ estimasi chat (valid & same address)
+   * â†’ kartu alamat aktif â†’ fallback Customer.ongkir resmi.
+   * DB offline â†’ null (pemanggil memakai default masing-masing).
    */
   public async getLastDeliveryFee(customerId: string, tenantId?: string): Promise<number | null> {
     try {

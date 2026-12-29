@@ -66,6 +66,7 @@ describe('Staff Complete & Payment Idempotency Tests (F4)', () => {
         status: 'completed',
         booking_date: new Date('2026-11-10T03:00:00Z'),
         purchase_occurred_at: existingDate,
+        payment_verified_at: existingDate,
         purchase_value: 120000,
         payment_method: 'TRANSFER',
         proof_url: 'https://cdn.example.com/proof.jpg',

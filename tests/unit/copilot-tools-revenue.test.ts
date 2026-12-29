@@ -110,7 +110,8 @@ describe('query_revenue tool (Fase 4 — rekap pendapatan & omzet)', () => {
         purchase_value: 200_000,
         discount_amount: 25_000,
         delivery_fee: 15_000,
-        purchase_occurred_at: new Date('2026-11-04T04:00:00Z'), // Lunas
+        purchase_occurred_at: new Date('2026-11-04T04:00:00Z'),
+        payment_verified_at: new Date('2026-11-04T04:05:00Z'), // Lunas terverifikasi
         treatment_detail: 'Pijat Bayi',
         assigned_staff: { id: 's1', name: 'Bidan Rina' },
       } as any,
@@ -152,5 +153,25 @@ describe('query_revenue tool (Fase 4 — rekap pendapatan & omzet)', () => {
     expect(row.pendingAmount).toBe(160_000);
     expect(row.basis).toBe('booking_date');
     expect(row.statusFilter).toBe('all_non_cancelled');
+  });
+
+  it('purchase_occurred_at tanpa payment_verified_at dihitung pending', async () => {
+    vi.spyOn(prisma.reservation, 'findMany').mockResolvedValueOnce([
+      {
+        booking_date: new Date('2026-11-04T03:00:00Z'),
+        purchase_value: 100_000,
+        discount_amount: 0,
+        delivery_fee: 10_000,
+        purchase_occurred_at: new Date('2026-11-04T04:00:00Z'),
+        payment_verified_at: null,
+        treatment_detail: 'Pijat Bayi',
+        assigned_staff: { id: 's1', name: 'Bidan Rina' },
+      } as any,
+    ]);
+
+    const result = await queryRevenue.run(tenantId, { dateFrom: '2026-11-04', groupBy: 'day' });
+    expect(result.summaryFacts.bookingValue).toBe(110_000);
+    expect(result.summaryFacts.lunasRevenue).toBe(0);
+    expect(result.summaryFacts.pendingRevenue).toBe(110_000);
   });
 });

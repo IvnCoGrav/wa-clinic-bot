@@ -442,7 +442,9 @@ export class CronService {
         where: {
           tenant_id: tenantId,
           purchase_review_status: 'pending',
-          purchase_occurred_at: { lt: twentyFourHoursAgo },
+          // Fase 2: purchase_occurred_at tidak lagi ditulis oleh jalur moderasi/CAPI.
+          // Gunakan created_at agar alert umur antrean moderasi tetap berfungsi.
+          created_at: { lt: twentyFourHoursAgo },
         },
       });
 

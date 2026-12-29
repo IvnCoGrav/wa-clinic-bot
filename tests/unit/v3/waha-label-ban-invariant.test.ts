@@ -86,6 +86,74 @@ describe('WAHA Label Ban Invariant (Mandat Mutlak)', () => {
     ).toHaveLength(0);
   });
 
+  it('applyChatLabelsByWahaIds HANYA boleh dipanggil dari src/services/label-sync.service.ts', () => {
+    const violations = scanSrc(
+      /\.(applyChatLabelsByWahaIds)\(/,
+      (rel) => rel === 'src/integrations/waha/client.ts' || rel === 'src/services/label-sync.service.ts'
+    );
+    expect(
+      violations,
+      `[WAHA LABEL OPT-IN VIOLATION] applyChatLabelsByWahaIds hanya boleh dipanggil oleh seam labelSyncService:\n${violations.join('\n')}`
+    ).toHaveLength(0);
+
+    // Penegak gerbang flag: seam wajib membaca flag tenant sebelum memanggil WAHA.
+    // Strip komentar agar assertion tidak bisa dipuaskan oleh teks komentar.
+    const seamRaw = fs.readFileSync(path.join(SRC_DIR, 'services/label-sync.service.ts'), 'utf8');
+    const seam = seamRaw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    expect(seam).toMatch(/sync_labels_to_whatsapp/);
+    const flagIdx = seam.indexOf('sync_labels_to_whatsapp');
+    const callIdx = seam.indexOf('.applyChatLabelsByWahaIds(');
+    expect(flagIdx, 'flag sync_labels_to_whatsapp harus ada di kode aktif seam').toBeGreaterThan(-1);
+    expect(callIdx, 'pemanggilan applyChatLabelsByWahaIds harus ada di kode aktif seam').toBeGreaterThan(-1);
+    expect(flagIdx).toBeLessThan(callIdx);
+  });
+
+  it('DILARANG membuat/menghapus label WAHA (createLabel/deleteLabel/updateLabel) di seluruh src/', () => {
+    const violations = scanSrc(
+      /\.(createLabel|deleteLabel|updateLabel)\(/,
+      () => false
+    );
+    expect(violations, `[WAHA LABEL BAN VIOLATION] ${violations.join('\n')}`).toHaveLength(0);
+  });
+
+  it('getChatLabelObjectsOrNull hanya diizinkan di webhook.route.ts (read-only) + definisi client', () => {
+    const violations = scanSrc(
+      /\.getChatLabelObjectsOrNull\(/,
+      (rel) =>
+        [
+          'src/integrations/waha/client.ts',
+          'src/routes/webhook.route.ts',
+        ].includes(rel)
+    );
+    expect(violations, `[WAHA LABEL READ VIOLATION] ${violations.join('\n')}`).toHaveLength(0);
+  });
+
+  it('getChatLabelsOrNull hanya diizinkan di webhook.route.ts (read-only) + definisi client/mock', () => {
+    const violations = scanSrc(
+      /\.getChatLabelsOrNull\(/,
+      (rel) =>
+        [
+          'src/integrations/waha/client.ts',
+          'src/routes/webhook.route.ts',
+          'src/cli/mock-waha-client.ts',
+        ].includes(rel)
+    );
+    expect(violations, `[WAHA LABEL READ VIOLATION] ${violations.join('\n')}`).toHaveLength(0);
+  });
+
+  it('getLidLookup* hanya diizinkan di label-identity/pin-sync + definisi client (read-only)', () => {
+    const violations = scanSrc(
+      /\.getLidLookup(ForLid|ForPhone)\(/,
+      (rel) =>
+        [
+          'src/integrations/waha/client.ts',
+          'src/services/label-identity.service.ts',
+          'src/services/pin-sync.service.ts',
+        ].includes(rel)
+    );
+    expect(violations, `[WAHA LID LOOKUP VIOLATION] ${violations.join('\n')}`).toHaveLength(0);
+  });
+
   it('sanity: pemindai benar-benar mendeteksi pelanggaran dan menghormati pengecualian', () => {
     const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'waha-ban-'));
     try {

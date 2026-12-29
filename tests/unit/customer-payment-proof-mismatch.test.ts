@@ -85,7 +85,10 @@ describe('Payment Receipt Mismatch Detection & Red Badge Data Layer (Unit Tests)
       expect(updateData.receipt_amount).toBe(250000);
       expect(updateData.raw_text).toContain('[RECEIPT_AMOUNT:250000]');
       expect(updateData.raw_text).not.toContain('[TRANSFER_MISMATCH:');
-      expect(updateData.needs_staff_verification).toBe(false);
+      // Fase 2 / CG-2: match resmi => auto-verified, needs_staff_verification (flag slot) tidak disentuh.
+      expect(updateData.purchase_occurred_at).toBeInstanceOf(Date);
+      expect(updateData.payment_verified_at).toBeInstanceOf(Date);
+      expect(updateData.needs_staff_verification).toBeUndefined();
     });
 
     it('2. UNDERPAID (Kurang Bayar): Struk Rp 150.000 vs Tagihan Rp 250.000 -> isMismatch: true & Red Badge Flag', async () => {
@@ -126,7 +129,10 @@ describe('Payment Receipt Mismatch Detection & Red Badge Data Layer (Unit Tests)
       expect(updateData.receipt_amount).toBe(150000);
       // Downside Guard: harga layanan asli tetap 230000, tidak ditimpa
       expect(updateData.purchase_value).toBe(230000);
-      expect(updateData.needs_staff_verification).toBe(true);
+      // Fase 2: mismatch/underpaid => butuh verifikasi, jangan tulis kolom kasir.
+      expect(updateData.purchase_occurred_at).toBeUndefined();
+      expect(updateData.payment_verified_at).toBeUndefined();
+      expect(updateData.needs_staff_verification).toBeUndefined();
       expect(updateData.raw_text).toContain('[RECEIPT_AMOUNT:150000]');
       expect(updateData.raw_text).toContain('[TRANSFER_MISMATCH:TRANSFER=150000;EXPECTED=250000;DIFF=-100000]');
     });
@@ -167,7 +173,9 @@ describe('Payment Receipt Mismatch Detection & Red Badge Data Layer (Unit Tests)
 
       const updateData = updateSpy.mock.calls[0][0].data;
       expect(updateData.receipt_amount).toBe(300000);
-      expect(updateData.needs_staff_verification).toBe(true);
+      expect(updateData.purchase_occurred_at).toBeUndefined();
+      expect(updateData.payment_verified_at).toBeUndefined();
+      expect(updateData.needs_staff_verification).toBeUndefined();
       expect(updateData.raw_text).toContain('[RECEIPT_AMOUNT:300000]');
       expect(updateData.raw_text).toContain('[TRANSFER_MISMATCH:TRANSFER=300000;EXPECTED=250000;DIFF=50000]');
     });
@@ -252,7 +260,9 @@ describe('Payment Receipt Mismatch Detection & Red Badge Data Layer (Unit Tests)
       expect(result.receiptAmount).toBe(270000);
 
       const updateData = updateSpy.mock.calls[0][0].data;
-      expect(updateData.needs_staff_verification).toBe(false);
+      expect(updateData.purchase_occurred_at).toBeInstanceOf(Date);
+      expect(updateData.payment_verified_at).toBeInstanceOf(Date);
+      expect(updateData.needs_staff_verification).toBeUndefined();
       expect(updateData.purchase_value).toBe(300000);
       expect(updateData.raw_text).not.toContain('[TRANSFER_MISMATCH:');
     });

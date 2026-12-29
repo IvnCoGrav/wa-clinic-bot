@@ -95,14 +95,15 @@ describe('selectPaymentProofCandidate (Domain Murni — Candidate Selection Engi
     expect(result.candidate?.id).toBe('res-completed-3h');
   });
 
-  it('5. completed tapi sudah lunas: Ditolak dan tidak dipilih', () => {
+  it('5. completed tapi sudah lunas terverifikasi: Ditolak dan tidak dipilih', () => {
     const candidateAlreadyPaid: CandidateReservation = {
       id: 'res-already-paid',
       status: 'completed',
       booking_date: new Date(baseNow.getTime() - 3 * 3600 * 1000),
       created_at: new Date(baseNow.getTime() - 24 * 3600 * 1000),
       expectedTotal: 200000,
-      purchase_occurred_at: new Date(baseNow.getTime() - 2 * 3600 * 1000), // sudah lunas
+      purchase_occurred_at: new Date(baseNow.getTime() - 2 * 3600 * 1000),
+      payment_verified_at: new Date(baseNow.getTime() - 2 * 3600 * 1000), // sudah lunas terverifikasi
       proof_url: '/media/payment-proofs/sample.jpg',
     };
 
@@ -115,6 +116,28 @@ describe('selectPaymentProofCandidate (Domain Murni — Candidate Selection Engi
 
     expect(result.candidate).toBeNull();
     expect(result.scoreExplanation).toBe('ALL_ALREADY_PAID_OR_PROVEN');
+  });
+
+  it('5b. legacy anomaly (purchase_occurred_at ada tapi payment_verified_at null, tanpa proof) tetap kandidat', () => {
+    const legacyAnomaly: CandidateReservation = {
+      id: 'res-legacy-anomaly',
+      status: 'confirmed',
+      booking_date: new Date(baseNow.getTime() + 2 * 3600 * 1000),
+      created_at: new Date(baseNow.getTime() - 24 * 3600 * 1000),
+      expectedTotal: 200000,
+      purchase_occurred_at: new Date(baseNow.getTime() - 24 * 3600 * 1000),
+      payment_verified_at: null,
+      proof_url: null,
+    };
+
+    const result = selectPaymentProofCandidate({
+      candidates: [legacyAnomaly],
+      signalAmount: 200000,
+      transferDate: baseNow,
+      now: baseNow,
+    });
+
+    expect(result.candidate?.id).toBe('res-legacy-anomaly');
   });
 
   it('6. Nominal kembar: Dua reservasi nominal sama -> pilih yang jadwalnya paling dekat dari tanggal transfer', () => {

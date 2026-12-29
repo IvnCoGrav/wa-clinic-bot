@@ -66,7 +66,7 @@ describe('Admin Customer Label (DB-column) API', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.body);
     expect(body.success).toBe(true);
-    expect(body.data.dbOnly).toBe(true);
+    expect(body.data.wahaSync).toBe('disabled');
 
     const refreshed = await customerService.getCustomerById(customerId, DEFAULT_TENANT_ID);
     expect(refreshed.is_hold_labeled).toBe(true);
@@ -148,7 +148,7 @@ describe('Admin Customer Label (DB-column) API', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.body);
     expect(body.success).toBe(true);
-    expect(body.data.dbOnly).toBe(true);
+    expect(body.data.wahaSync).toBe('disabled');
     const refreshed = await customerService.getCustomerById(customerId, DEFAULT_TENANT_ID);
     expect(refreshed.is_hold_labeled).toBe(true);
   });

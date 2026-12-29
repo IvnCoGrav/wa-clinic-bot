@@ -72,6 +72,7 @@ export interface LiveChatItem {
   isManualUnread?: boolean;
   isPinned?: boolean;
   pinnedAt?: string | null;
+  isFavorite?: boolean;
   isAwaitingReply?: boolean;
   /** Pulse alert (Fase 4): percakapan butuh respon segera (SLA-breach). */
   isFrustrated?: boolean;
@@ -83,6 +84,7 @@ export interface LiveChatItem {
   activeHoldReservation?: {
     id: string;
     booking_date: string | null;
+    created_at?: string | null;
     treatment_category?: string | null;
     treatment_detail?: string | null;
     assigned_staff_id?: string | null;
@@ -95,6 +97,7 @@ export interface LiveChatItem {
   activeConfirmedReservation?: {
     id: string;
     booking_date: string | null;
+    created_at?: string | null;
     treatment_category?: string | null;
     treatment_detail?: string | null;
     assigned_staff_id?: string | null;
@@ -107,6 +110,7 @@ export interface LiveChatItem {
   activePendingReservation?: {
     id: string;
     booking_date: string | null;
+    created_at?: string | null;
     treatment_category?: string | null;
     treatment_detail?: string | null;
     assigned_staff_id?: string | null;

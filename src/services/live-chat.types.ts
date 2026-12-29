@@ -39,6 +39,7 @@ export interface LiveChatConversationItem {
   isManualUnread: boolean;
   isPinned: boolean;
   pinnedAt: Date | null;
+  isFavorite?: boolean;
   isAwaitingReply: boolean;
   /** Pulse alert (Fase 4): true bila percakapan butuh respon segera (SLA/SLA-breach). */
   isFrustrated?: boolean;
@@ -82,6 +83,7 @@ export interface LiveChatConversationItem {
 export interface LiveChatReservationItem {
   id: string;
   booking_date: string | null;
+  created_at?: string | null;
   status?: string | null;
   treatment_category?: string | null;
   treatment_detail?: string | null;
@@ -92,6 +94,8 @@ export interface LiveChatReservationItem {
   receipt_amount?: number | null;
   delivery_fee?: number | null;
   purchase_occurred_at?: string | null;
+  payment_verified_at?: string | null;
+  paymentState?: { state: 'LUNAS_TERVERIFIKASI' | 'PERLU_VERIFIKASI' | 'TAGIH_DI_TEMPAT'; reason: 'PROOF_PENDING' | 'LEGACY_ANOMALY' | null } | null;
   needs_staff_verification?: boolean;
   raw_text?: string | null;
   assigned_staff_id?: string | null;

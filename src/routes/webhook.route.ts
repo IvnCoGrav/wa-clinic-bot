@@ -42,6 +42,8 @@ dotenv.config();
 // dan logika identitas JID punya seam sendiri. Re-export menjaga kontrak lama.
 export { handleLabelChatEvent } from '../services/ingress/label-event.service';
 import { handleLabelChatEvent } from '../services/ingress/label-event.service';
+import { handleFavoritesUpdateEvent } from '../services/ingress/favorites-event.service';
+import { labelIdentityService } from '../services/label-identity.service';
 
 
 /**
@@ -149,6 +151,11 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       }
 
       const tenantWaha = await getWahaClientForTenant(resolvedTenantId);
+
+      if (event.event === 'favorites.update') {
+        await handleFavoritesUpdateEvent(event, resolvedTenantId);
+        return reply.status(200).send({ status: 'FAVORITES_EVENT_PROCESSED' });
+      }
 
       if (event.event === 'label.chat.added' || event.event === 'label.chat.deleted') {
         await handleLabelChatEvent(event, resolvedTenantId);
@@ -1450,13 +1457,33 @@ export async function webhookRoutes(fastify: FastifyInstance) {
         if (customer && customer.labels_synced_at !== null && typeof customer.is_hold_labeled === 'boolean') {
           hasHoldLabel = customer.is_hold_labeled;
         } else {
-          if (labels === null) {
-            labels = await tenantWaha.getChatLabelsOrNull(chatId);
-          }
-          if (labels !== null) {
-            hasHoldLabel = labels.some(l => l.toLowerCase() === 'hold');
-            const isAdmin = labels.some(l => l.toLowerCase() === 'admin');
-            customerService.setLabelFlags(phone, { isAdminLabeled: isAdmin, isHoldLabeled: hasHoldLabel }, resolvedTenantId).catch((_scErr3) => logBestEffortError('webhook.customer_setLabelFlags', _scErr3));
+          const labelObjs = await tenantWaha.getChatLabelObjectsOrNull(chatId);
+          if (labelObjs !== null) {
+            let isAdmin = false;
+            let holdLabelId: string | null = null;
+            let adminLabelId: string | null = null;
+            for (const obj of labelObjs) {
+              const res = await labelIdentityService.resolveInternalLabelByWahaId(resolvedTenantId, obj.id);
+              let flags: { isHold: boolean; isAdmin: boolean };
+              if (res.status === 'found') {
+                flags = labelIdentityService.classifyInternalLabelFlags(res.label.name);
+                if (flags.isHold && !holdLabelId) holdLabelId = res.label.id;
+                if (flags.isAdmin && !adminLabelId) adminLabelId = res.label.id;
+              } else if (res.status === 'unavailable') {
+                flags = labelIdentityService.classifyInternalLabelFlags(obj.name);
+              } else {
+                console.warn(`[WEBHOOK HOLD] IGNORED waha_label_id=${obj.id} (nama="${obj.name}") belum dipetakan — tanpa fallback nama.`);
+                continue;
+              }
+              if (flags.isHold) hasHoldLabel = true;
+              if (flags.isAdmin) isAdmin = true;
+            }
+            customerService.setLabelFlags(
+              phone,
+              { isAdminLabeled: isAdmin, isHoldLabeled: hasHoldLabel },
+              resolvedTenantId,
+              { holdLabelId, adminLabelId }
+            ).catch((_scErr3) => logBestEffortError('webhook.customer_setLabelFlags', _scErr3));
           }
         }
 

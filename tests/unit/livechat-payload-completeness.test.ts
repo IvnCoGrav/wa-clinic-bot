@@ -98,7 +98,7 @@ describe('LiveChat banner payload completeness (F-A)', () => {
     expect(out.activeConfirmedReservation?.id).toBe('running-1');
   });
 
-  it('adversarial jendela: en_route lampau gugur; pending null tetap aktif', () => {
+  it('adversarial jendela: en_route lampau gugur; pending null tanpa created_at fail-safe, dengan created_at segar aktif', () => {
     const past = conv();
     past.customer.reservations = [
       { id: 'er-old', status: 'en_route', booking_date: new Date(Date.now() - 4 * 60 * 60 * 1000) },
@@ -106,11 +106,29 @@ describe('LiveChat banner payload completeness (F-A)', () => {
     const outPast: any = serialize(past);
     expect(outPast.hasUpcomingBooking).toBe(false);
 
-    const nullPending = conv();
-    nullPending.customer.reservations = [{ id: 'p-null', status: 'pending', booking_date: null }];
-    const outNull: any = serialize(nullPending);
-    expect(outNull.hasPendingBooking).toBe(true);
-    expect(outNull.activePendingReservation?.id).toBe('p-null');
+    // Pending tanpa booking_date & tanpa created_at => fail-safe (tidak aktif selamanya).
+    const nullPendingNoCreated = conv();
+    nullPendingNoCreated.customer.reservations = [{ id: 'p-null', status: 'pending', booking_date: null, created_at: null }];
+    const outNoCreated: any = serialize(nullPendingNoCreated);
+    expect(outNoCreated.hasPendingBooking).toBe(false);
+    expect(outNoCreated.activePendingReservation).toBeNull();
+
+    // Pending tanpa booking_date tapi created_at masih segar (<=7 hari) => aktif.
+    const nullPendingFresh = conv();
+    nullPendingFresh.customer.reservations = [
+      { id: 'p-null-fresh', status: 'pending', booking_date: null, created_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString() },
+    ];
+    const outFresh: any = serialize(nullPendingFresh);
+    expect(outFresh.hasPendingBooking).toBe(true);
+    expect(outFresh.activePendingReservation?.id).toBe('p-null-fresh');
+
+    // Pending tanpa booking_date & created_at basi (>7 hari) => gugur.
+    const nullPendingStale = conv();
+    nullPendingStale.customer.reservations = [
+      { id: 'p-null-stale', status: 'pending', booking_date: null, created_at: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString() },
+    ];
+    const outStale: any = serialize(nullPendingStale);
+    expect(outStale.hasPendingBooking).toBe(false);
   });
 
   it('adversarial: customer ramping (tanpa preferences) tetap punya raw_text untuk seam baca', () => {

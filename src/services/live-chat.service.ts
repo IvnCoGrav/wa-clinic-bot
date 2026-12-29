@@ -239,6 +239,7 @@ export class LiveChatService {
               include: { assigned_staff: { select: { id: true, name: true } } },
               orderBy: { created_at: 'desc' },
             },
+            labels: { include: { label: true } },
           },
         });
         if (hydrated) cust = hydrated;

@@ -162,6 +162,8 @@ export const LiveChatMonitor: React.FC = () => {
     refreshTotalUnread,
     triggerDebouncedSearch,
     handleTogglePin,
+    handleToggleFavorite,
+    favoritePendingId,
     refreshPinState,
     handleToggleReadStatus,
     handleMarkAllAsRead,
@@ -1172,6 +1174,9 @@ export const LiveChatMonitor: React.FC = () => {
             handleRelease={handleRelease}
             handleTakeover={handleTakeover}
             handleToggleReadStatus={handleToggleReadStatus}
+            handleTogglePin={handleTogglePin}
+            handleToggleFavorite={handleToggleFavorite}
+            favoritePendingId={favoritePendingId}
             copilotOpen={copilotOpen}
             setCopilotOpen={setCopilotOpen}
             showFormReservasiBanner={showFormReservasiBanner}
@@ -1368,6 +1373,8 @@ export const LiveChatMonitor: React.FC = () => {
         allLabels={allLabels}
         togglingLabelId={togglingLabelId}
         handleTogglePin={handleTogglePin}
+        handleToggleFavorite={handleToggleFavorite}
+        favoritePendingId={favoritePendingId}
         handleToggleReadStatus={handleToggleReadStatus}
         handleTakeover={handleTakeover}
         handleRelease={handleRelease}

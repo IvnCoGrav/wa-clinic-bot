@@ -60,10 +60,24 @@ const loyaltyIntegrityMigration = fs.existsSync(loyaltyIntegrityMigrationPath)
   : '';
 
 // Diperbarui Fase 6 (2026-12-23): partial unique index slot loyalty (anti race klaim ganda).
-const NEW_LATEST_MIGRATION_DIR_NAME = '20261223120000_loyalty_slot_unique_index';
-const loyaltySlotMigrationPath = path.join(root, 'prisma/migrations', NEW_LATEST_MIGRATION_DIR_NAME, 'migration.sql');
+const LOYALTY_SLOT_MIGRATION_DIR_NAME = '20261223120000_loyalty_slot_unique_index';
+const loyaltySlotMigrationPath = path.join(root, 'prisma/migrations', LOYALTY_SLOT_MIGRATION_DIR_NAME, 'migration.sql');
 const loyaltySlotMigration = fs.existsSync(loyaltySlotMigrationPath)
   ? fs.readFileSync(loyaltySlotMigrationPath, 'utf8')
+  : '';
+
+// Diperbarui Fase 1 label-sync LID-aware (2026-12-24): flag opt-in sync label WA + peta LID.
+const LABEL_SYNC_LID_AWARE_MIGRATION_DIR_NAME = '20261224120000_label_sync_lid_aware';
+const labelSyncLidAwareMigrationPath = path.join(root, 'prisma/migrations', LABEL_SYNC_LID_AWARE_MIGRATION_DIR_NAME, 'migration.sql');
+const labelSyncLidAwareMigration = fs.existsSync(labelSyncLidAwareMigrationPath)
+  ? fs.readFileSync(labelSyncLidAwareMigrationPath, 'utf8')
+  : '';
+
+// Diperbarui Fase 1 payment_verified_at (2026-12-29): SSOT verifikasi kasir reservasi (additive).
+const NEW_LATEST_MIGRATION_DIR_NAME = '20261229090000_add_payment_verified_at';
+const paymentVerifiedAtMigrationPath = path.join(root, 'prisma/migrations', NEW_LATEST_MIGRATION_DIR_NAME, 'migration.sql');
+const paymentVerifiedAtMigration = fs.existsSync(paymentVerifiedAtMigrationPath)
+  ? fs.readFileSync(paymentVerifiedAtMigrationPath, 'utf8')
   : '';
 
 const PIN_SYNC_MIGRATION_DIR_NAME = '20261214110000_add_tenant_sync_pin_whatsapp';
@@ -122,6 +136,9 @@ describe('Migrasi kolom pin percakapan (P0)', () => {
     // Migrasi pin kolom percakapan tetap ada dan mendahului migrasi terbaru.
     expect(dirs).toContain(MIGRATION_DIR_NAME);
     expect(MIGRATION_DIR_NAME < NEW_LATEST_MIGRATION_DIR_NAME).toBe(true);
+    // Migrasi loyalty slot juga harus mendahului migrasi terbaru.
+    expect(dirs).toContain(LOYALTY_SLOT_MIGRATION_DIR_NAME);
+    expect(LOYALTY_SLOT_MIGRATION_DIR_NAME < NEW_LATEST_MIGRATION_DIR_NAME).toBe(true);
   });
 });
 
@@ -204,9 +221,60 @@ describe('Migrasi pin_state_changed_at percakapan (pin-reverse-sync Fase 1)', ()
 
 describe('Migrasi partial unique index slot loyalty (Fase 6, 2026-12-23)', () => {
   it('membuat partial unique index slot aktif (PENDING/CONFIRMED, reservation_id NOT NULL) secara idempoten', () => {
-    expect(loyaltySlotMigration, `migrasi belum ada: ${NEW_LATEST_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(loyaltySlotMigration, `migrasi belum ada: ${LOYALTY_SLOT_MIGRATION_DIR_NAME}`).not.toBe('');
     expect(loyaltySlotMigration).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS\s+"?loyalty_redemptions_active_slot_uidx"?/i);
     expect(loyaltySlotMigration).toMatch(/ON\s+"?loyalty_redemptions"?\s*\(\s*"?tenant_id"?\s*,\s*"?customer_id"?\s*,\s*"?cycle_number"?\s*,\s*"?treatment_number"?\s*\)/i);
     expect(loyaltySlotMigration).toMatch(/WHERE\s+"?status"?\s+IN\s*\(\s*'PENDING'\s*,\s*'CONFIRMED'\s*\)\s+AND\s+"?reservation_id"?\s+IS\s+NOT\s+NULL/i);
+  });
+});
+
+describe('Migrasi label-sync LID-aware (Fase 1, 2026-12-24)', () => {
+  it('menambah flag opt-in tenant sync_labels_to_whatsapp (default false, aditif) secara idempoten', () => {
+    expect(labelSyncLidAwareMigration, `migrasi belum ada: ${LABEL_SYNC_LID_AWARE_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(labelSyncLidAwareMigration).toMatch(
+      /ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "sync_labels_to_whatsapp" BOOLEAN NOT NULL DEFAULT false/i
+    );
+  });
+
+  it('menambah pemetaan waha_label_id pada labels + unique index per tenant', () => {
+    expect(labelSyncLidAwareMigration).toMatch(
+      /ALTER TABLE "labels" ADD COLUMN IF NOT EXISTS "waha_label_id" TEXT/i
+    );
+    expect(labelSyncLidAwareMigration).toMatch(
+      /CREATE UNIQUE INDEX IF NOT EXISTS "labels_tenant_id_waha_label_id_key"\s+ON "labels"\("tenant_id", "waha_label_id"\)/i
+    );
+  });
+
+  it('membuat tabel whatsapp_lid_map dengan unique (tenant_id,lid) dan index (tenant_id,phone)', () => {
+    expect(labelSyncLidAwareMigration).toMatch(/CREATE TABLE IF NOT EXISTS "whatsapp_lid_map"/i);
+    expect(labelSyncLidAwareMigration).toMatch(/"lid" TEXT NOT NULL/i);
+    expect(labelSyncLidAwareMigration).toMatch(/"phone" TEXT NOT NULL/i);
+    expect(labelSyncLidAwareMigration).toMatch(
+      /CREATE UNIQUE INDEX IF NOT EXISTS "whatsapp_lid_map_tenant_id_lid_key"\s+ON "whatsapp_lid_map"\("tenant_id", "lid"\)/i
+    );
+    expect(labelSyncLidAwareMigration).toMatch(
+      /CREATE INDEX IF NOT EXISTS "whatsapp_lid_map_tenant_id_phone_idx"\s+ON "whatsapp_lid_map"\("tenant_id", "phone"\)/i
+    );
+  });
+
+  it('schema.prisma mendeklarasikan kolom/ tabel label-sync LID-aware', () => {
+    expect(schema).toMatch(/sync_labels_to_whatsapp\s+Boolean\s+@default\(false\)/);
+    const labelModel = schema.match(/model Label \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(labelModel).toMatch(/\bwaha_label_id\s+String\?/);
+    expect(schema).toMatch(/model WhatsappLidMap \{[\s\S]*?\n\}/);
+  });
+});
+
+describe('Migrasi payment_verified_at reservasi (Fase 1, 2026-12-29)', () => {
+  it('menambah kolom payment_verified_at nullable secara aditif', () => {
+    expect(paymentVerifiedAtMigration, `migrasi belum ada: ${NEW_LATEST_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(paymentVerifiedAtMigration).toMatch(
+      /ALTER TABLE "reservations"\s+ADD COLUMN "payment_verified_at" TIMESTAMP\(3\);/i
+    );
+  });
+
+  it('schema.prisma mendeklarasikan payment_verified_at nullable di Reservation', () => {
+    const reservationModel = schema.match(/model Reservation \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(reservationModel).toMatch(/\bpayment_verified_at\s+DateTime\?/);
   });
 });

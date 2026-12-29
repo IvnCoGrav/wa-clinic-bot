@@ -20,6 +20,7 @@ export interface CandidateReservation {
   created_at: Date | string;
   expectedTotal: number;
   purchase_occurred_at?: Date | string | null;
+  payment_verified_at?: Date | string | null;
   proof_url?: string | null;
   [key: string]: any;
 }
@@ -56,10 +57,12 @@ export function selectPaymentProofCandidate(
     return { candidate: null, isExactAmountMatch: false, scoreExplanation: 'NO_CANDIDATES' };
   }
 
-  // 1. Filter: Reservasi yang belum lunas dan belum memiliki bukti bayar
+  // 1. Filter: Reservasi yang belum terverifikasi kasir dan belum memiliki bukti bayar.
+  // Fase 2: purchase_occurred_at lama (legacy anomaly) BUKAN alasan skip; yang skip adalah
+  // payment_verified_at (kasir sudah verifikasi).
   const eligible = candidates.filter((c) => {
     if (TERMINAL_STATUS_SET.has(String(c.status || '').toLowerCase())) return false;
-    if (c.purchase_occurred_at) return false;
+    if (c.payment_verified_at) return false;
     if (c.proof_url && c.proof_url.trim()) return false;
     return true;
   });

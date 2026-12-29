@@ -247,6 +247,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
 
   // Payment Recording Modal State
   const [paymentModalTask, setPaymentModalTask] = useState<StaffTask | null>(null);
+  const [paymentModalMode, setPaymentModalMode] = useState<'record' | 'proofOnly'>('record');
   // Hanya benih metode awal untuk form; pilihan metode sesudahnya dipegang modal.
   const [paymentInitialMethod, setPaymentInitialMethod] = useState<PaymentMethod>('CASH');
   const [submittingPayment, setSubmittingPayment] = useState(false);
@@ -1713,10 +1714,12 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
     if (e) e.stopPropagation();
 
     const patientName = task.customerName || 'Bunda';
+    const isTagih = task.pricing?.paymentStatus === 'TAGIH_DI_TEMPAT';
+    const isPendingProof = task.pricing?.paymentStatus === 'PERLU_VERIFIKASI' && task.pricing?.paymentStateReason !== 'LEGACY_ANOMALY';
+    const isLegacyAnomaly = task.pricing?.paymentStatus === 'PERLU_VERIFIKASI' && task.pricing?.paymentStateReason === 'LEGACY_ANOMALY';
 
     // Safety Guard pelunasan (lapis UI; backend `completeTask` tetap gerbang akhir):
-    // tagihan belum lunas → tawarkan catat pembayaran dulu, bukan langsung selesai.
-    if (task.pricing?.paymentStatus === 'TAGIH_DI_TEMPAT') {
+    if (isTagih) {
       const proceedUnpaid = await confirm({
         title: 'Pembayaran Belum Lunas',
         message: `Pasien ${patientName} memiliki tagihan ${formatRupiah(
@@ -1727,7 +1730,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
         danger: true,
       });
       if (!proceedUnpaid) {
-        setPaymentModalTask(task);
+        openPaymentRecord(task);
         return;
       }
     }
@@ -1744,10 +1747,21 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
         handleOpenUpdateLocationModal(task);
         return;
       }
-    } else if (task.pricing?.paymentStatus !== 'TAGIH_DI_TEMPAT') {
+    } else if (isLegacyAnomaly) {
+      const confirmed = await confirm({
+        title: 'Selesaikan Kunjungan (Belum Terverifikasi)',
+        message: `Pembayaran untuk ${patientName} perlu diverifikasi admin. Kunjungan akan dicatat selesai sebagai belum terverifikasi.\n\nLanjutkan selesaikan kunjungan?`,
+        confirmText: 'Ya, Selesaikan Kunjungan',
+        cancelText: 'Batal',
+        danger: true,
+      });
+      if (!confirmed) return;
+    } else if (!isTagih) {
       const confirmed = await confirm({
         title: 'Selesaikan Kunjungan',
-        message: `Tandai kunjungan & tindakan untuk ${patientName} telah selesai dilakukan?`,
+        message: isPendingProof
+          ? `Bukti pembayaran ${patientName} masih menunggu verifikasi admin. Tandai kunjungan & tindakan sudah selesai?`
+          : `Tandai kunjungan & tindakan untuk ${patientName} telah selesai dilakukan?`,
         confirmText: 'Ya, Kunjungan Selesai',
         cancelText: 'Batal',
       });
@@ -1756,7 +1770,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
 
     setCompletingVisitId(task.reservationId);
     try {
-      const forceUnpaid = task.pricing?.paymentStatus === 'TAGIH_DI_TEMPAT';
+      const forceUnpaid = isTagih || isLegacyAnomaly;
       const res = await apiRequest(`/api/staff/reservations/${task.reservationId}/complete`, {
         method: 'POST',
         body: JSON.stringify({ forceUnpaid }),
@@ -1797,16 +1811,23 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
 
     const patientName = task.customerName || 'Bunda';
     const isLunas = task.pricing?.paymentStatus === 'LUNAS';
+    const isPerluVerifikasi = task.pricing?.paymentStatus === 'PERLU_VERIFIKASI';
 
-    const confirmTitle = isLunas ? 'Konfirmasi Tagihan (Status: Lunas)' : 'Kirim Info Pembayaran ke WhatsApp';
+    const confirmTitle = isLunas
+      ? 'Konfirmasi Tagihan (Status: Lunas Terverifikasi)'
+      : isPerluVerifikasi
+        ? 'Konfirmasi Tagihan (Menunggu Verifikasi)'
+        : 'Kirim Info Pembayaran ke WhatsApp';
     const confirmMessage = isLunas
-      ? `Pasien ${patientName} tercatat SUDAH LUNAS.\n\nApakah Anda tetap ingin mengirimkan informasi rekening/QRIS ke nomor WhatsApp pasien?`
-      : `Kirim rincian pembayaran, barcode QRIS, dan nomor rekening bank resmi klinik langsung ke nomor WhatsApp ${patientName}?`;
+      ? `Pasien ${patientName} tercatat sudah lunas terverifikasi.\n\nApakah Anda tetap ingin mengirimkan informasi rekening/QRIS ke nomor WhatsApp pasien?`
+      : isPerluVerifikasi
+        ? `Status pembayaran ${patientName} masih menunggu verifikasi admin.\n\nTetap kirim informasi rekening/QRIS ke WhatsApp pasien?`
+        : `Kirim rincian pembayaran, barcode QRIS, dan nomor rekening bank resmi klinik langsung ke nomor WhatsApp ${patientName}?`;
 
     const confirmed = await confirm({
       title: confirmTitle,
       message: confirmMessage,
-      confirmText: isLunas ? 'Tetap Kirim' : 'Ya, Kirim Sekarang',
+      confirmText: isLunas || isPerluVerifikasi ? 'Tetap Kirim' : 'Ya, Kirim Sekarang',
       cancelText: 'Batal',
     });
 
@@ -1948,6 +1969,69 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
     }
   };
 
+  const openPaymentRecord = (task: StaffTask, initialMethod: PaymentMethod = 'CASH') => {
+    setPaymentModalMode('record');
+    setPaymentInitialMethod(initialMethod);
+    setPaymentModalTask(task);
+  };
+
+  const handleOpenPaymentContext = (task: StaffTask) => {
+    const status = task.pricing.paymentStatus;
+    if (status === 'TAGIH_DI_TEMPAT') {
+      openPaymentRecord(task, 'CASH');
+      return;
+    }
+    if (task.pricing.proofUrl) {
+      setZoomImageKind('proof');
+      setZoomImageUrl(task.pricing.proofUrl);
+      return;
+    }
+    setPaymentModalMode('proofOnly');
+    setPaymentInitialMethod('CASH');
+    setPaymentModalTask(task);
+  };
+
+  const handleOpenProofUpload = (task: StaffTask) => {
+    setPaymentModalMode('proofOnly');
+    setPaymentInitialMethod('CASH');
+    setPaymentModalTask(task);
+  };
+
+  const handleSubmitProof = async (proofImageB64: string) => {
+    if (!paymentModalTask) return;
+    setSubmittingPayment(true);
+    try {
+      const res = await apiRequest(`/api/staff/reservations/${paymentModalTask.reservationId}/payment-proof`, {
+        method: 'POST',
+        body: JSON.stringify({ proofImageB64 }),
+      });
+      if (res?.success) {
+        const targetId = paymentModalTask.reservationId;
+        const newProofUrl: string | null = res.data?.proofUrl ?? null;
+        const applyProof = (t: StaffTask): StaffTask =>
+          t.reservationId === targetId
+            ? { ...t, pricing: { ...t.pricing, proofUrl: newProofUrl ?? t.pricing.proofUrl ?? null } }
+            : t;
+        setTasks((prev) => prev.map(applyProof));
+        setCompletedTasks((prev) => prev.map(applyProof));
+        setUpcomingTasks((prev) => prev.map(applyProof));
+        setSelectedTask((prev) => (prev ? applyProof(prev) : null));
+        setDetailModalTask((prev) => (prev ? applyProof(prev) : null));
+        toast('Bukti pembayaran berhasil diunggah. Status kasir tidak berubah.', 'success');
+        setPaymentModalTask(null);
+        setPaymentModalMode('record');
+        // Refresh agar badge/state (mis. LEGACY_ANOMALY -> PROOF_PENDING) langsung sinkron.
+        void fetchTasks(false, scopeFilter);
+      } else {
+        toast(`Gagal: ${res?.error || 'Terjadi kesalahan saat unggah bukti'}`, 'error');
+      }
+    } catch (err: any) {
+      toast(`Gagal: ${err?.message || 'Terjadi kesalahan jaringan'}`, 'error');
+    } finally {
+      setSubmittingPayment(false);
+    }
+  };
+
   // Catat pembayaran: modal sudah memegang state form, di sini hanya API dan
   // penyegaran daftar tugas.
   const handleSubmitPayment = async (method: PaymentMethod, proofImageB64: string | null) => {
@@ -1970,6 +2054,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
         const targetId = paymentModalTask.reservationId;
         const newProofUrl: string | null = res.data?.proofUrl ?? proofImageB64 ?? null;
         const newMethod: string | null = res.data?.paymentMethod ?? method;
+        const nextStatus: 'LUNAS' | 'PERLU_VERIFIKASI' = awaiting ? 'PERLU_VERIFIKASI' : 'LUNAS';
+        const nextLabel = awaiting ? 'Menunggu Verifikasi Bukti' : 'Lunas Terverifikasi';
 
         if (awaiting) {
           toast(
@@ -1977,28 +2063,25 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
             'info'
           );
         } else {
-          toast(`Pembayaran Rp ${paymentModalTask.pricing.totalFee.toLocaleString('id-ID')} berhasil dicatat!`, 'success');
+          toast(`Pembayaran Rp ${paymentModalTask.pricing.totalFee.toLocaleString('id-ID')} berhasil dicatat.`, 'success');
         }
 
         const applyPaymentState = (t: StaffTask): StaffTask =>
           t.reservationId === targetId
             ? {
                 ...t,
-                // Server adalah otoritas status penyelesaian kunjungan.
-                // Bila server menyatakan completed, kartu langsung berpindah ke tab Selesai.
                 status: res.data?.completed ? 'completed' : (res.data?.reservationStatus ?? t.status),
                 pricing: {
                   ...t.pricing,
-                  paymentStatus: awaiting ? 'PERLU_VERIFIKASI' : 'LUNAS',
-                  paymentStatusLabel: awaiting ? 'Perlu Verifikasi' : 'Lunas',
+                  paymentStatus: nextStatus,
+                  paymentStatusLabel: nextLabel,
+                  paymentStateReason: awaiting ? 'PROOF_PENDING' : null,
                   paymentMethod: newMethod,
                   proofUrl: newProofUrl ?? t.pricing.proofUrl ?? null,
                 },
               }
             : t;
 
-        // Sinkronisasi reaktif menyeluruh: kartu Hari Ini, Riwayat Selesai,
-        // Jadwal Mendatang, drawer chat terpilih, dan modal detail pasien.
         setTasks((prev) => prev.map(applyPaymentState));
         setCompletedTasks((prev) => prev.map(applyPaymentState));
         setUpcomingTasks((prev) => prev.map(applyPaymentState));
@@ -2007,6 +2090,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
 
         setPaymentModalTask(null);
         setPaymentInitialMethod('CASH');
+        setPaymentModalMode('record');
+        void fetchTasks(false, scopeFilter);
       } else {
         toast(`Gagal: ${res.error || 'Terjadi kesalahan saat simpan pembayaran'}`, 'error');
       }
@@ -2688,7 +2773,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
                       isSendingArrival={sendingArrivalId === task.reservationId}
                       isSupervisor={isSupervisor}
                       onOpenDetail={setDetailModalTask}
-                      onOpenPayment={setPaymentModalTask}
+                      onOpenPayment={handleOpenPaymentContext}
+                      onUploadProof={handleOpenProofUpload}
                       onReassign={setReassignModalTask}
                       onReassignStaffChange={setReassignSelectedStaffId}
                       onShowImage={(kind, url) => {
@@ -2730,7 +2816,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
                     onBackToList={handleBackToList}
                     onOpenDetail={setDetailModalTask}
                     onNavigate={requestNavigation}
-                    onOpenPayment={setPaymentModalTask}
+                    onOpenPayment={handleOpenPaymentContext}
                     onComplete={handleCompleteVisit}
                     onRecordArrival={handleRecordArrival}
                   />
@@ -2923,7 +3009,7 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
                   items={items}
                   isSendingPaymentInfo={isSendingPaymentInfo}
                   onOpenDetail={setDetailModalTask}
-                  onOpenPayment={setPaymentModalTask}
+                  onOpenPayment={handleOpenPaymentContext}
                   onOpenChat={handleOpenChat}
                   onOpenQris={handleOpenQrisFast}
                   onSendPaymentInfo={handleSendPaymentInfo}
@@ -3324,7 +3410,8 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
           chatOpen={isChatWindowOpen(detailModalTask)}
           onClose={() => setDetailModalTask(null)}
           onEditLocation={handleOpenUpdateLocationModal}
-          onOpenPayment={setPaymentModalTask}
+          onOpenPayment={handleOpenPaymentContext}
+          onUploadProof={handleOpenProofUpload}
           onSendPaymentInfo={handleSendPaymentInfo}
           isSendingPaymentInfo={isSendingPaymentInfo}
           onShowImage={(kind: DetailImageKind, url: string) => {
@@ -3346,13 +3433,16 @@ export const StaffToday: React.FC<StaffTodayProps> = ({ defaultTab }) => {
           loadingPaymentInfo={loadingPaymentInfo}
           initialMethod={paymentInitialMethod}
           submitting={submittingPayment}
+          mode={paymentModalMode}
           onClose={() => {
             setPaymentModalTask(null);
             setPaymentInitialMethod('CASH');
+            setPaymentModalMode('record');
           }}
           onOpenQris={() => setQrisZoomModal(true)}
           onCopyAccount={handleCopyAccountNumber}
           onSubmit={handleSubmitPayment}
+          onSubmitProof={handleSubmitProof}
         />
       )}
 

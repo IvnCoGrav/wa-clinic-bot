@@ -60,6 +60,7 @@ describe('Reservation Status Transition Guard Tests (Fase 0 - A-001 & A-002)', (
       booking_date: new Date(),
       assigned_staff_id: 'staff-1',
       purchase_occurred_at: new Date(),
+        payment_verified_at: new Date(),
     };
 
     vi.mocked(prisma.reservation.findUnique).mockResolvedValue(mockHoldRes as any);
@@ -93,6 +94,7 @@ describe('Reservation Status Transition Guard Tests (Fase 0 - A-001 & A-002)', (
       booking_date: futureDate,
       assigned_staff_id: 'staff-1',
       purchase_occurred_at: new Date(),
+        payment_verified_at: new Date(),
     };
 
     vi.mocked(prisma.reservation.findUnique).mockResolvedValue(mockFutureRes as any);

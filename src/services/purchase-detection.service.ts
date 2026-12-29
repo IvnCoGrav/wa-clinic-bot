@@ -146,8 +146,10 @@ export async function maybeFirePurchaseEvent(params: {
       return true;
     };
 
-    // Sudah ditahan menunggu review admin → perbarui nilainya jika ada revisi nominal baru, tapi jangan re-queue
-    if (reservation.purchase_review_status === 'pending' && reservation.purchase_occurred_at) {
+    // Sudah ditahan menunggu review admin: perbarui nilainya jika ada revisi nominal baru, tapi jangan re-queue.
+    // Fase 2 (2026-12-29): status pending saja sudah cukup; DILARANG bergantung pada purchase_occurred_at
+    // karena kolom kasir itu tidak boleh ditulis oleh heuristik chat.
+    if (reservation.purchase_review_status === 'pending') {
       let value: number | undefined;
       if (/payment|pembayaran|total\s*[:=]|treatment\s*[:=]/i.test(text)) {
         try {
@@ -213,9 +215,9 @@ export async function maybeFirePurchaseEvent(params: {
     }
 
     // Queue-First: SELALU tahan ke moderasi. Flag tenant auto_send_purchase_capi diabaikan (deprecated).
-    // Uang dicatat (purchase_occurred_at) tapi event TIDAK dikirim — menunggu approve-purchase.
+    // Fase 2 (2026-12-29): heuristik chat HANYA menahan antrean moderasi CAPI.
+    // DILARANG menulis purchase_occurred_at / payment_verified_at (state kasir).
     const updateData: any = {
-      purchase_occurred_at: new Date(),
       purchase_value: finalValue,
       purchase_review_status: 'pending',
     };

@@ -402,7 +402,7 @@ export const AddressBookDrawer: React.FC<AddressBookDrawerProps> = ({
     if (coordsChanged) {
       const ok = await confirm({
         title: 'Perbarui Koordinat Kartu?',
-        message: 'Perubahan koordinat kartu akan ikut memperbarui jadwal aktif yang menggunakan rumah ini.',
+        message: 'Perubahan koordinat kartu akan ikut memperbarui jadwal aktif yang menggunakan rumah ini. Jika kartu ini alamat utama, profil lokasi (jarak/ongkir) pelanggan juga ikut disinkronkan.',
         confirmText: 'Ya, Perbarui',
       });
       if (!ok) return;
@@ -441,7 +441,7 @@ export const AddressBookDrawer: React.FC<AddressBookDrawerProps> = ({
   const handleSetDefault = async (card: SavedAddress) => {
     const ok = await confirm({
       title: 'Jadikan Alamat Utama',
-      message: `Jadikan "${card.label}" alamat utama pelanggan? Alamat utama dipakai pencarian alamat baru berikutnya.`,
+      message: `Jadikan "${card.label}" alamat utama pelanggan? Ini akan memperbarui profil lokasi (jarak/ongkir) pelanggan ke alamat ini. Alamat pada reservasi yang sedang aktif TIDAK ikut berubah.`,
       confirmText: 'Jadikan Utama',
     });
     if (!ok) return;
@@ -645,7 +645,7 @@ export const AddressBookDrawer: React.FC<AddressBookDrawerProps> = ({
                   <span>{editDistanceKm != null ? `${editDistanceKm} km` : ''} {editOngkir != null ? `• Rp ${editOngkir.toLocaleString('id-ID')}` : ''}</span>
                 </div>
               ) : (
-                <p className="text-[10px] text-ink-3">Koordinat belum disetel (ongkir belum dihitung).</p>
+                <p className="text-[10px] text-warning">Koordinat belum disetel. Jarak & ongkir tidak bisa dihitung tanpa koordinat (isi link Maps atau cari alamat).</p>
               )}
             </div>
 
@@ -795,7 +795,7 @@ export const AddressBookDrawer: React.FC<AddressBookDrawerProps> = ({
                   <span>{newDistanceKm != null ? `${newDistanceKm} km` : ''} {newOngkir != null ? `• Rp ${newOngkir.toLocaleString('id-ID')}` : ''}</span>
                 </div>
               ) : (
-                <p className="text-[10px] text-ink-3">Koordinat belum disetel (ongkir belum dihitung).</p>
+                <p className="text-[10px] text-warning">Koordinat belum disetel. Jarak & ongkir tidak bisa dihitung tanpa koordinat (isi link Maps atau cari alamat).</p>
               )}
             </div>
 
@@ -913,7 +913,7 @@ export const AddressBookDrawer: React.FC<AddressBookDrawerProps> = ({
         <div className="p-3 border-t border-divider bg-surface-2 flex items-start gap-2 text-[11px] text-ink-3 shrink-0">
           <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warning" />
           <p>
-            Perubahan koordinat kartu akan otomatis memperbarui ongkir dan jadwal kunjungan aktif yang terhubung.
+            Perubahan koordinat kartu akan memperbarui ongkir dan jadwal aktif yang terhubung. Jika kartu utama diubah, profil lokasi (jarak/ongkir) pelanggan juga ikut disinkronkan.
           </p>
         </div>
     </Modal>

@@ -323,6 +323,10 @@ model Reservation {
   google_calendar_event_id String?
   purchase_event_sent_at   DateTime?
   purchase_occurred_at     DateTime?
+  /// SSOT verifikasi kasir: diisi HANYA saat uang benar diterima/diverifikasi
+  /// (recordPayment cocok, verifyReservationPayment, auto-proof terverifikasi).
+  /// NULL = belum terverifikasi, termasuk data lama yang hanya punya purchase_occurred_at.
+  payment_verified_at      DateTime?
   purchase_value           Int?
   /// Task 2.1 (A-014a/A-002): Snapshot event_id pasti yang dikirimkan ke Meta CAPI.
   /// Mencegah divergensi format ID saat resend/approval ulang.
@@ -920,6 +924,12 @@ model Tenant {
   // Sinkronisasi pin percakapan ke WhatsApp via WAHA App State. Default OFF —
   // fitur berisiko (mutasi App State); lihat docs/KNOWN_ISSUES.md #387.
   sync_pin_to_whatsapp      Boolean          @default(false)
+  // Opt-in per tenant (default OFF): sinkron label internal -> WhatsApp via WAHA.
+  // Hanya lewat seam labelSyncService; mapping ID di labels.waha_label_id. Lihat KNOWN_ISSUES #412.
+  sync_labels_to_whatsapp   Boolean          @default(false)
+  // Sinkronisasi Favorites sistem -> WhatsApp (App State full-list). Default OFF.
+  // Mutasi full-list berisiko (overwrite daftar + device_removed); lihat KNOWN_ISSUES #414.
+  sync_favorites_to_whatsapp Boolean         @default(false)
   waba_phone_number_id      String?
   waba_business_account_id  String?
   waba_access_token         String?
@@ -1179,11 +1189,15 @@ model Label {
   name        String
   color       String          @default("#008069")
   description String?
+  /// ID label di WAHA (string angka, mis. "7"). Pemetaan identitas label WAHA <-> internal
+  /// berbasis ID, BUKAN nama (duplikat nama "hold"/"Hold" di WAHA tidak ambigu).
+  waha_label_id String?
   created_at  DateTime        @default(now())
   updated_at  DateTime        @updatedAt
   customers   CustomerLabel[]
 
   @@unique([tenant_id, name])
+  @@unique([tenant_id, waha_label_id])
   @@index([tenant_id])
   @@map("labels")
 }
@@ -1199,6 +1213,46 @@ model CustomerLabel {
   @@index([customer_id])
   @@index([label_id])
   @@map("customer_labels")
+}
+
+/// Pemetaan LID WhatsApp <-> nomor HP, persisten per tenant (pengganti cache in-memory).
+/// Sumber: "waha_lids" (GET /lids/{lid}), "inbound_payload", "manual".
+model WhatsappLidMap {
+  id         String   @id @default(uuid())
+  tenant_id  String   @default("default-tenant")
+  lid        String
+  phone      String
+  source     String   @default("unknown")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([tenant_id, lid])
+  @@index([tenant_id, phone])
+  @@map("whatsapp_lid_map")
+}
+
+/// Daftar penuh chat Favorites WhatsApp (urutan = position), source of truth per tenant.
+/// Diisi dari event WAHA `favorites.update` (favoritesAction App State field 56) / API read-only.
+model WhatsappFavorite {
+  id         String   @id @default(uuid())
+  tenant_id  String   @default("default-tenant")
+  jid        String
+  position   Int
+  updated_at DateTime @updatedAt
+
+  @@unique([tenant_id, jid])
+  @@index([tenant_id, position])
+  @@map("whatsapp_favorites")
+}
+
+/// Metadata versi event terakhir untuk guard stale/out-of-order + idempotensi.
+model WhatsappFavoriteSync {
+  tenant_id     String    @id
+  last_event_at DateTime?
+  last_event_id String?
+  updated_at    DateTime  @updatedAt
+
+  @@map("whatsapp_favorites_sync")
 }
 
 model PushSubscription {

@@ -35,6 +35,7 @@ describe('Financial Analytics — kontrak KPI realisasi vs pipeline', () => {
           booking_date: new Date('2026-12-05T03:00:00Z'), // Tgl 5 WIB, sudah lewat
           status: 'completed',
           purchase_occurred_at: new Date('2026-12-05T04:00:00Z'),
+          payment_verified_at: new Date('2026-12-05T04:05:00Z'),
           payment_method: 'TRANSFER',
           purchase_value: 200000,
           discount_amount: 20000,
@@ -147,6 +148,36 @@ describe('Financial Analytics — kontrak KPI realisasi vs pipeline', () => {
     expect(res.kpi.repeatCustomersCount).toBe(1);
     expect(res.kpi.newCustomersCount).toBe(2);
     expect(res.kpi.repeatRatePercentage).toBe(33.3);
+  });
+
+  it('purchase_occurred_at ada tapi payment_verified_at kosong tidak dihitung lunas', async () => {
+    vi.spyOn(prisma.reservation, 'findMany').mockImplementation(async (args?: any) => {
+      if (args?.where?.status?.notIn) return [] as any[];
+      return [{
+        id: 'res-anomaly',
+        booking_date: new Date('2026-12-05T03:00:00Z'),
+        status: 'completed',
+        purchase_occurred_at: new Date('2026-12-05T04:00:00Z'),
+        payment_verified_at: null,
+        payment_method: 'TRANSFER',
+        purchase_value: 100000,
+        discount_amount: 0,
+        delivery_fee: 0,
+        treatment_detail: 'Baby Spa',
+        treatment_category: 'BABY',
+        is_repeat_order: false,
+        customer: { name: 'A', phone: '08123456789', ongkir: 0, kelurahan: 'X' },
+        assigned_staff: { id: 'stf-1', name: 'Bidan A', role: 'Terapis' },
+        items: [{ custom_name: 'Baby Spa', price: 100000 }],
+      }] as any[];
+    });
+    const res = await FinancialAnalyticsService.getMonthlyAnalytics('tenant-kpi', 2026, 12);
+    expect(res.kpi.lunasRevenue).toBe(0);
+    expect(res.kpi.pendingRevenue).toBe(100000);
+    expect(res.kpi.realizedLunasRevenue).toBe(0);
+    expect(res.kpi.realizedPendingRevenue).toBe(100000);
+    const transfer = res.paymentBreakdown.find((p) => p.method === 'TRANSFER');
+    expect(transfer).toBeUndefined();
   });
 
   it('metode pembayaran memisahkan INSTRUMENT dan STATUS kolektibilitas', async () => {

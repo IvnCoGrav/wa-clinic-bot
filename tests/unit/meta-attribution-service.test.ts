@@ -85,19 +85,14 @@ describe('meta-attribution.service', () => {
     });
     // MQL all-time tetap tenant-scoped
     expect(db.customer.count).toHaveBeenNthCalledWith(2, { where: { tenant_id: 't1', is_mql: true } });
-    // pending tetap all-time, tetapi selaras dengan filter antrean aktual
-    // (status dikecualikan, sandbox, dan kelayakan antrean).
+    // pending tetap all-time, selaras antrean aktual: pending tanpa booking_date tetap
+    // dihitung agar tidak hilang diam-diam (S2 review). Tetap tenant-scoped + exclude status/sandbox.
     expect(db.reservation.count).toHaveBeenNthCalledWith(3, {
       where: {
         tenant_id: 't1',
         purchase_review_status: 'pending',
         status: { notIn: ['cancelled', 'rejected', 'hold'] },
         customer: { is_sandbox_test: false },
-        OR: [
-          { booking_date: { not: null } },
-          { purchase_occurred_at: { not: null } },
-          { status: 'completed' },
-        ],
       },
     });
     expect(db.reservation.count).toHaveBeenNthCalledWith(4, {

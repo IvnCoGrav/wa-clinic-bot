@@ -41,6 +41,13 @@ import { computeItineraryDelays } from '../domain/delay-watchdog';
 import { isStaffTherapistRole } from '../domain/staff-role';
 import { getDelayWatchdogSettings } from '../config/delay-watchdog-config';
 import { logBestEffortError } from '../utils/safe-catch';
+import {
+  isPaymentVerified,
+  isLegacyUnverifiedPayment,
+  hasSubmittedProofEvidence,
+  getReservationPaymentState,
+  evaluateCompleteTaskPaymentGate,
+} from '../domain/reservation-payment';
 
 export interface StaffTaskAddress {
   kelurahan: string | null;
@@ -71,6 +78,8 @@ export interface StaffTaskPricing {
   totalFee: number;
   paymentStatus: 'LUNAS' | 'TAGIH_DI_TEMPAT' | 'PERLU_VERIFIKASI';
   paymentStatusLabel: string;
+  /** Alasan state PERLU_VERIFIKASI (untuk label/aksi UI terapis). */
+  paymentStateReason?: 'PROOF_PENDING' | 'LEGACY_ANOMALY' | null;
   /** Metode pembayaran tercatat (CASH/TRANSFER/QRIS) bila sudah lunas. */
   paymentMethod?: string | null;
   /** URL bukti transfer/QRIS yang diunggah terapis (null bila belum ada). */
@@ -137,26 +146,15 @@ async function buildStaffTaskPricing(
   context: 'today' | 'upcoming' | 'completed' = 'today'
 ): Promise<StaffTaskPricing> {
   const billing = await resolveReservationBilling(row, tenantId);
-  const isLunas = Boolean(row?.purchase_occurred_at);
-  // Bukti sudah masuk tetapi pembayaran belum diverifikasi = menunggu admin.
-  const awaitingVerification =
-    !isLunas && Boolean(row?.proof_url) && Boolean(row?.payment_method);
-  const paymentStatus: StaffTaskPricing['paymentStatus'] = isLunas
-    ? 'LUNAS'
-    : awaitingVerification
-      ? 'PERLU_VERIFIKASI'
-      : 'TAGIH_DI_TEMPAT';
-  const labels =
-    context === 'completed'
-      ? { lunas: 'Lunas (Selesai)', unpaid: 'Belum Lunas' }
-      : context === 'upcoming'
-        ? { lunas: 'Lunas', unpaid: 'Tagih di Tempat' }
-        : { lunas: 'Lunas (Online/Transfer)', unpaid: 'Tagih di Tempat (Tunai/Transfer)' };
-  const paymentStatusLabel = isLunas
-    ? labels.lunas
-    : awaitingVerification
-      ? 'Perlu Verifikasi'
-      : labels.unpaid;
+  const ps = getReservationPaymentState(row);
+  const paymentStatus: StaffTaskPricing['paymentStatus'] =
+    ps.state === 'LUNAS_TERVERIFIKASI' ? 'LUNAS' : ps.state === 'PERLU_VERIFIKASI' ? 'PERLU_VERIFIKASI' : 'TAGIH_DI_TEMPAT';
+  const paymentStatusLabel =
+    ps.state === 'LUNAS_TERVERIFIKASI'
+      ? 'Lunas Terverifikasi'
+      : ps.state === 'PERLU_VERIFIKASI'
+        ? (ps.reason === 'LEGACY_ANOMALY' ? 'Perlu Verifikasi Admin' : 'Menunggu Verifikasi Bukti')
+        : (context === 'completed' ? 'Belum Bayar' : 'Belum Bayar — Tagih di Tempat');
 
   return {
     treatmentFee: billing.treatmentFee,
@@ -165,6 +163,7 @@ async function buildStaffTaskPricing(
     totalFee: billing.totalFee,
     paymentStatus,
     paymentStatusLabel,
+    paymentStateReason: ps.reason,
     paymentMethod: row?.payment_method ?? null,
     proofUrl: row?.proof_url ?? null,
   };
@@ -547,11 +546,13 @@ export class StaffReservationService {
           discount_amount: true,
           delivery_fee: true,
           purchase_occurred_at: true,
+          payment_verified_at: true,
           updated_at: true,
           otw_sent_at: true,
           arrived_at: true,
           payment_method: true,
           proof_url: true,
+          receipt_reference: true,
           receipt_amount: true,
           items: { select: { price: true } },
           assigned_staff: {
@@ -928,8 +929,10 @@ export class StaffReservationService {
           discount_amount: true,
           delivery_fee: true,
           purchase_occurred_at: true,
+          payment_verified_at: true,
           payment_method: true,
           proof_url: true,
+          receipt_reference: true,
           receipt_amount: true,
           items: { select: { price: true } },
           customer: {
@@ -1192,11 +1195,13 @@ export class StaffReservationService {
           discount_amount: true,
           delivery_fee: true,
           purchase_occurred_at: true,
+          payment_verified_at: true,
           updated_at: true,
           otw_sent_at: true,
           arrived_at: true,
           payment_method: true,
           proof_url: true,
+          receipt_reference: true,
           receipt_amount: true,
           items: { select: { price: true } },
           customer: {
@@ -1275,7 +1280,7 @@ export class StaffReservationService {
         // Fase 1.1: anak spesifik reservasi (fallback profil customer) — lihat selectTaskChildren.
         const childrenList = selectTaskChildren(r.children, cust?.children);
 
-        // Invariant: LUNAS murni dari catatan pembayaran aktual (purchase_occurred_at).
+        // Invariant: LUNAS = verifikasi kasir (payment_verified_at). purchase_occurred_at = waktu event, BUKAN bukti lunas.
         // Status 'completed' TIDAK menyiratkan lunas. Pricing kanonis menangani label.
         const pricing = await buildStaffTaskPricing(
           { ...(r as any), customer: cust ?? (r as any).customer },
@@ -1761,23 +1766,12 @@ export class StaffReservationService {
         return { success: false, error: 'Anda tidak memiliki hak akses untuk reservasi ini atau belum ada bidan yang ditugaskan.' };
       }
 
-      // F4: Idempotensi di seam operasi — bila pembayaran sudah tercatat (LUNAS),
-      // kembalikan no-op sukses tanpa menulis ulang purchase_occurred_at / memicu lifecycle berulang.
-      if (reservation.purchase_occurred_at) {
-        return {
-          success: true,
-          data: {
-            reservationId: reservation.id,
-            status: 'PAID',
-            reservationStatus: reservation.status,
-            purchaseValue: reservation.purchase_value,
-            purchaseOccurredAt: reservation.purchase_occurred_at,
-            paymentMethod: reservation.payment_method || paymentMethod,
-            proofUrl: reservation.proof_url || null,
-            completed: reservation.status === 'completed',
-            alreadyPaid: true,
-          },
-        };
+      // F4/Fase2: idempoten bila sudah verified; tolak legacy anomaly/bukti pending.
+      if (isPaymentVerified(reservation)) {
+        return { success: true, data: { reservationId: reservation.id, status: 'PAID', reservationStatus: reservation.status, purchaseValue: reservation.purchase_value, purchaseOccurredAt: reservation.purchase_occurred_at, paymentVerifiedAt: (reservation as any).payment_verified_at ?? null, paymentMethod: reservation.payment_method || paymentMethod, proofUrl: reservation.proof_url || null, completed: reservation.status === 'completed', alreadyPaid: true } };
+      }
+      if (isLegacyUnverifiedPayment(reservation) || hasSubmittedProofEvidence(reservation)) {
+        return { success: false, error: 'Pembayaran berstatus menunggu verifikasi admin. Minta admin memverifikasi atau menandai belum bayar sebelum mencatat ulang.' };
       }
 
       // Kontrak: amount = total tunai di tangan terapis (treatment + ongkir).
@@ -1842,7 +1836,9 @@ export class StaffReservationService {
           },
         });
 
-        if ((reservation as any).status === 'completed') await import('./sheets/sheets-sync.service').then(({ enqueueSheetsSyncBestEffort }) => enqueueSheetsSyncBestEffort(reservationId, tenantId, '[STAFF RESERVATION]')).catch(() => {});
+        if ((reservation as any).status === 'completed') await import('./sheets/sheets-sync.service').then(({ enqueueSheetsSyncBestEffort }) => enqueueSheetsSyncBestEffort(reservationId, tenantId, '[STAFF RESERVATION]')).catch((err: any) => {
+          console.warn('[STAFF RESERVATION] Sheets sync enqueue gagal (best-effort):', err?.message || err);
+        });
 
         return {
           success: true,
@@ -1896,6 +1892,7 @@ export class StaffReservationService {
           allowUnassignedStaff: isSupervisor,
           extraData: {
             purchase_occurred_at: now,
+            payment_verified_at: now,
             purchase_value: grossTreatmentValue,
             purchase_review_status: purchaseReviewStatus,
             purchase_event_sent_at: purchaseEventSentAt,
@@ -1925,6 +1922,7 @@ export class StaffReservationService {
           where: { id: reservationId },
           data: {
             purchase_occurred_at: now,
+            payment_verified_at: now,
             purchase_value: grossTreatmentValue,
             purchase_review_status: purchaseReviewStatus,
             purchase_event_sent_at: purchaseEventSentAt,
@@ -2026,6 +2024,7 @@ export class StaffReservationService {
           receivedAmount: totalPaid,
           purchaseValue: updated.purchase_value,
           purchaseOccurredAt: updated.purchase_occurred_at,
+          paymentVerifiedAt: (updated as any).payment_verified_at ?? now,
           paymentMethod,
           proofUrl,
           // F1: kontrak eksplisit status penyelesaian kunjungan.
@@ -2461,7 +2460,7 @@ export class StaffReservationService {
     data?: any;
     error?: string;
     requiresPayment?: boolean;
-    paymentStatus?: 'LUNAS' | 'TAGIH_DI_TEMPAT';
+    paymentStatus?: 'LUNAS' | 'PERLU_VERIFIKASI' | 'TAGIH_DI_TEMPAT';
     alreadyCompleted?: boolean;
   }> {
     const {
@@ -2502,19 +2501,11 @@ export class StaffReservationService {
         };
       }
 
-      // Gerbang pelunasan: status 'completed' TIDAK bisa diklaim tanpa catatan pembayaran.
-      // Bukti bayar yang sudah masuk tetapi nominalnya menunggu verifikasi admin
-      // TIDAK boleh menahan penyelesaian kunjungan (operasional lapangan).
-      const isPaid = !!reservation.purchase_occurred_at;
-      const pendingVerification =
-        !isPaid && Boolean((reservation as any).proof_url) && Boolean((reservation as any).payment_method);
-      if (!isPaid && !forceUnpaid && !pendingVerification) {
-        return {
-          success: false,
-          requiresPayment: true,
-          paymentStatus: 'TAGIH_DI_TEMPAT',
-          error: 'Pembayaran pasien belum dicatat. Catat pembayaran terlebih dahulu sebelum menyelesaikan kunjungan.',
-        };
+      // Gerbang pelunasan Fase 2 (CG-1): sumber kebenaran = payment_verified_at.
+      const gate = evaluateCompleteTaskPaymentGate(reservation as any, { forceUnpaid });
+      const { isPaid, proofPending, legacyNeedsAdmin } = gate;
+      if (!gate.allowed) {
+        return { success: false, requiresPayment: gate.requiresPayment, paymentStatus: gate.paymentStatus, error: gate.error };
       }
 
       let updated: any;
@@ -2559,9 +2550,12 @@ export class StaffReservationService {
       const completionAuditPayload: Record<string, unknown> = {};
       if (!isPaid && forceUnpaid) {
         completionAuditPayload.forcedUnpaid = true;
-        completionAuditPayload.paymentStatus = 'TAGIH_DI_TEMPAT';
+        completionAuditPayload.paymentStatus = legacyNeedsAdmin ? 'PERLU_VERIFIKASI' : 'TAGIH_DI_TEMPAT';
+        if (legacyNeedsAdmin) {
+          completionAuditPayload.legacyPaymentAnomaly = true;
+        }
       }
-      if (pendingVerification) {
+      if (proofPending) {
         completionAuditPayload.paymentStatus = 'PERLU_VERIFIKASI';
         completionAuditPayload.pendingVerification = true;
       }

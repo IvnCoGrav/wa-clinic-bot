@@ -20,7 +20,8 @@ export type LiveChatHubEventType =
   | 'staff.trip_closed'
   | 'staff.trip_delay_warning'
   | 'staff.delay_alert'
-  | 'staff.trip_arrived';
+  | 'staff.trip_arrived'
+  | 'favorites.updated';
 
 /**
  * Event real-time yang dipublikasikan ke Live Chat Panel admin.

@@ -47,6 +47,8 @@ export function useLiveChatThreads({
   const [syncingHistory, setSyncingHistory] = useState(false);
   const [syncNextOffset, setSyncNextOffset] = useState<number | null>(null);
   const [syncProgress, setSyncProgress] = useState<string | null>(null);
+  const [favoritePendingId, setFavoritePendingId] = useState<string | null>(null);
+  const favoritePendingRef = useRef<string | null>(null);
 
   const listOffsetRef = useRef(0);
   const loadingMoreRef = useRef(false);
@@ -287,6 +289,63 @@ export function useLiveChatThreads({
     }
   }, [refreshChatItem, sortChats, toast]);
 
+  const handleToggleFavorite = useCallback(async (chat: LiveChatItem) => {
+    if (favoritePendingRef.current === chat.conversationId) return;
+    favoritePendingRef.current = chat.conversationId;
+    setFavoritePendingId(chat.conversationId);
+    const target = !chat.isFavorite;
+    try {
+      const res: any = await apiRequest(`/api/admin/live-chat/conversations/${chat.conversationId}/favorite`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isFavorite: target }),
+      });
+      if (res?.success === false) {
+        const msg = res?.code === 'FAVORITES_SYNC_DISABLED'
+          ? 'Sinkronisasi favorit ke WhatsApp belum aktif. Nyalakan di Pengaturan > WhatsApp jika ingin mengubah favorit.'
+          : res?.code === 'FAVORITES_NO_LID'
+            ? 'Nomor pelanggan ini belum terpetakan ke WhatsApp (LID). Favorit belum bisa disinkronkan.'
+            : (res?.message || res?.error || 'Gagal mengubah favorit.');
+        toast(msg, 'error');
+        void refreshChatItem(chat.conversationId);
+        return;
+      }
+      const next = typeof res?.isFavorite === 'boolean' ? res.isFavorite : target;
+      setChats((prev) => {
+        const updated = prev.map((c) =>
+          c.conversationId === chat.conversationId ? { ...c, isFavorite: next } : c
+        );
+        chatsRef.current = updated;
+        return updated;
+      });
+      // Ambil label customerLabels + isFavorite terbaru dari server (SSE juga memicu loadChats).
+      void refreshChatItem(chat.conversationId);
+      if (res?.wahaSync === 'already') {
+        toast(res?.message || (next ? 'Percakapan sudah ada di Favorit WhatsApp.' : 'Percakapan sudah tidak ada di Favorit WhatsApp.'), 'info');
+      } else {
+        toast(next ? 'Percakapan ditambahkan ke Favorit.' : 'Percakapan dihapus dari Favorit.', 'success');
+      }
+    } catch (err: any) {
+      const code = err?.code || err?.data?.code;
+      const msg = code === 'FAVORITES_SYNC_DISABLED'
+        ? 'Sinkronisasi favorit ke WhatsApp belum aktif. Nyalakan di Pengaturan > WhatsApp jika ingin mengubah favorit.'
+        : code === 'FAVORITES_NO_LID'
+          ? 'Nomor pelanggan ini belum terpetakan ke WhatsApp (LID). Favorit belum bisa disinkronkan.'
+          : code === 'FAVORITES_CONFLICT'
+            ? 'Daftar favorit berubah di perangkat lain. Data dimuat ulang, silakan coba lagi.'
+            : code === 'FAVORITES_LIMIT'
+              ? (err?.message || 'Batas maksimal favorit WhatsApp tercapai.')
+              : code === 'FAVORITES_SYNC_FAILED'
+                ? 'Gagal menyinkronkan favorit ke WhatsApp. Coba lagi beberapa saat lagi.'
+                : (err?.message || 'Gagal mengubah favorit.');
+      toast(msg, 'error');
+      // fail-closed: jangan ubah state lokal; paksa muat kebenaran server
+      void refreshChatItem(chat.conversationId);
+    } finally {
+      favoritePendingRef.current = null;
+      setFavoritePendingId(null);
+    }
+  }, [refreshChatItem, toast]);
+
   // Best-effort targeted: minta server menyegarkan status pin SATU
   // percakapan dari WhatsApp. Senyap bila gagal/flag OFF — daftar lama
   // tetap tampil dan penyegaran berikutnya datang dari SSE/pilihan chat.
@@ -509,6 +568,8 @@ export function useLiveChatThreads({
     refreshTotalUnread,
     handleSyncHistory,
     handleTogglePin,
+    handleToggleFavorite,
+    favoritePendingId,
     refreshPinState,
     handleToggleReadStatus,
     handleDismissFrustration,

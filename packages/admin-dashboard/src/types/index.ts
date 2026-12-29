@@ -57,6 +57,7 @@ export interface Reservation {
   raw_text: string;
   purchase_event_sent_at?: string | null;
   purchase_occurred_at?: string | null;
+  payment_verified_at?: string | null;
   purchase_review_status?: 'pending' | 'approved' | 'ignored_outlier' | string;
   purchase_value?: number | null;
   discount_amount?: number | null;

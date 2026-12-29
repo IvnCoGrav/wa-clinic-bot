@@ -16,6 +16,7 @@ import {
   formatReservationKelurahan,
   resolveReservationAddress,
 } from './reservationAddress';
+import { isPaymentVerified } from './reservationPayment';
 
 export interface TimelineStaffInput {
   id: string;
@@ -34,6 +35,7 @@ export interface TimelineReservationInput {
   treatment_category?: string | null;
   category?: string | null;
   purchase_occurred_at?: string | null;
+  payment_verified_at?: string | null;
   session_number?: number | null;
   total_sessions?: number | null;
   raw_text?: string | null;
@@ -293,7 +295,7 @@ export interface DayGridEvent {
   /** Rincian treatment bersih untuk kartu grid (tanpa fallback "Treatment"). */
   detailLabel: string;
   status: string;
-  /** true bila `purchase_occurred_at` tercatat; undefined = tidak diketahui. */
+  /** true bila pembayaran sudah diverifikasi kasir (`payment_verified_at`); undefined = tidak diketahui. */
   isPaid?: boolean;
   sessionNumber: number | null;
   totalSessions: number | null;
@@ -471,7 +473,7 @@ export function buildDayGridEvents(params: {
       treatmentLabel,
       detailLabel,
       status,
-      isPaid: res.purchase_occurred_at ? true : undefined,
+      isPaid: isPaymentVerified(res) ? true : undefined,
       sessionNumber: res.session_number ?? null,
       totalSessions: res.total_sessions ?? null,
       startMin: clampedStart,

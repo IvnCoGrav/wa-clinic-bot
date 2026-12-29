@@ -7,10 +7,10 @@ import { normalizeReservationStatus } from '../../utils/reservationStatus';
 interface ReservationStatusIconProps {
   status?: string | null;
   /**
-   * Status pembayaran (`purchase_occurred_at`).
-   * - `true`  → pembayaran tercatat ("Lunas").
-   * - `false` → sistem YAKIN belum lunas (mis. invoice menandai tagihan terbuka).
-   * - `undefined` → tidak diketahui (kolom kosong di DB BUKAN berarti belum lunas).
+   * Status pembayaran terverifikasi (`payment_verified_at`).
+   * - `true`  -> pembayaran sudah diverifikasi kasir ("Lunas").
+   * - `false` -> sistem YAKIN belum lunas (mis. invoice menandai tagihan terbuka).
+   * - `undefined` -> tidak diketahui (kolom kosong di DB BUKAN berarti belum lunas).
    */
   paid?: boolean;
   className?: string;

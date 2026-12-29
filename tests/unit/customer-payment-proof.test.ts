@@ -132,7 +132,11 @@ describe('CustomerPaymentProofService (TDD Unit Tests)', () => {
       const updateData = updateSpy.mock.calls[0][0].data;
       expect(updateData.proof_url).toBe(mediaUrl);
       expect(updateData.payment_method).toBe('Transfer BCA');
-      expect(updateData.purchase_review_status).toBe('pending'); // NEVER approved directly!
+      // Fase 2 / CG-2: rekening resmi + nominal cocok + tidak suspicious => auto-verified.
+      expect(updateData.purchase_review_status).toBe('pending');
+      expect(updateData.purchase_occurred_at).toBeInstanceOf(Date);
+      expect(updateData.payment_verified_at).toBeInstanceOf(Date);
+      expect(updateData.needs_staff_verification).toBeUndefined();
       expect(updateData.receipt_reference).toBe('REF-BCA-001');
 
       expect(sheetsSyncService.enqueue).toHaveBeenCalledWith('res-999', tenantId);
@@ -189,7 +193,10 @@ describe('CustomerPaymentProofService (TDD Unit Tests)', () => {
       expect(result.attached).toBe(true);
       const updateData = updateSpy.mock.calls[0][0].data;
       expect(updateData.payment_method).toBe('Transfer');
-      expect(updateData.needs_staff_verification).toBe(true);
+      // Fase 2: bukti butuh verifikasi => JANGAN tulis kolom kasir, JANGAN sentuh needs_staff_verification (flag slot).
+      expect(updateData.purchase_occurred_at).toBeUndefined();
+      expect(updateData.payment_verified_at).toBeUndefined();
+      expect(updateData.needs_staff_verification).toBeUndefined();
     });
 
     it('protects existing purchase_value when signal amount is smaller than expected total (Downside Guard)', async () => {
@@ -218,7 +225,9 @@ describe('CustomerPaymentProofService (TDD Unit Tests)', () => {
       const updateData = updateSpy.mock.calls[0][0].data;
       // purchase_value remains existing 230000, not overwritten with small amount
       expect(updateData.purchase_value).toBe(230000);
-      expect(updateData.needs_staff_verification).toBe(true);
+      expect(updateData.needs_staff_verification).toBeUndefined();
+      expect(updateData.purchase_occurred_at).toBeUndefined();
+      expect(updateData.payment_verified_at).toBeUndefined();
     });
 
     it('returns attached: false when no active reservation exists for customer', async () => {
@@ -262,7 +271,7 @@ describe('CustomerPaymentProofService (TDD Unit Tests)', () => {
       );
     });
 
-    it('handles exact amount match without auto-approving (must stay pending for CS moderation)', async () => {
+    it('handles exact amount match on official bank as auto-verified (CG-2), review status stays pending for CAPI', async () => {
       const exactSignal: ReceiptSignal = {
         ...validSignal,
         amount: 250000, // exact matches purchase_value (230000) + delivery_fee (20000)
@@ -286,7 +295,11 @@ describe('CustomerPaymentProofService (TDD Unit Tests)', () => {
 
       expect(result.attached).toBe(true);
       const updateData = updateSpy.mock.calls[0][0].data;
-      expect(updateData.purchase_review_status).toBe('pending'); // MANDATORY: NEVER approved automatically!
+      // CAPI review status tetap pending; state kasir auto-verified (CG-2).
+      expect(updateData.purchase_review_status).toBe('pending');
+      expect(updateData.purchase_occurred_at).toBeInstanceOf(Date);
+      expect(updateData.payment_verified_at).toBeInstanceOf(Date);
+      expect(updateData.needs_staff_verification).toBeUndefined();
     });
 
     it('preserves approved status when purchase_event_sent_at already set', async () => {
@@ -343,7 +356,7 @@ describe('CustomerPaymentProofService (TDD Unit Tests)', () => {
       const where = findManySpy.mock.calls[0][0].where as any;
       expect(where.tenant_id).toBe(tenantId);
       expect(where.customer_id).toBe(customerId);
-      expect(where.purchase_occurred_at).toBeNull();
+      expect(where.payment_verified_at).toBeNull();
       expect(where.proof_url).toBeNull();
       expect(where.status.in).toEqual(expect.arrayContaining(['confirmed']));
       // Jendela tanggal berada di dalam OR (kandidat bertanggal ATAU tanpa tanggal).
@@ -396,12 +409,12 @@ describe('CustomerPaymentProofService (TDD Unit Tests)', () => {
       expect(result.reservationId).toBe('res-999');
     });
 
-    it('menolak reservasi yang sudah lunas tanpa update', async () => {
+    it('menolak reservasi yang sudah lunas terverifikasi tanpa update', async () => {
       mockNoDuplicate();
-      // Baris sudah lunas tetap dikirim mock untuk memastikan lapisan domain
+      // Baris sudah lunas terverifikasi tetap dikirim mock untuk memastikan lapisan domain
       // (bukan hanya query DB) yang menolaknya.
       mockCandidates([
-        { ...mockActiveReservation, purchase_occurred_at: new Date() },
+        { ...mockActiveReservation, payment_verified_at: new Date(), purchase_occurred_at: new Date() },
       ]);
       const updateSpy = vi.spyOn(prisma.reservation, 'update');
 

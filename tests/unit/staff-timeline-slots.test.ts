@@ -291,6 +291,7 @@ describe('buildDayGridEvents', () => {
           treatment_detail: 'Pijat Bayi',
           treatment_category: 'BABY',
           purchase_occurred_at: '2026-12-08T08:00:00+07:00',
+          payment_verified_at: '2026-12-08T08:05:00+07:00',
           session_number: 2,
           total_sessions: 4,
           customer: { name: 'Bunda Agnessa', kelurahan: 'Keputran', kecamatan: 'Tegalsari', kota: 'Kota Surabaya' },

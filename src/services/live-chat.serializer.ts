@@ -4,12 +4,14 @@ import {
   isTreatmentWithinActiveWindow,
 } from '../domain/reservation-status';
 import { resolveReservationPaymentEvaluation } from '../domain/payment-expected';
+import { getReservationPaymentState } from '../domain/reservation-payment';
 import { computeIsAwaitingReply } from './livechat-reply-state';
 import { resolveLocationAdequacy, extractStaffVerifiedCoords } from '../domain/location-adequacy';
 import type { LocationAdequacyReason, LocationSourceKind } from '../domain/location-adequacy';
 import type { StaffOwnershipView } from './staff-ownership.service';
 import type { LiveChatConversationItem } from './live-chat.types';
 import { computeCurrentAge } from '../utils/age-calculator';
+import { isFavoritesLabelName } from '../domain/favorites-list';
 
 /**
  * live-chat.serializer.ts — Proyeksi baris DB → DTO LiveChat (murni, tanpa I/O).
@@ -138,13 +140,15 @@ export function serializeLiveChatConversation(
   const reservations: any[] = c.customer?.reservations || [];
   // Paritas persis dengan domain: hanya reservasi dalam jendela aktif (hari-H
   // ke depan; gugur bila jam treatment lewat >2 jam) yang memicu badge/border.
+  // Pending tanpa booking_date hanya aktif bila created_at masih dalam TTL 7 hari
+  // (fail-safe). Confirmed/en_route tanpa booking_date tetap fail-open (legacy).
   // `CONFIRMED_FAMILY_STATUSES` (= confirmed + en_route) didelegasi ke domain.
   const hasActiveHold = reservations.some((r: any) => r.status === 'hold' && isHoldActive(r.booking_date));
   const hasUpcomingBooking = reservations.some(
     (r: any) => CONFIRMED_FAMILY_STATUSES.includes(r.status) && isTreatmentWithinActiveWindow(r.booking_date)
   );
   const hasPendingBooking = reservations.some(
-    (r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date)
+    (r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date, Date.now(), r.created_at)
   );
 
   const formatReservationItem = (res: any) => {
@@ -153,6 +157,9 @@ export function serializeLiveChatConversation(
       id: res.id,
       booking_date: res.booking_date
         ? (typeof res.booking_date === 'string' ? res.booking_date : (res.booking_date as Date).toISOString())
+        : null,
+      created_at: (res as any).created_at
+        ? (typeof (res as any).created_at === 'string' ? (res as any).created_at : ((res as any).created_at as Date).toISOString())
         : null,
       status: res.status || 'pending',
       treatment_category: res.treatment_category || 'BABY',
@@ -170,6 +177,10 @@ export function serializeLiveChatConversation(
       purchase_occurred_at: res.purchase_occurred_at
         ? (typeof res.purchase_occurred_at === 'string' ? res.purchase_occurred_at : (res.purchase_occurred_at as Date).toISOString())
         : null,
+      payment_verified_at: (res as any).payment_verified_at
+        ? (typeof (res as any).payment_verified_at === 'string' ? (res as any).payment_verified_at : ((res as any).payment_verified_at as Date).toISOString())
+        : null,
+      paymentState: getReservationPaymentState(res),
       needs_staff_verification: (res as any).needs_staff_verification ?? false,
       raw_text: (res as any).raw_text || null,
       notes: (res as any).notes || null,
@@ -225,7 +236,7 @@ export function serializeLiveChatConversation(
       (r: any) => CONFIRMED_FAMILY_STATUSES.includes(r.status) && isTreatmentWithinActiveWindow(r.booking_date)
     ) || null;
   const activePending =
-    reservations.find((r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date)) || null;
+    reservations.find((r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date, Date.now(), r.created_at)) || null;
 
   const activeHoldReservation = formatReservationItem(activeHold);
   const activeConfirmedReservation = formatReservationItem(activeConfirmed);
@@ -234,6 +245,9 @@ export function serializeLiveChatConversation(
   const purchaseCount = stats?.purchaseCount ?? (c.customer?.reservations?.length || 0);
   // Proyeksi lokasi/sandbox memakai seam yang sama dengan payload SSE.
   const locationFields = buildLiveChatLocationFields(c, purchaseCount);
+
+  const customerLabels = c.customer?.labels?.map((cl: any) => cl.label || cl) || [];
+  const isFavorite = customerLabels.some((l: any) => isFavoritesLabelName(l?.name));
 
   return {
     conversationId: c.id,
@@ -259,12 +273,13 @@ export function serializeLiveChatConversation(
     trafficSource: detectTrafficSource(c.customer?.adClick, !!c.customer?.is_legacy_source),
     purchaseCount,
     ltv: stats?.ltv || 0,
-    customerLabels: c.customer?.labels?.map((cl: any) => cl.label || cl) || [],
+    customerLabels,
     customerProfilePictureUrl: c.customer?.profile_picture_url || null,
     unreadCount: effectiveUnreadCount,
     isManualUnread,
     isPinned: !!c.is_pinned,
     pinnedAt: c.pinned_at || null,
+    isFavorite,
     isAwaitingReply,
     isFrustrated: !!c.is_frustrated,
     frustratedAt: c.frustrated_at || null,

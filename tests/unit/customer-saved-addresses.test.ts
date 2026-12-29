@@ -264,3 +264,207 @@ describe('CustomerService — pin presisi tidak jadi data hibrida', () => {
     }
   });
 });
+
+describe('CustomerService — proyeksi root saat promosi/hapus alamat (DOM-02 Fase 2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.customer.findFirst).mockRejectedValue(new Error('Database offline'));
+    vi.mocked(prisma.customer.update).mockRejectedValue(new Error('Database offline'));
+  });
+
+  it('setDefaultAddress mempromosikan root + preferences ke kartu kedua', async () => {
+    const c = await seedCustomer({
+      kelurahan: 'Rungkut Kidul',
+      kecamatan: 'Rungkut',
+      kota: 'Surabaya',
+      lat: -7.32,
+      lng: 112.77,
+      distance_km: 10,
+      ongkir: 15000,
+      location_source: 'estimated_area',
+      preferences: {
+        address: 'Jl. Rungkut Kidul No.1',
+        saved_addresses: [
+          mkAddr({ id: 'a1', label: 'Rumah Rungkut', address: 'Jl. Rungkut Kidul No.1', kelurahan: 'Rungkut Kidul', kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, distanceKm: 10, ongkir: 15000, locationSource: 'estimated_area', isPrimary: true }),
+          mkAddr({ id: 'a2', label: 'Rumah Waru', address: 'Jl. Kenanga No.5', kelurahan: 'Waru', kecamatan: 'Waru', kota: 'Sidoarjo', lat: -7.35, lng: 112.72, distanceKm: 18, ongkir: 25000, landmark: 'Dekat masjid', locationSource: 'gps_pin', isPrimary: false }),
+        ],
+      },
+    });
+
+    await customerService.setDefaultAddress(c.id, 'a2', TENANT);
+    const after: any = await customerService.getCustomerById(c.id, TENANT);
+
+    expect(after.kecamatan).toBe('Waru');
+    expect(after.kota).toBe('Sidoarjo');
+    expect(after.lat).toBeCloseTo(-7.35, 5);
+    expect(after.lng).toBeCloseTo(112.72, 5);
+    expect(after.distance_km).toBe(18);
+    expect(after.ongkir).toBe(25000);
+    expect(after.location_source).toBe('gps_pin');
+    expect(after.preferences?.address).toBe('Jl. Kenanga No.5');
+    expect(after.preferences?.landmark).toBe('Dekat masjid');
+
+    const list = await customerService.getSavedAddresses(c.id, TENANT);
+    expect(list).toHaveLength(2);
+    expect(list.find((x) => x.isPrimary)?.id).toBe('a2');
+  });
+
+  it('promosi kartu tanpa koordinat membuat root lat/lng null (anti-hibrida)', async () => {
+    const c = await seedCustomer({
+      kelurahan: 'Rungkut Kidul',
+      kecamatan: 'Rungkut',
+      kota: 'Surabaya',
+      lat: -7.32,
+      lng: 112.77,
+      distance_km: 10,
+      ongkir: 15000,
+      location_source: 'gps_pin',
+      preferences: {
+        address: 'Jl. Rungkut Kidul No.1',
+        saved_addresses: [
+          mkAddr({ id: 'a1', label: 'Rumah Rungkut', address: 'Jl. Rungkut Kidul No.1', kelurahan: 'Rungkut Kidul', kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, isPrimary: true, locationSource: 'gps_pin' }),
+          mkAddr({ id: 'a2', label: 'Rumah Waru', address: 'Jl. Kenanga No.5', kelurahan: 'Waru', kecamatan: 'Waru', kota: 'Sidoarjo', lat: null, lng: null, distanceKm: null, ongkir: null, locationSource: 'estimated_area', isPrimary: false }),
+        ],
+      },
+    });
+
+    await customerService.setDefaultAddress(c.id, 'a2', TENANT);
+    const after: any = await customerService.getCustomerById(c.id, TENANT);
+
+    expect(after.kecamatan).toBe('Waru');
+    expect(after.kota).toBe('Sidoarjo');
+    expect(after.lat).toBeNull();
+    expect(after.lng).toBeNull();
+    expect(after.distance_km).toBeNull();
+    expect(after.ongkir).toBeNull();
+    expect(after.location_source).toBe('estimated_area');
+  });
+
+  it('idempoten: setDefaultAddress dua kali menghasilkan root sama', async () => {
+    const c = await seedCustomer({
+      kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77,
+      preferences: {
+        address: 'Jl. Lama',
+        saved_addresses: [
+          mkAddr({ id: 'a1', address: 'Jl. A', kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, isPrimary: true, locationSource: 'estimated_area' }),
+          mkAddr({ id: 'a2', address: 'Jl. B', kecamatan: 'Waru', kota: 'Sidoarjo', lat: -7.35, lng: 112.72, distanceKm: 18, ongkir: 25000, isPrimary: false, locationSource: 'gps_pin' }),
+        ],
+      },
+    });
+
+    await customerService.setDefaultAddress(c.id, 'a2', TENANT);
+    const once: any = await customerService.getCustomerById(c.id, TENANT);
+    const snap = { kecamatan: once.kecamatan, kota: once.kota, lat: once.lat, lng: once.lng, distance_km: once.distance_km, ongkir: once.ongkir, location_source: once.location_source, address: once.preferences?.address };
+
+    await customerService.setDefaultAddress(c.id, 'a2', TENANT);
+    const twice: any = await customerService.getCustomerById(c.id, TENANT);
+    expect({ kecamatan: twice.kecamatan, kota: twice.kota, lat: twice.lat, lng: twice.lng, distance_km: twice.distance_km, ongkir: twice.ongkir, location_source: twice.location_source, address: twice.preferences?.address }).toEqual(snap);
+  });
+
+  it('deleteSavedAddress kartu primary memindah primary + root ikut; non-primary tidak mengubah root', async () => {
+    const c = await seedCustomer({
+      kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, distance_km: 10, ongkir: 15000, location_source: 'estimated_area',
+      preferences: {
+        address: 'Jl. Rungkut',
+        saved_addresses: [
+          mkAddr({ id: 'a1', address: 'Jl. Rungkut', kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, distanceKm: 10, ongkir: 15000, isPrimary: true, locationSource: 'estimated_area' }),
+          mkAddr({ id: 'a2', address: 'Jl. Waru', kecamatan: 'Waru', kota: 'Sidoarjo', lat: -7.35, lng: 112.72, distanceKm: 18, ongkir: 25000, isPrimary: false, locationSource: 'gps_pin' }),
+          mkAddr({ id: 'a3', address: 'Jl. Tambahan', kecamatan: 'Sedati', kota: 'Sidoarjo', lat: -7.40, lng: 112.75, distanceKm: 20, ongkir: 30000, isPrimary: false, locationSource: 'estimated_area' }),
+        ],
+      },
+    });
+
+    // hapus non-primary: root tetap Rungkut (a1 masih primary)
+    const resNonPrimary = await customerService.deleteSavedAddress(c.id, 'a3', TENANT);
+    expect(resNonPrimary.deleted).toBe(true);
+    const afterNonPrimary: any = await customerService.getCustomerById(c.id, TENANT);
+    expect(afterNonPrimary.kecamatan).toBe('Rungkut');
+    expect(afterNonPrimary.lat).toBeCloseTo(-7.32, 5);
+
+    // hapus primary: root ikut pindah ke primary baru (a2)
+    const resPrimary = await customerService.deleteSavedAddress(c.id, 'a1', TENANT);
+    expect(resPrimary.deleted).toBe(true);
+    const afterPrimary: any = await customerService.getCustomerById(c.id, TENANT);
+    expect(afterPrimary.kecamatan).toBe('Waru');
+    expect(afterPrimary.lat).toBeCloseTo(-7.35, 5);
+    expect(afterPrimary.ongkir).toBe(25000);
+    const list = await customerService.getSavedAddresses(c.id, TENANT);
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe('a2');
+    expect(list[0].isPrimary).toBe(true);
+  });
+
+  it('hapus kartu terakhir: root tidak di-null', async () => {
+    const c = await seedCustomer({
+      kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, distance_km: 10, ongkir: 15000, location_source: 'estimated_area',
+      preferences: {
+        address: 'Jl. Satu-satunya',
+        saved_addresses: [
+          mkAddr({ id: 'only1', address: 'Jl. Satu-satunya', kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, distanceKm: 10, ongkir: 15000, isPrimary: true, locationSource: 'estimated_area' }),
+        ],
+      },
+    });
+
+    const res = await customerService.deleteSavedAddress(c.id, 'only1', TENANT);
+    expect(res.deleted).toBe(true);
+    const after: any = await customerService.getCustomerById(c.id, TENANT);
+    expect(after.kecamatan).toBe('Rungkut');
+    expect(after.lat).toBeCloseTo(-7.32, 5);
+    expect(after.ongkir).toBe(15000);
+  });
+
+  it('isolasi tenant: promosi satu tenant tidak mengubah tenant lain dengan nomor sama', async () => {
+    const phone = nextPhone();
+    const cA: any = await customerService.getOrCreateCustomer(phone, 'Bunda A', 'tenant-a');
+    const cB: any = await customerService.getOrCreateCustomer(phone, 'Bunda B', 'tenant-b');
+    // seed kedua customer
+    Object.assign(cA, {
+      kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, location_source: 'estimated_area',
+      preferences: {
+        address: 'Jl. A',
+        saved_addresses: [
+          mkAddr({ id: 'ta1', address: 'Jl. A', kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, isPrimary: true, locationSource: 'estimated_area' }),
+          mkAddr({ id: 'ta2', address: 'Jl. B', kecamatan: 'Waru', kota: 'Sidoarjo', lat: -7.35, lng: 112.72, isPrimary: false, locationSource: 'gps_pin' }),
+        ],
+      },
+    });
+    Object.assign(cB, {
+      kecamatan: 'Sedati', kota: 'Sidoarjo', lat: -7.40, lng: 112.75, location_source: 'estimated_area',
+      preferences: {
+        address: 'Jl. C',
+        saved_addresses: [
+          mkAddr({ id: 'tb1', address: 'Jl. C', kecamatan: 'Sedati', kota: 'Sidoarjo', lat: -7.40, lng: 112.75, isPrimary: true, locationSource: 'estimated_area' }),
+        ],
+      },
+    });
+    const mem = customerService.getMemoryCustomers();
+    mem.set(cA.phone + '::tenant-a', cA); mem.set(cA.id, cA);
+    mem.set(cB.phone + '::tenant-b', cB); mem.set(cB.id, cB);
+
+    await customerService.setDefaultAddress(cA.id, 'ta2', 'tenant-a');
+
+    const afterA: any = await customerService.getCustomerById(cA.id, 'tenant-a');
+    const afterB: any = await customerService.getCustomerById(cB.id, 'tenant-b');
+    expect(afterA.kecamatan).toBe('Waru');
+    expect(afterB.kecamatan).toBe('Sedati');
+    expect(afterB.lat).toBeCloseTo(-7.40, 5);
+  });
+
+  it('flag primary ganda pada input dinormalisasi menjadi 1 primary', async () => {
+    const c = await seedCustomer({
+      kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77,
+      preferences: {
+        address: 'Jl. A',
+        saved_addresses: [
+          mkAddr({ id: 'a1', address: 'Jl. A', kecamatan: 'Rungkut', kota: 'Surabaya', lat: -7.32, lng: 112.77, isPrimary: true, locationSource: 'estimated_area' }),
+          mkAddr({ id: 'a2', address: 'Jl. B', kecamatan: 'Waru', kota: 'Sidoarjo', lat: -7.35, lng: 112.72, isPrimary: true, locationSource: 'gps_pin' }),
+        ],
+      },
+    });
+
+    await customerService.setDefaultAddress(c.id, 'a2', TENANT);
+    const list = await customerService.getSavedAddresses(c.id, TENANT);
+    expect(list.filter((x) => x.isPrimary)).toHaveLength(1);
+    expect(list.find((x) => x.isPrimary)?.id).toBe('a2');
+  });
+});

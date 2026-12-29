@@ -37,6 +37,7 @@ export async function checkDailyInvariants(tenantId: string = DEFAULT_TENANT_ID)
       contradictoryCapi,
       unpurgedExpiredArchives,
       ltvCacheDrift,
+      legacyPaymentAnomalies,
     ] = await Promise.all([
       prisma.reservation.count({ where: { tenant_id: tenantId, status: 'confirmed', booking_date: null } }),
       prisma.$queryRawUnsafe<Array<{ cnt: bigint }>>(
@@ -69,6 +70,10 @@ export async function checkDailyInvariants(tenantId: string = DEFAULT_TENANT_ID)
          ) t`,
         tenantId
       ),
+      prisma.$queryRawUnsafe<Array<{ cnt: bigint }>>(
+        `SELECT count(*)::int AS cnt FROM reservations WHERE tenant_id = $1 AND purchase_occurred_at IS NOT NULL AND payment_verified_at IS NULL`,
+        tenantId
+      ),
     ]);
 
     const pushIf = (key: string, description: string, count: number) => {
@@ -82,6 +87,7 @@ export async function checkDailyInvariants(tenantId: string = DEFAULT_TENANT_ID)
     pushIf('CONTRADICTORY_CAPI_STATE', 'Pending tapi event CAPI sudah terkirim (purchase_event_sent_at terisi)', Number(contradictoryCapi) || 0);
     pushIf('UNPURGED_EXPIRED_ARCHIVES', 'Arsip reservasi kedaluwarsa belum dibersihkan (>60 hari)', Number(unpurgedExpiredArchives) || 0);
     pushIf('LTV_CACHE_DRIFT', 'Selisih ltv_cache vs SUM(reservasi)', Number(ltvCacheDrift?.[0]?.cnt) || 0);
+    pushIf('LEGACY_PAYMENT_ANOMALY', 'Ada purchase_occurred_at tapi payment_verified_at kosong (anomali status lunas lama)', Number((legacyPaymentAnomalies as any)?.[0]?.cnt) || 0);
   } catch (err: any) {
     console.warn('[INVARIANT MONITOR] DB offline / query gagal:', err?.message);
   }

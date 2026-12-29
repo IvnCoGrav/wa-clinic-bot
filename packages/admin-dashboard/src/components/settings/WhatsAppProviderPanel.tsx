@@ -1,5 +1,5 @@
 import React from 'react';
-import { 
+import {
   MessageCircle, 
   RefreshCw, 
   QrCode, 
@@ -15,7 +15,8 @@ import {
   FileCheck,
   FileClock,
   FileX,
-  Pin
+  Pin,
+  Heart
 } from 'lucide-react';
 import { ToggleSwitch } from '../common/ToggleSwitch';
 
@@ -34,6 +35,9 @@ interface Props {
   syncPinToWhatsApp?: boolean;
   togglingSyncPin?: boolean;
   handleToggleSyncPin?: (val: boolean) => void;
+  syncFavoritesToWhatsApp?: boolean;
+  togglingSyncFavorites?: boolean;
+  handleToggleSyncFavorites?: (val: boolean) => void;
   qrData: { mimetype: string; data: string } | null;
   qrStatus: string;
   qrMessage: string;
@@ -84,6 +88,9 @@ export const WhatsAppProviderPanel: React.FC<Props> = ({
   syncPinToWhatsApp = false,
   togglingSyncPin = false,
   handleToggleSyncPin,
+  syncFavoritesToWhatsApp = false,
+  togglingSyncFavorites = false,
+  handleToggleSyncFavorites,
   qrData,
   qrStatus,
   qrMessage,
@@ -265,6 +272,37 @@ export const WhatsAppProviderPanel: React.FC<Props> = ({
                     offLabel="PIN INTERNAL SAJA"
                     size="md"
                     title="Toggle Sinkronisasi Pin ke WhatsApp"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Sinkronisasi Favorit ke WhatsApp (App State, opt-in berisiko) */}
+          <div className="p-4 rounded-xl border border-divider bg-surface shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-bold text-ink flex items-center space-x-1.5">
+                  <Heart size={14} className="text-rose-500" />
+                  <span>Sinkronkan Favorit ke WhatsApp</span>
+                </h4>
+                <p className="text-[11px] text-ink-3 leading-relaxed">
+                  {syncFavoritesToWhatsApp
+                    ? 'Favorit di dashboard ikut disinkronkan ke WhatsApp (daftar favorit penuh/App State). Perubahan favorit dari HP tetap masuk ke sistem; saat Anda menambah/menghapus favorit dari dashboard, sistem akan menimpa daftar favorit WhatsApp sesuai daftar terbaru. Risiko: mutasi App State WhatsApp bisa bermasalah pada perangkat tertentu. Aktifkan hanya bila siap memantau dan memindai ulang jika diperlukan.'
+                    : 'Favorit hanya berlaku di dashboard (database internal). Perubahan favorit dari HP tetap bisa masuk ke sistem, tetapi tombol Favorit di dashboard tidak akan mengubah daftar favorit di WhatsApp. Aktifkan hanya bila Anda menerima risiko sinkronisasi App State WhatsApp.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 flex-shrink-0">
+                {handleToggleSyncFavorites && (
+                  <ToggleSwitch
+                    checked={syncFavoritesToWhatsApp}
+                    onChange={(next) => handleToggleSyncFavorites(next)}
+                    disabled={togglingSyncFavorites}
+                    loading={togglingSyncFavorites}
+                    onLabel="FAVORIT WHATSAPP AKTIF"
+                    offLabel="FAVORIT LOKAL SAJA"
+                    size="md"
+                    title="Toggle Sinkronisasi Favorites ke WhatsApp"
                   />
                 )}
               </div>
