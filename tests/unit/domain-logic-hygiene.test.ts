@@ -22,7 +22,9 @@ describe('Domain Logic Hygiene Tests (F4.2B: DOM-01..DOM-15)', () => {
       const now = Date.now();
       expect(isActiveReservation({ status: 'CONFIRMED', booking_date: new Date(now) }, now)).toBe(true);
       expect(isActiveReservation({ status: 'En_Route', booking_date: new Date(now) }, now)).toBe(true);
-      expect(isActiveReservation({ status: 'PENDING', booking_date: null }, now)).toBe(true);
+      // PENDING tanpa booking_date: fail-safe tanpa created_at, aktif bila created_at segar (TTL 7 hari).
+      expect(isActiveReservation({ status: 'PENDING', booking_date: null, created_at: null }, now)).toBe(false);
+      expect(isActiveReservation({ status: 'PENDING', booking_date: null, created_at: new Date(now - 24 * 60 * 60 * 1000) }, now)).toBe(true);
       expect(isActiveReservation({ status: 'CANCELLED', booking_date: new Date(now) }, now)).toBe(false);
     });
 

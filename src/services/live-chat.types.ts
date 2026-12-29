@@ -39,6 +39,7 @@ export interface LiveChatConversationItem {
   isManualUnread: boolean;
   isPinned: boolean;
   pinnedAt: Date | null;
+  isFavorite?: boolean;
   isAwaitingReply: boolean;
   /** Pulse alert (Fase 4): true bila percakapan butuh respon segera (SLA/SLA-breach). */
   isFrustrated?: boolean;

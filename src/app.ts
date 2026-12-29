@@ -413,6 +413,15 @@ if (require.main === module) {
     // Auto-sync WAHA webhook events per tenant (PLAN 8 FASE 4).
     import('./config/tenant').then(({ DEFAULT_TENANT_ID }) => {
       import('./services/whatsapp-provider.service').then(({ whatsappProviderService }) => {
+        const reconcileFavorites = (tid: string) => {
+          void import('./services/whatsapp-favorites.service').then(({ whatsappFavoritesService }) =>
+            whatsappFavoritesService.reconcileFromWaha(tid, 'boot').catch((_e: any) =>
+              console.warn(`[FAVORITES BOOT] reconcile gagal tenant ${tid}:`, _e?.message || _e)
+            )
+          ).catch((_e: any) => {
+            console.warn(`[FAVORITES BOOT] import gagal tenant ${tid}:`, _e?.message || _e);
+          });
+        };
         import('./db/client').then(({ prisma }) => {
           prisma.tenant.findMany({ select: { id: true } })
             .then((tenants: any[]) => {
@@ -420,18 +429,18 @@ if (require.main === module) {
               return Promise.all(ids.map((tid) =>
                 whatsappProviderService.syncSessionWebhooks(tid).catch((err: any) => {
                   console.warn(`[WAHA SYNC] Gagal sinkronisasi webhook events tenant ${tid}:`, err?.message || err);
-                })
+                }).then(() => { reconcileFavorites(tid); })
               ));
             })
             .catch(() => {
               whatsappProviderService.syncSessionWebhooks(DEFAULT_TENANT_ID).catch((err: any) => {
                 console.warn('[WAHA SYNC] Gagal sinkronisasi webhook events:', err?.message || err);
-              });
+              }).then(() => { reconcileFavorites(DEFAULT_TENANT_ID); });
             });
         }).catch(() => {
           whatsappProviderService.syncSessionWebhooks(DEFAULT_TENANT_ID).catch((err: any) => {
             console.warn('[WAHA SYNC] Gagal sinkronisasi webhook events:', err?.message || err);
-          });
+          }).then(() => { reconcileFavorites(DEFAULT_TENANT_ID); });
         });
       });
     });

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatWhatsAppIdentity } from '../../utils/whatsappIdentity';
 import {
   MessageSquare,
@@ -13,6 +13,7 @@ import {
   PenLine,
   X,
   Pin,
+  Heart,
   ChevronLeft,
   ChevronUp,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
   CalendarPlus,
   MessageCircle,
   Info,
+  Menu,
 } from 'lucide-react';
 import { CustomerAvatar } from '../common/CustomerAvatar';
 import { StaffOwnershipBadge } from '../common/StaffOwnershipBadge';
@@ -148,6 +150,9 @@ export interface LiveChatMessagePaneProps {
   handleRelease: (chat: LiveChatItem) => Promise<void>;
   handleTakeover: (chat: LiveChatItem) => Promise<void>;
   handleToggleReadStatus: (chat: LiveChatItem) => Promise<void>;
+  handleTogglePin: (chat: LiveChatItem) => Promise<void> | void;
+  handleToggleFavorite: (chat: LiveChatItem) => Promise<void> | void;
+  favoritePendingId?: string | null;
   copilotOpen: boolean;
   setCopilotOpen: (open: boolean) => void;
   // Banners & alerts
@@ -262,6 +267,9 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
   handleRelease,
   handleTakeover,
   handleToggleReadStatus,
+  handleTogglePin,
+  handleToggleFavorite,
+  favoritePendingId = null,
   copilotOpen,
   setCopilotOpen,
   showFormReservasiBanner,
@@ -315,6 +323,39 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
   const [customEmojiMsgId, setCustomEmojiMsgId] = useState<string | null>(null);
   const [isBannerCollapsed, setIsBannerCollapsed] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
+  const headerMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const headerMenuPanelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setHeaderMenuOpen(false);
+        headerMenuBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    setTimeout(() => {
+      const first = headerMenuPanelRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+      first?.focus();
+    }, 0);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [headerMenuOpen]);
+
+  useEffect(() => {
+    setHeaderMenuOpen(false);
+  }, [selectedChat?.conversationId]);
 
   const expandBanner = () => {
     setIsBannerCollapsed(false);
@@ -360,6 +401,73 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
       const highlightMoved = !!highlightedAfter && highlightedAfter !== highlightedBefore;
       if (!anyKeyFound && !highlightMoved) toast('Pesan asli tidak ditemukan atau sudah dihapus.', 'info');
     }, 600);
+  };
+
+  const showRadarBtn = !!dispatchTrip && !dispatchTrip.arrivedAt && !['completed', 'cancelled', 'rejected'].includes(String(dispatchTrip.status || ''));
+  const sharelocStatus = selectedChat ? getSharelocCardStatus(selectedChat) : { needed: false, label: '' };
+  const isSharelocNeeded = sharelocStatus.needed;
+
+  const handleRequestShareloc = () => {
+    if (!selectedChat) return;
+    const qr = quickReplies.find((q) => q.shortcut === 'shareloc');
+    if (!qr?.content) {
+      toast('Template shareloc belum diatur di Balasan Cepat (kategori Pasca Booking).', 'error');
+      return;
+    }
+    const text = applyQuickReply({ content: qr.content });
+    composerRef.current?.setText(text);
+    markSharelocRequested(selectedChat?.conversationId);
+    toast('Template shareloc dimasukkan ke composer balasan.', 'success');
+  };
+
+  const toggleInChatSearch = () => {
+    const next = !inChatSearchOpen;
+    setInChatSearchOpen(next);
+    if (next) setTimeout(() => inChatSearchInputRef.current?.focus(), 60);
+  };
+
+  const renderLabelOptions = (closeMenu?: () => void) => {
+    if (!selectedChat) return null;
+    if (allLabels.length === 0) {
+      return (
+        <p className="text-[11px] text-ink-2 p-2 text-center">
+          Belum ada label.{' '}
+          <a href="/admin/labels" className="text-accent underline font-semibold">
+            Buat label
+          </a>
+        </p>
+      );
+    }
+    return (
+      <div className="max-h-48 overflow-y-auto space-y-0.5 py-1">
+        {allLabels.map((lbl) => {
+          const isChecked = (selectedChat.customerLabels || []).some((l) => l.id === lbl.id);
+          return (
+            <button
+              key={lbl.id}
+              type="button"
+              onClick={() => {
+                void handleToggleLabel(selectedChat.customerId, lbl);
+                closeMenu?.();
+              }}
+              disabled={togglingLabelId === lbl.id}
+              className={`w-full min-h-[44px] text-left px-2 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-between transition ${
+                isChecked ? 'bg-accent-soft text-accent' : 'hover:bg-fill-1 text-ink'
+              }`}
+            >
+              <span className="flex items-center space-x-2 truncate">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: lbl.color }}
+                />
+                <span className="truncate">{lbl.name}</span>
+              </span>
+              {isChecked && <Check size={13} className="text-accent shrink-0" />}
+            </button>
+          );
+        })}
+      </div>
+    );
   };
 
   return (
@@ -420,15 +528,7 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
 
                             <StaffOwnershipBadge ownership={selectedChat.staffOwnership} />
 
-                            {/* Active Label Colored Dots */}
-                            {(selectedChat.customerLabels || []).map((lbl) => (
-                              <span
-                                key={lbl.id}
-                                className="w-2.5 h-2.5 rounded-full inline-block shrink-0 shadow-2xs cursor-help ring-1 ring-white"
-                                style={{ backgroundColor: lbl.color || 'rgb(var(--c-accent))' }}
-                                title={`Label: ${lbl.name}${lbl.description ? ` (${lbl.description})` : ''}`}
-                              />
-                            ))}
+                            {/* Label chips dipindah ke baris bawah divider */}
 
                             {/* Active Reservation Badges in Chat Header: Disupresi jika alert banner reservasi sudah tampil di bawah */}
                             {Boolean((selectedChat as any).hasActiveHold || activeHoldReservation) && !activeHoldReservation && (
@@ -447,147 +547,225 @@ export const LiveChatMessagePane: React.FC<LiveChatMessagePaneProps> = ({
                               </span>
                             )}
 
-                            {/* Add / Manage Label Button (+) right next to phone & dots */}
-                            <div className="relative inline-flex items-center" ref={labelPopoverRef} onClick={(e) => e.stopPropagation()}>
-                              <button
-                                type="button"
-                                onClick={() => setLabelPopoverOpen(!labelPopoverOpen)}
-                                className="inline-flex items-center justify-center w-7 h-7 min-w-[28px] min-h-[28px] max-h-[28px] aspect-square rounded-full text-[11px] font-bold bg-fill-1 hover:bg-fill-2 text-ink-2 hover:text-accent border border-divider transition shadow-2xs active:scale-95 ml-1 shrink-0"
-                                title="Tambah / Kelola Label Pasien"
-                                aria-label="Tambah Label"
-                              >
-                                <Plus size={10} />
-                              </button>
-
-                            {/* Label Picker Popover */}
-                            {labelPopoverOpen && (
-                              <div className="absolute left-0 top-full mt-1.5 z-30 w-52 bg-surface border border-divider rounded-xl shadow-lg p-2 space-y-1">
-                                <div className="flex justify-between items-center px-1.5 pb-1 border-b border-divider text-[11px] font-bold text-ink-2">
-                                  <span>PILIH LABEL</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setLabelPopoverOpen(false)}
-                                    className="text-ink-3 hover:text-ink text-xs font-semibold"
-                                  >
-                                    ✕
-                                  </button>
-                                </div>
-                                {allLabels.length === 0 ? (
-                                  <p className="text-[11px] text-ink-2 p-2 text-center">
-                                    Belum ada label.{' '}
-                                    <a href="/admin/labels" className="text-accent underline font-semibold">
-                                      Buat label
-                                    </a>
-                                  </p>
-                                ) : (
-                                  <div className="max-h-48 overflow-y-auto space-y-0.5 py-1">
-                                    {allLabels.map((lbl) => {
-                                      const isChecked = (selectedChat.customerLabels || []).some((l) => l.id === lbl.id);
-                                      return (
-                                        <button
-                                          key={lbl.id}
-                                          type="button"
-                                          onClick={() => handleToggleLabel(selectedChat.customerId, lbl)}
-                                          disabled={togglingLabelId === lbl.id}
-                                          className={`w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-between transition ${
-                                            isChecked ? 'bg-accent-soft text-accent' : 'hover:bg-fill-1 text-ink'
-                                          }`}
-                                        >
-                                          <span className="flex items-center space-x-2 truncate">
-                                            <span
-                                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                                              style={{ backgroundColor: lbl.color }}
-                                            />
-                                            <span className="truncate">{lbl.name}</span>
-                                          </span>
-                                          {isChecked && <Check size={13} className="text-accent shrink-0" />}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
                         </div>
                       </div>
                     </div>
                   </div>
 
-                    {/* Header actions: In-chat search + Unread toggle + Bot Release/Takeover */}
-                    <div className="shrink-0 flex items-center gap-1.5">
-                      {dispatchTrip && !dispatchTrip.arrivedAt && !['completed', 'cancelled', 'rejected'].includes(String(dispatchTrip.status || '')) && (
+                    {/* Header actions: desktop inline (2xl+) / hamburger overflow (<2xl) */}
+                    <div className="shrink min-w-0 flex items-center gap-1 sm:gap-1.5 flex-nowrap justify-end">
+                      <div className="hidden 2xl:flex items-center gap-1 sm:gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setDispatchDrawerOpen(true)}
-                          title="Buka Radar OTW Bidan"
-                          className="xl:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-accent-soft text-accent border border-accent/30 text-xs font-bold shadow-2xs active:scale-95 transition"
+                          onClick={() => handleTogglePin(selectedChat)}
+                          aria-pressed={!!selectedChat.isPinned}
+                          aria-label={selectedChat.isPinned ? 'Lepas sematan percakapan' : 'Sematkan percakapan'}
+                          title={selectedChat.isPinned ? 'Lepas Sematan' : 'Sematkan'}
+                          className={`inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl border transition shadow-2xs active:scale-95 cursor-pointer ${selectedChat.isPinned ? 'bg-accent-soft border-accent/40 text-accent' : 'bg-white dark:bg-fill-2 border-divider dark:border-strong text-ink-2 dark:text-ink-2 hover:text-ink hover:bg-fill-1 dark:hover:bg-strong'}`}
                         >
-                          <Radar size={14} />
-                          <span className="hidden sm:inline">Radar OTW</span>
+                          <Pin size={16} className={selectedChat.isPinned ? 'fill-current' : ''} />
                         </button>
-                      )}
-                      {(() => {
-                        const sharelocStatus = getSharelocCardStatus(selectedChat);
-                        if (!sharelocStatus.needed) return null;
-                        return (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFavorite(selectedChat)}
+                          disabled={favoritePendingId === selectedChat.conversationId}
+                          aria-pressed={!!selectedChat.isFavorite}
+                          aria-label={selectedChat.isFavorite ? 'Hapus dari favorit' : 'Tambahkan ke favorit'}
+                          title={selectedChat.isFavorite ? 'Hapus Favorit' : 'Favoritkan'}
+                          className={`inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl border transition shadow-2xs active:scale-95 cursor-pointer disabled:opacity-50 ${selectedChat.isFavorite ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-300' : 'bg-white dark:bg-fill-2 border-divider dark:border-strong text-ink-2 dark:text-ink-2 hover:text-ink hover:bg-fill-1 dark:hover:bg-strong'}`}
+                        >
+                          <Heart size={16} className={selectedChat.isFavorite ? 'text-rose-500 fill-current' : ''} />
+                        </button>
+                        {showRadarBtn && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const qr = quickReplies.find((q) => q.shortcut === 'shareloc');
-                              if (!qr?.content) {
-                                toast('Template shareloc belum diatur di Balasan Cepat (kategori Pasca Booking).', 'error');
-                                return;
-                              }
-                              const text = applyQuickReply({ content: qr.content });
-                              composerRef.current?.setText(text);
-                              markSharelocRequested(selectedChat?.conversationId);
-                              toast('Template shareloc dimasukkan ke composer balasan.', 'success');
-                            }}
+                            onClick={() => setDispatchDrawerOpen(true)}
+                            title="Buka Radar OTW Bidan"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-accent-soft text-accent border border-accent/30 text-xs font-bold shadow-2xs active:scale-95 transition"
+                          >
+                            <Radar size={14} />
+                            <span className="hidden sm:inline">Radar OTW</span>
+                          </button>
+                        )}
+                        {isSharelocNeeded && (
+                          <button
+                            type="button"
+                            onClick={handleRequestShareloc}
                             title={sharelocStatus.label || 'Minta Titik Presisi (Shareloc)'}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 border border-orange-300 dark:border-orange-800 text-xs font-bold shadow-2xs active:scale-95 transition cursor-pointer"
                           >
                             <MapPin size={14} className="text-orange-600 dark:text-orange-400 shrink-0" />
                             <span className="hidden sm:inline">Minta Shareloc</span>
                           </button>
-                        );
-                      })()}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = !inChatSearchOpen;
-                          setInChatSearchOpen(next);
-                          if (next) setTimeout(() => inChatSearchInputRef.current?.focus(), 60);
-                        }}
-                        title={inChatSearchOpen ? 'Tutup pencarian dalam chat' : 'Cari dalam chat'}
-                        className={`p-1.5 min-w-[38px] min-h-[38px] rounded-xl border transition shadow-2xs flex items-center justify-center ${inChatSearchOpen ? 'bg-accent text-on-solid border-accent' : 'bg-white dark:bg-fill-2 border-divider dark:border-strong text-ink-2 dark:text-ink-2 hover:text-ink hover:bg-fill-1 dark:hover:bg-strong'}`}
-                      >
-                        <Search size={14} />
-                      </button>
-                      {selectedChat.isHumanHandling ? (
+                        )}
                         <button
-                          onClick={() => handleRelease(selectedChat)}
-                          disabled={releasingId === selectedChat.conversationId}
-                          title="Kembalikan percakapan ke Bot AI"
-                          className="px-3 py-1.5 bg-info hover:bg-info-hover text-on-solid rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+                          type="button"
+                          onClick={toggleInChatSearch}
+                          title={inChatSearchOpen ? 'Tutup pencarian dalam chat' : 'Cari dalam chat'}
+                          className={`p-1.5 min-w-[38px] min-h-[38px] rounded-xl border transition shadow-2xs flex items-center justify-center ${inChatSearchOpen ? 'bg-accent text-on-solid border-accent' : 'bg-white dark:bg-fill-2 border-divider dark:border-strong text-ink-2 dark:text-ink-2 hover:text-ink hover:bg-fill-1 dark:hover:bg-strong'}`}
                         >
-                          <Bot size={14} />
-                          <span className="hidden sm:inline">Kembalikan ke Bot</span>
+                          <Search size={14} />
                         </button>
-                      ) : (
+                        {selectedChat.isHumanHandling ? (
+                          <button
+                            onClick={() => handleRelease(selectedChat)}
+                            disabled={releasingId === selectedChat.conversationId}
+                            title="Kembalikan percakapan ke Bot AI"
+                            className="px-3 py-1.5 bg-info hover:bg-info-hover text-on-solid rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+                          >
+                            <Bot size={14} />
+                            <span className="hidden sm:inline">Kembalikan ke Bot</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleTakeover(selectedChat)}
+                            disabled={releasingId === selectedChat.conversationId}
+                            title="Ambil alih percakapan (CS / Manual). Bot AI akan dinonaktifkan untuk percakapan ini."
+                            className="px-3 py-1.5 bg-warning-soft hover:bg-warning-line text-warning border border-warning-line rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow-2xs disabled:opacity-50 cursor-pointer"
+                          >
+                            <User size={14} className="text-warning" />
+                            {/* FASE 4 (M-05): di HP cukup ikon agar nama pasien tidak terpotong. */}
+                            <span className="hidden sm:inline">Ambil Alih (CS)</span>
+                          </button>
+                        )}
+                        {/* Add / Manage Label Button (+) */}
+                        <div className="relative inline-flex items-center" ref={labelPopoverRef} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => setLabelPopoverOpen(!labelPopoverOpen)}
+                            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl text-[11px] font-bold bg-fill-1 hover:bg-fill-2 text-ink-2 hover:text-accent border border-divider transition shadow-2xs active:scale-95 shrink-0"
+                            title="Tambah / Kelola Label Pasien"
+                            aria-label="Tambah Label"
+                          >
+                            <Plus size={16} />
+                          </button>
+
+                          {/* Label Picker Popover */}
+                          {labelPopoverOpen && (
+                            <div className="absolute right-0 top-full mt-1.5 z-30 w-52 bg-surface border border-divider rounded-xl shadow-lg p-2 space-y-1">
+                              <div className="flex justify-between items-center px-1.5 pb-1 border-b border-divider text-[11px] font-bold text-ink-2">
+                                <span>PILIH LABEL</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setLabelPopoverOpen(false)}
+                                  className="text-ink-3 hover:text-ink text-xs font-semibold"
+                                >
+                                  ?
+                                </button>
+                              </div>
+                              {renderLabelOptions()}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="relative 2xl:hidden" ref={headerMenuRef}>
                         <button
-                          onClick={() => handleTakeover(selectedChat)}
-                          disabled={releasingId === selectedChat.conversationId}
-                          title="Ambil alih percakapan (CS / Manual). Bot AI akan dinonaktifkan untuk percakapan ini."
-                          className="px-3 py-1.5 bg-warning-soft hover:bg-warning-line text-warning border border-warning-line rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow-2xs disabled:opacity-50 cursor-pointer"
+                          ref={headerMenuBtnRef}
+                          type="button"
+                          onClick={() => setHeaderMenuOpen((v) => !v)}
+                          aria-haspopup="menu"
+                          aria-expanded={headerMenuOpen}
+                          aria-controls="livechat-header-menu"
+                          aria-label="Aksi percakapan"
+                          title="Aksi percakapan"
+                          className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl border bg-white dark:bg-fill-2 border-divider dark:border-strong text-ink-2 hover:text-ink hover:bg-fill-1 dark:hover:bg-strong transition shadow-2xs active:scale-95 cursor-pointer"
                         >
-                          <User size={14} className="text-warning" />
-                          {/* FASE 4 (M-05): di HP cukup ikon agar nama pasien tidak terpotong. */}
-                          <span className="hidden sm:inline">Ambil Alih (CS)</span>
+                          <Menu size={18} />
                         </button>
-                      )}
+                        {headerMenuOpen && (
+                          <div
+                            id="livechat-header-menu"
+                            ref={headerMenuPanelRef}
+                            role="menu"
+                            aria-label="Aksi percakapan"
+                            className="absolute right-0 top-full mt-1 z-40 w-64 max-w-[calc(100vw-1.5rem)] bg-surface border border-divider rounded-xl shadow-lg p-1.5 space-y-0.5 max-h-[70dvh] overflow-y-auto overscroll-contain"
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => { void handleTogglePin(selectedChat); setHeaderMenuOpen(false); }}
+                              aria-pressed={!!selectedChat.isPinned}
+                              className="w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-fill-1 focus:bg-fill-1 focus:outline-none text-ink"
+                            >
+                              <Pin size={14} className={selectedChat.isPinned ? 'fill-current text-accent' : 'text-ink-2'} />
+                              <span>{selectedChat.isPinned ? 'Lepas Sematan' : 'Sematkan'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => { void handleToggleFavorite(selectedChat); setHeaderMenuOpen(false); }}
+                              disabled={favoritePendingId === selectedChat.conversationId}
+                              aria-pressed={!!selectedChat.isFavorite}
+                              className="w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-fill-1 focus:bg-fill-1 focus:outline-none disabled:opacity-50 text-ink"
+                            >
+                              <Heart size={14} className={selectedChat.isFavorite ? 'text-rose-500 fill-current' : 'text-ink-2'} />
+                              <span>{selectedChat.isFavorite ? 'Hapus Favorit' : 'Favoritkan'}</span>
+                            </button>
+                            {showRadarBtn && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => { setDispatchDrawerOpen(true); setHeaderMenuOpen(false); }}
+                                className="w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-fill-1 focus:bg-fill-1 focus:outline-none text-ink"
+                              >
+                                <Radar size={14} className="text-accent" />
+                                <span>Radar OTW</span>
+                              </button>
+                            )}
+                            {isSharelocNeeded && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => { handleRequestShareloc(); setHeaderMenuOpen(false); }}
+                                className="w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-fill-1 focus:bg-fill-1 focus:outline-none text-ink"
+                              >
+                                <MapPin size={14} className="text-orange-600 dark:text-orange-400" />
+                                <span>Minta Shareloc</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => { setHeaderMenuOpen(false); toggleInChatSearch(); }}
+                              className="w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-fill-1 focus:bg-fill-1 focus:outline-none text-ink"
+                            >
+                              <Search size={14} className="text-ink-2" />
+                              <span>{inChatSearchOpen ? 'Tutup Pencarian' : 'Cari dalam chat'}</span>
+                            </button>
+                            {selectedChat.isHumanHandling ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => { void handleRelease(selectedChat); setHeaderMenuOpen(false); }}
+                                disabled={releasingId === selectedChat.conversationId}
+                                className="w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-fill-1 focus:bg-fill-1 focus:outline-none disabled:opacity-50 text-ink"
+                              >
+                                <Bot size={14} className="text-info" />
+                                <span>Kembalikan ke Bot</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => { void handleTakeover(selectedChat); setHeaderMenuOpen(false); }}
+                                disabled={releasingId === selectedChat.conversationId}
+                                className="w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-fill-1 focus:bg-fill-1 focus:outline-none disabled:opacity-50 text-ink"
+                              >
+                                <User size={14} className="text-warning" />
+                                <span>Ambil Alih (CS)</span>
+                              </button>
+                            )}
+                            <div className="border-t border-divider my-1 pt-1">
+                              <div className="px-2.5 py-1 text-[10px] font-bold tracking-wider text-ink-2 uppercase">Label Pasien</div>
+                              {renderLabelOptions(() => setHeaderMenuOpen(false))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
+
                 </div>
 
                 {/* Active Hold Slot Alert Banner - Ultra-Pressed Single-Line (ultra-compact saat banner cut-off merah ikut tampil) */}

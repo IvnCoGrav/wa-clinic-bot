@@ -42,6 +42,7 @@ dotenv.config();
 // dan logika identitas JID punya seam sendiri. Re-export menjaga kontrak lama.
 export { handleLabelChatEvent } from '../services/ingress/label-event.service';
 import { handleLabelChatEvent } from '../services/ingress/label-event.service';
+import { handleFavoritesUpdateEvent } from '../services/ingress/favorites-event.service';
 
 
 /**
@@ -149,6 +150,11 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       }
 
       const tenantWaha = await getWahaClientForTenant(resolvedTenantId);
+
+      if (event.event === 'favorites.update') {
+        await handleFavoritesUpdateEvent(event, resolvedTenantId);
+        return reply.status(200).send({ status: 'FAVORITES_EVENT_PROCESSED' });
+      }
 
       if (event.event === 'label.chat.added' || event.event === 'label.chat.deleted') {
         await handleLabelChatEvent(event, resolvedTenantId);

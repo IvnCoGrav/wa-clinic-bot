@@ -2,6 +2,7 @@ import React from 'react';
 import { Phone, MapPin, Baby, Calendar, Tag, ShoppingBag, DollarSign } from 'lucide-react';
 import { formatClinicalAge } from '../../utils/clinicalAge';
 import { formatWib } from '../../utils/dateWib';
+import { filterPatientLabels } from '../livechat/labelUtils';
 
 export interface CustomerProfileChild {
   name?: string | null;
@@ -49,9 +50,11 @@ export const CustomerProfilePanel: React.FC<CustomerProfilePanelProps> = ({ cust
   }
 
   const ltv = (customer as any).ltv ?? (customer as any).ltv_cache ?? null;
-  const labels: Array<{ name: string; color?: string }> = (customer.labels || []).map((l: any) =>
-    typeof l === 'string' ? { name: l } : { name: l.name, color: l.color }
-  );
+  const labels = filterPatientLabels((customer.labels || []).map((l: any) => {
+    if (typeof l === 'string') return { name: l };
+    const inner = l?.label ?? l;
+    return { name: inner?.name, color: inner?.color };
+  }));
 
   const containerClass = variant === 'sidebar'
     ? 'bg-surface border border-divider rounded-2xl p-4 space-y-4 shadow-xs'

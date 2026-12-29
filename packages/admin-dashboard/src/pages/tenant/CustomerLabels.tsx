@@ -3,6 +3,7 @@ import { apiRequest } from '../../services/api';
 import { useUiFeedback } from '../../components/common/UiFeedback';
 import { Modal } from '../../components/ui/Modal';
 import { Tag, Plus, Edit2, Trash2, Loader, RefreshCw, Users, Check } from 'lucide-react';
+import { filterPatientLabels } from '../../components/livechat/labelUtils';
 
 interface LabelItem {
   id: string;
@@ -171,6 +172,8 @@ export const CustomerLabels: React.FC = () => {
     }
   };
 
+  const visibleLabels = filterPatientLabels(labels);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -218,7 +221,7 @@ export const CustomerLabels: React.FC = () => {
         <div className="flex justify-center items-center py-20">
           <Loader className="animate-spin text-accent" size={32} />
         </div>
-      ) : labels.length === 0 ? (
+      ) : visibleLabels.length === 0 ? (
         <div className="bg-surface border border-divider rounded-2xl p-12 text-center text-ink-3 text-xs shadow-xs">
           <Tag className="mx-auto text-ink-3 mb-3" size={40} />
           <p className="font-bold text-ink text-sm">Belum Ada Label</p>
@@ -244,7 +247,7 @@ export const CustomerLabels: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {labels.map((label) => (
+          {visibleLabels.map((label) => (
             <div
               key={label.id}
               className="bg-surface border border-divider hover:border-divider dark:hover:border-accent rounded-2xl p-4 transition shadow-xs flex flex-col justify-between space-y-3"

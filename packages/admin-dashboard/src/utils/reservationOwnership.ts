@@ -2,9 +2,7 @@
  * reservationOwnership.ts — Seam tunggal kepemilikan reservasi untuk UI Live Chat.
  * Invarian: reservasi hanya boleh tampil pada chat bila owner === customerId chat.
  */
-import { isConfirmedFamilyStatus } from './reservationStatus';
-
-const HOLD_STALE_TOLERANCE_MS = 2 * 60 * 60 * 1000;
+import { isConfirmedFamilyStatus, isHoldActive, isTreatmentWithinActiveWindow } from './reservationStatus';
 
 export interface OwnedActiveReservations {
   activeHold: any | null;
@@ -37,20 +35,19 @@ export function pickOwnedActiveReservations(
   now: Date = new Date()
 ): OwnedActiveReservations {
   const owned = filterOwnedReservations(reservations, customerId);
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
   const nowMs = now.getTime();
   const activeHold = owned.find((r) => {
-    if (!r || r.status !== 'hold' || !r.booking_date) return false;
-    const bd = new Date(r.booking_date).getTime();
-    return !Number.isNaN(bd) && bd >= nowMs - HOLD_STALE_TOLERANCE_MS;
+    if (!r || r.status !== 'hold') return false;
+    return isHoldActive(r.booking_date, nowMs);
   }) || null;
   const activeConfirmed = owned.find((r) => {
-    if (!r || !isConfirmedFamilyStatus(r.status) || !r.booking_date) return false;
-    const bd = new Date(r.booking_date).getTime();
-    return !Number.isNaN(bd) && bd >= startOfToday.getTime();
+    if (!r || !isConfirmedFamilyStatus(r.status)) return false;
+    return isTreatmentWithinActiveWindow(r.booking_date, nowMs);
   }) || null;
-  const activePending = owned.find((r) => r?.status === 'pending') || null;
+  const activePending = owned.find((r) => {
+    if (!r || r.status !== 'pending') return false;
+    return isTreatmentWithinActiveWindow(r.booking_date, nowMs, r.created_at);
+  }) || null;
   return {
     activeHold,
     activeConfirmed,
@@ -59,4 +56,38 @@ export function pickOwnedActiveReservations(
     hasUpcomingBooking: Boolean(activeConfirmed),
     hasPendingBooking: Boolean(activePending),
   };
+}
+
+/**
+ * S3: Pilih reservationId untuk dispatch/trip FE.
+ * Prioritas 1: active_reservation_id dari detail customer (kanonis backend).
+ * Fallback: heuristik OTW/chat/detail/selectedReservation lama.
+ */
+export function pickDispatchReservationId(params: {
+  activeReservationId?: string | null;
+  chatOtwCandidates?: any[];
+  detailReservations?: any[];
+  selectedReservation?: any;
+  fallbackIds?: Array<string | null | undefined>;
+}): string | null {
+  const preferred = typeof params.activeReservationId === 'string' && params.activeReservationId.trim()
+    ? params.activeReservationId.trim()
+    : null;
+  if (preferred) return preferred;
+
+  const fromChat = (params.chatOtwCandidates || []).find((r: any) => r?.otw_sent_at && !r?.arrived_at && r?.id);
+  if (fromChat?.id) return String(fromChat.id);
+
+  const fromDetail = (params.detailReservations || []).find(
+    (r: any) => r?.otw_sent_at && !r?.arrived_at && !['completed', 'cancelled', 'rejected'].includes(String(r?.status)) && r?.id,
+  );
+  if (fromDetail?.id) return String(fromDetail.id);
+
+  const sel = params.selectedReservation;
+  if (sel?.reservationId && sel?.otwSentAt && !sel?.arrivedAt) return String(sel.reservationId);
+
+  for (const id of params.fallbackIds || []) {
+    if (typeof id === 'string' && id.trim()) return id.trim();
+  }
+  return null;
 }

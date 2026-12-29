@@ -46,6 +46,14 @@ export const ACTIVE_HOLD_WINDOW_MS = 2 * 60 * 60 * 1000;
 export const ACTIVE_TREATMENT_WINDOW_MS = ACTIVE_HOLD_WINDOW_MS;
 
 /**
+ * TTL pending tak berjadwal (booking_date null/NaN): hanya dianggap aktif bila
+ * dibuat <= 7 hari lalu. Keputusan user 2026-12-29 (FASE 2 plan
+ * fix-livechat-ui-favorites-pending-plan). Bukan data bisnis tenant; ubah hanya
+ * lewat keputusan produk baru.
+ */
+export const PENDING_UNSCHEDULED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
  * Batas bawah booking_date agar sebuah `hold` masih dianggap aktif.
  * Dipakai untuk membangun kondisi Prisma (`booking_date: { gte: cutoff }`).
  */
@@ -59,19 +67,49 @@ export function activeTreatmentCutoff(nowMs: number = Date.now()): Date {
 }
 
 /**
+ * Apakah pending tak berjadwal (booking_date null/NaN) masih "segar".
+ * Fail-safe: created_at null/NaN/invalid => false (data tanpa waktu tidak boleh
+ * tampil sebagai pending aktif selamanya).
+ */
+export function isUnscheduledPendingFresh(
+  createdAt: Date | string | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (createdAt === null || createdAt === undefined) return false;
+  const t = new Date(createdAt).getTime();
+  if (Number.isNaN(t)) return false;
+  return t >= nowMs - PENDING_UNSCHEDULED_TTL_MS;
+}
+
+/**
  * Apakah booking_date sebuah treatment masih dalam jendela aktif
- * (`booking_date >= now - 2 jam`). Reservasi TANPA booking_date (mis. pending
- * baru yang belum memilih jadwal) tetap dianggap aktif agar pasien tidak
- * hilang dari pandangan admin. Tanggal korup juga fail-open (lebih aman
- * menampilkan pasien daripada menyembunyikannya).
+ * (`booking_date >= now - 2 jam`).
+ *
+ * - booking_date valid => jendela 2 jam (seperti sebelumnya).
+ * - booking_date null/NaN:
+ *   - bila argumen `createdAt` DIBERIKAN (argumen ke-3 ada, termasuk null/undefined) =>
+ *     terapkan TTL pending tak berjadwal (7 hari) / fail-safe. Dipakai untuk
+ *     status pending agar tidak aktif selamanya.
+ *   - bila argumen ke-3 TIDAK diberikan (panggilan legacy/confirmed/en_route) =>
+ *     fail-open seperti perilaku lama (true) agar reservasi confirmed tanpa
+ *     booking_date tidak disembunyikan.
+ * Tanggal korup (string bukan tanggal) mengikuti aturan yang sama dengan null.
  */
 export function isTreatmentWithinActiveWindow(
   bookingDate: Date | string | null | undefined,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  createdAt?: Date | string | null | undefined
 ): boolean {
-  if (bookingDate === null || bookingDate === undefined) return true;
+  const createdAtProvided = arguments.length >= 3;
+  if (bookingDate === null || bookingDate === undefined) {
+    if (!createdAtProvided) return true;
+    return isUnscheduledPendingFresh(createdAt, nowMs);
+  }
   const t = new Date(bookingDate).getTime();
-  if (Number.isNaN(t)) return true;
+  if (Number.isNaN(t)) {
+    if (!createdAtProvided) return true;
+    return isUnscheduledPendingFresh(createdAt, nowMs);
+  }
   return t >= nowMs - ACTIVE_TREATMENT_WINDOW_MS;
 }
 
@@ -97,15 +135,22 @@ export function activeReservationWhere(nowMs: number = Date.now()): { OR: any[] 
  * Apakah sebuah reservasi (row apa pun) termasuk reservasi aktif.
  * Paritas dengan LiveChatMonitor.hasActiveHold/hasPendingBooking/
  * hasUpcomingBooking: confirmed/en_route/pending hanya bila booking_date masih
- * dalam jendela 2 jam (atau null); hold hanya bila dalam jendela 2 jam.
+ * dalam jendela 2 jam (atau null). Pending tanpa booking_date hanya aktif bila
+ * created_at masih dalam TTL 7 hari (fail-safe bila created_at tidak ada).
+ * Hold hanya bila dalam jendela 2 jam.
  */
 export function isActiveReservation(
-  reservation: { status?: string | null; booking_date?: Date | string | null } | null | undefined,
+  reservation: { status?: string | null; booking_date?: Date | string | null; created_at?: Date | string | null } | null | undefined,
   nowMs: number = Date.now()
 ): boolean {
   if (!reservation || !reservation.status) return false;
   const s = String(reservation.status).trim().toLowerCase();
-  if (s === 'confirmed' || s === 'en_route' || s === 'pending') {
+  if (s === 'pending') {
+    // Pending tanpa booking_date: terapkan TTL created_at (fail-safe jika tidak ada).
+    return isTreatmentWithinActiveWindow(reservation.booking_date, nowMs, reservation.created_at ?? null);
+  }
+  if (s === 'confirmed' || s === 'en_route') {
+    // Confirmed/en_route: pertahankan perilaku legacy (fail-open untuk booking_date null).
     return isTreatmentWithinActiveWindow(reservation.booking_date, nowMs);
   }
   if (s === 'hold') return isHoldActive(reservation.booking_date, nowMs);

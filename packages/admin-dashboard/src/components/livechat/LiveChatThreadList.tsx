@@ -15,6 +15,7 @@ import {
   MailCheck,
   X,
   Pin,
+  Heart,
   Menu,
   Zap,
   Facebook,
@@ -36,6 +37,7 @@ import { getSharelocCardStatus } from '../../utils/sharelocCardStatus';
 import { resolveChatSenderIndicator } from '../../utils/chatSenderIndicator';
 import { loadConversationDraft } from '../../hooks/useLiveChatDrafts';
 import { formatRupiah } from '../../utils/money';
+import { isFavoritesLabelName } from './labelUtils';
 
 const formatLastChat = (dateStr: string | null) => {
   return formatLastChatWib(dateStr);
@@ -708,16 +710,22 @@ export const LiveChatThreadList: React.FC<LiveChatThreadListProps> = ({
                             </span>
                           )}
                           <StaffOwnershipBadge ownership={chat.staffOwnership} />
-                          {(chat.customerLabels || []).map((lbl) => (
-                            <span
-                              key={lbl.id}
-                              className="inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold text-white shadow-2xs"
-                              style={{ backgroundColor: lbl.color || 'rgb(var(--c-accent))' }}
-                              title={`Label: ${lbl.name}${lbl.description ? ` (${lbl.description})` : ''}`}
-                            >
-                              {lbl.name}
-                            </span>
-                          ))}
+                          {(chat.customerLabels || []).map((lbl) => {
+                            const fav = isFavoritesLabelName(lbl?.name);
+                            return (
+                              <span
+                                key={lbl.id}
+                                className={fav
+                                  ? 'inline-flex items-center justify-center shrink-0'
+                                  : 'inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold text-white shadow-2xs'}
+                                style={fav ? undefined : { backgroundColor: lbl.color || 'rgb(var(--c-accent))' }}
+                                title={fav ? 'Favorit' : `Label: ${lbl.name}${lbl.description ? ` (${lbl.description})` : ''}`}
+                                aria-label={fav ? 'Favorit' : undefined}
+                              >
+                                {fav ? <Heart size={12} className="text-rose-500 fill-current" aria-hidden="true" /> : lbl.name}
+                              </span>
+                            );
+                          })}
                           {(chat as any).hasActiveHold && (
                             <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500 text-slate-950 ring-1 ring-amber-300 dark:ring-amber-300/60 shadow-xs tracking-wide">
                               ⏳ HOLD

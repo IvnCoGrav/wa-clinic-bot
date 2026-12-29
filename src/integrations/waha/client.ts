@@ -30,6 +30,10 @@ export type WahaPinReadResult = { ok: true; rows: WahaPinRow[] } | { ok: false; 
 export type WahaLidLookupResult =
   | { ok: true; lid: string | null; pn: string | null }
   | { ok: false; error: string };
+export type WahaFavoritesWriteResult =
+  | { ok: true; ids: string[]; count: number }
+  | { ok: false; conflict: true; ids?: string[]; count?: number; error: string }
+  | { ok: false; conflict?: false; error: string; status?: number };
 
 export interface WahaContact {
   id: string;
@@ -134,6 +138,10 @@ export interface IWahaClient {
    * Opsional di kontrak agar implementasi lain (mock CLI, driver non-WAHA) tidak patah.
    */
   pinChat?(chatId: string, pin: boolean): Promise<boolean>;
+  /** Read-only: daftar JID favorit WhatsApp (favoritesAction full-list). */
+  getFavoriteChatIds?(): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }>;
+  /** Outbound full-list favorites (App State regular_high). Opsional agar driver lain tidak patah. */
+  setFavorites?(ids: string[], expectedIds?: string[]): Promise<WahaFavoritesWriteResult>;
   sendReaction(chatId: string, messageId: string, emoji: string): Promise<boolean>;
 }
 
@@ -676,6 +684,8 @@ export class WahaClient implements IWahaClient {
   public mockSessionStatus: Map<string, string> = new Map();
   /** Chat yang di-pin dalam mode mock (untuk test sinkronisasi pin #387). */
   public mockPinnedChats: Set<string> = new Set();
+  /** Daftar JID favorit dalam mode mock (untuk test favorites outbound). */
+  public mockFavoriteIds: string[] = [];
 
   /**
    * Mengirim media/gambar ke WAHA API (/api/sendImage)
@@ -1477,7 +1487,7 @@ export class WahaClient implements IWahaClient {
           webhooks: [
             {
               url: webhookUrl,
-              events: ['message', 'message.any', 'message.reaction', 'message.ack', 'message.revoked', 'message.edited', 'session.status', 'label.chat.added', 'label.chat.deleted'],
+              events: ['message', 'message.any', 'message.reaction', 'message.ack', 'message.revoked', 'message.edited', 'session.status', 'label.chat.added', 'label.chat.deleted', 'favorites.update'],
               ...(secret ? { customHeaders: [{ name: 'x-webhook-secret', value: secret }] } : {}),
             }
           ]
@@ -1797,6 +1807,56 @@ export class WahaClient implements IWahaClient {
    * Mengirim reaksi emotikon ke pesan WhatsApp tertentu.
    * Format reaksi emoji (mis. "👍", "❤️", "😂") atau "" (string kosong) untuk menghapus reaksi.
    */
+  public async getFavoriteChatIds(): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+    if (this.shouldMock) return { ok: true, ids: [...this.mockFavoriteIds] };
+    try {
+      const response = await axios.get(`${this.baseUrl}/api/${this.session}/chats/favorites`, {
+        headers: this.headers,
+        timeout: this.timeoutMs,
+      });
+      const data = response.data;
+      const raw = Array.isArray(data) ? data : (data?.ids ?? data?.favorites ?? []);
+      const ids = (Array.isArray(raw) ? raw : [])
+        .map((x: any) => (typeof x === 'string' ? x : x?.id))
+        .filter((x: any) => typeof x === 'string' && x.length > 0);
+      return { ok: true, ids };
+    } catch (error: any) {
+      console.warn('[WAHA API WARN] getFavoriteChatIds gagal:', error?.response?.status || error?.code || 'error');
+      return { ok: false, error: error?.message || 'waha_error' };
+    }
+  }
+
+  public async setFavorites(ids: string[], expectedIds?: string[]): Promise<WahaFavoritesWriteResult> {
+    const list = Array.isArray(ids) ? ids.map((x) => String(x || '').trim()).filter(Boolean) : null;
+    if (!list) return { ok: false, error: 'ids wajib array.' };
+    if (this.shouldMock) {
+      this.mockFavoriteIds = [...list];
+      return { ok: true, ids: [...list], count: list.length };
+    }
+    try {
+      const body: any = { ids: list };
+      if (Array.isArray(expectedIds)) body.expectedIds = expectedIds;
+      const response = await this.runSerialized(() =>
+        this.withRetry('setFavorites', () =>
+          axios.put(`${this.baseUrl}/api/${this.session}/chats/favorites`, body, { headers: this.headers, timeout: Math.max(this.timeoutMs, 15000) })
+        )
+      );
+      const data = response.data || {};
+      const raw = Array.isArray(data) ? data : (data.ids ?? data.favorites ?? list);
+      const out = (Array.isArray(raw) ? raw : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x: any) => typeof x === 'string' && x);
+      return { ok: true, ids: out, count: typeof data.count === 'number' ? data.count : out.length };
+    } catch (error: any) {
+      const status = error?.response?.status;
+      const data = error?.response?.data || {};
+      if (status === 409) {
+        const raw = Array.isArray(data.ids) ? data.ids : (Array.isArray(data.currentIds) ? data.currentIds : []);
+        return { ok: false, conflict: true, ids: raw, count: raw.length, error: data.message || 'Favorites berubah di perangkat lain.' };
+      }
+      console.warn('[WAHA API ERROR] setFavorites gagal:', status || error?.code || 'error');
+      return { ok: false, error: data.message || error?.message || 'waha_error', status };
+    }
+  }
+
   public async sendReaction(chatId: string, messageId: string, emoji: string): Promise<boolean> {
     if (this.shouldMock) {
       console.log(`[WAHA MOCK] sendReaction: chat=${chatId}, msgId=${messageId}, emoji="${emoji}"`);

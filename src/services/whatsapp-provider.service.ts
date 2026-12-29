@@ -277,6 +277,7 @@ export class WhatsappProviderService {
         'message.edited',
         'label.chat.added',
         'label.chat.deleted',
+        'favorites.update',
       ],
       retries: {
         policy: 'constant',

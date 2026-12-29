@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from 'react';
 import { apiRequest } from '../services/api';
 import { BRAND } from '../config/brand';
 import { emitBootPhase } from '../lib/bootProgress';
+import { filterPatientLabels } from '../components/livechat/labelUtils';
 import type { CustomerLabelData, LiveChatItem } from '../types/livechat';
 
 export interface UseLiveChatBotAndLabelsProps {
@@ -128,9 +129,9 @@ export function useLiveChatBotAndLabels({
     apiRequest('/api/admin/labels')
       .then((res) => {
         if (res?.success && Array.isArray(res.data)) {
-          setAllLabels(res.data);
+          setAllLabels(filterPatientLabels(res.data));
         } else if (Array.isArray(res)) {
-          setAllLabels(res);
+          setAllLabels(filterPatientLabels(res));
         }
       })
       .catch(() => {});
@@ -176,7 +177,7 @@ export function useLiveChatBotAndLabels({
         if (prev.id !== customerId && prev.phone !== targetChat?.customerPhone) return prev;
         return {
           ...prev,
-          labels: nextLabels.map((l) => ({ label: l })),
+          labels: filterPatientLabels(nextLabels).map((l) => ({ label: l })),
         };
       });
 

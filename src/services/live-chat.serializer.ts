@@ -10,9 +10,10 @@ import type { LocationAdequacyReason, LocationSourceKind } from '../domain/locat
 import type { StaffOwnershipView } from './staff-ownership.service';
 import type { LiveChatConversationItem } from './live-chat.types';
 import { computeCurrentAge } from '../utils/age-calculator';
+import { isFavoritesLabelName } from '../domain/favorites-list';
 
 /**
- * live-chat.serializer.ts â€” Proyeksi baris DB â†’ DTO LiveChat (murni, tanpa I/O).
+ * live-chat.serializer.ts GÇö Proyeksi baris DB GåÆ DTO LiveChat (murni, tanpa I/O).
  *
  * Dipisahkan dari `live-chat.service.ts`: service mengurus query/orkestrasi,
  * serializer mengurus bentuk data untuk UI staf (badge, banner reservasi,
@@ -51,7 +52,7 @@ export interface LiveChatLocationFields {
  *
  * Seam tunggal agar payload SSE dan DTO LiveChat tidak pernah menghitung
  * sumber lokasi dengan cara berbeda (kolom, preferences, dan kartu alamat
- * primer bisa saling bertentangan â€” audit C-001/C-002).
+ * primer bisa saling bertentangan GÇö audit C-001/C-002).
  */
 export function buildLiveChatLocationFields(c: any, purchaseCount = 0): LiveChatLocationFields {
   const customer = c?.customer || {};
@@ -101,7 +102,7 @@ export function buildLiveChatLocationFields(c: any, purchaseCount = 0): LiveChat
  * TIDAK membawa relasi `customer`. Default kosong di sini dulu menimpa badge
  * yang sudah benar di dashboard lain (`sharelocNeeded:true` palsu,
  * `isSandboxTest:false` palsu). Bila relasi tidak ada, field-nya tidak dikirim
- * sama sekali â€” merge klien hanya menimpa saat nilai `!== undefined`.
+ * sama sekali GÇö merge klien hanya menimpa saat nilai `!== undefined`.
  */
 export function buildLiveChatLocationOverrides(
   c: any,
@@ -123,7 +124,7 @@ export function serializeLiveChatConversation(
   const effectiveUnreadCount = isManualUnread ? Math.max(1, unreadCount) : unreadCount;
 
   // Awaiting reply: unread = 0 (sudah dibaca), pesan terakhir dari customer (INBOUND), dan usia pesan <= 24 jam (86.400.000 ms).
-  // Catatan internal (INTERNAL_NOTE) DIABAIKAN â€” bukan balasan ke customer, jadi tidak
+  // Catatan internal (INTERNAL_NOTE) DIABAIKAN GÇö bukan balasan ke customer, jadi tidak
   // boleh memadamkan status "menunggu dibalas". Reaksi emot dari staf pada pesan
   // customer terakhir juga dihitung sebagai balasan (keputusan produk 2026-11-11).
   const lastRealMsg = (c.messages || [])
@@ -139,12 +140,14 @@ export function serializeLiveChatConversation(
   // Paritas persis dengan domain: hanya reservasi dalam jendela aktif (hari-H
   // ke depan; gugur bila jam treatment lewat >2 jam) yang memicu badge/border.
   // `CONFIRMED_FAMILY_STATUSES` (= confirmed + en_route) didelegasi ke domain.
+  // Pending tanpa booking_date hanya aktif bila created_at masih dalam TTL 7 hari
+  // (fail-safe). Confirmed/en_route tanpa booking_date tetap fail-open (legacy).
   const hasActiveHold = reservations.some((r: any) => r.status === 'hold' && isHoldActive(r.booking_date));
   const hasUpcomingBooking = reservations.some(
     (r: any) => CONFIRMED_FAMILY_STATUSES.includes(r.status) && isTreatmentWithinActiveWindow(r.booking_date)
   );
   const hasPendingBooking = reservations.some(
-    (r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date)
+    (r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date, Date.now(), r.created_at)
   );
 
   const formatReservationItem = (res: any) => {
@@ -153,6 +156,9 @@ export function serializeLiveChatConversation(
       id: res.id,
       booking_date: res.booking_date
         ? (typeof res.booking_date === 'string' ? res.booking_date : (res.booking_date as Date).toISOString())
+        : null,
+      created_at: (res as any).created_at
+        ? (typeof (res as any).created_at === 'string' ? (res as any).created_at : ((res as any).created_at as Date).toISOString())
         : null,
       status: res.status || 'pending',
       treatment_category: res.treatment_category || 'BABY',
@@ -174,7 +180,7 @@ export function serializeLiveChatConversation(
       raw_text: (res as any).raw_text || null,
       notes: (res as any).notes || null,
       // Kontrak staff: teruskan relasi yang sudah di-include di query (anti
-      // "kontrak berbohong" â€” frontend butuh ini untuk filter bidan bertugas).
+      // "kontrak berbohong" GÇö frontend butuh ini untuk filter bidan bertugas).
       assigned_staff_id: res.assigned_staff_id ?? null,
       assigned_staff: res.assigned_staff
         ? { id: res.assigned_staff.id, name: res.assigned_staff.name }
@@ -225,7 +231,7 @@ export function serializeLiveChatConversation(
       (r: any) => CONFIRMED_FAMILY_STATUSES.includes(r.status) && isTreatmentWithinActiveWindow(r.booking_date)
     ) || null;
   const activePending =
-    reservations.find((r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date)) || null;
+    reservations.find((r: any) => r.status === 'pending' && isTreatmentWithinActiveWindow(r.booking_date, Date.now(), r.created_at)) || null;
 
   const activeHoldReservation = formatReservationItem(activeHold);
   const activeConfirmedReservation = formatReservationItem(activeConfirmed);
@@ -234,6 +240,9 @@ export function serializeLiveChatConversation(
   const purchaseCount = stats?.purchaseCount ?? (c.customer?.reservations?.length || 0);
   // Proyeksi lokasi/sandbox memakai seam yang sama dengan payload SSE.
   const locationFields = buildLiveChatLocationFields(c, purchaseCount);
+
+  const customerLabels = c.customer?.labels?.map((cl: any) => cl.label || cl) || [];
+  const isFavorite = customerLabels.some((l: any) => isFavoritesLabelName(l?.name));
 
   return {
     conversationId: c.id,
@@ -259,12 +268,13 @@ export function serializeLiveChatConversation(
     trafficSource: detectTrafficSource(c.customer?.adClick, !!c.customer?.is_legacy_source),
     purchaseCount,
     ltv: stats?.ltv || 0,
-    customerLabels: c.customer?.labels?.map((cl: any) => cl.label || cl) || [],
+    customerLabels,
     customerProfilePictureUrl: c.customer?.profile_picture_url || null,
     unreadCount: effectiveUnreadCount,
     isManualUnread,
     isPinned: !!c.is_pinned,
     pinnedAt: c.pinned_at || null,
+    isFavorite,
     isAwaitingReply,
     isFrustrated: !!c.is_frustrated,
     frustratedAt: c.frustrated_at || null,

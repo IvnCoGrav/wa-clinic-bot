@@ -102,7 +102,7 @@ describe('Adversarial & Regression: syncActiveReservationsForCustomer (seam kano
 
     reservationFindMany.mockResolvedValue([
       { id: 'res-hold', tenant_id: TENANT, customer_id: customer.id, status: 'hold', booking_date: futureDate(), customer_address_id: null, delivery_fee: null, customer_address: null },
-      { id: 'res-pending', tenant_id: TENANT, customer_id: customer.id, status: 'pending', booking_date: null, customer_address_id: null, delivery_fee: null, customer_address: null },
+      { id: 'res-pending', tenant_id: TENANT, customer_id: customer.id, status: 'pending', booking_date: null, created_at: new Date(), customer_address_id: null, delivery_fee: null, customer_address: null },
     ]);
 
     const res = await syncActiveReservationsForCustomer({ tenantId: TENANT, customerId: customer.id });

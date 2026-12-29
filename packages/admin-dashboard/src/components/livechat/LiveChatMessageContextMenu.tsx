@@ -2,6 +2,7 @@ import React from 'react';
 import { formatWhatsAppIdentity } from '../../utils/whatsappIdentity';
 import {
   Pin,
+  Heart,
   Mail,
   MailCheck,
   Bot,
@@ -18,6 +19,8 @@ export interface LiveChatMessageContextMenuProps {
   togglingLabelId: string | null;
   onClose: () => void;
   onTogglePin: (chat: any) => void;
+  onToggleFavorite: (chat: any) => void;
+  favoritePendingId?: string | null;
   onToggleReadStatus: (chat: any) => void;
   onTakeover: (chat: any) => void;
   onRelease: (chat: any) => void;
@@ -31,6 +34,8 @@ export const LiveChatMessageContextMenu: React.FC<LiveChatMessageContextMenuProp
   togglingLabelId,
   onClose,
   onTogglePin,
+  onToggleFavorite,
+  favoritePendingId = null,
   onToggleReadStatus,
   onTakeover,
   onRelease,
@@ -79,6 +84,17 @@ export const LiveChatMessageContextMenu: React.FC<LiveChatMessageContextMenuProp
           >
             <Pin size={16} className={contextMenu.chat.isPinned ? 'text-accent fill-current' : 'text-ink-2'} />
             <span>{contextMenu.chat.isPinned ? 'Lepas Sematan (Unpin dari Atas)' : 'Sematkan Percakapan (Pin ke Atas)'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { const c = contextMenu.chat; onClose(); onToggleFavorite(c); }}
+            disabled={favoritePendingId === contextMenu.chat.conversationId}
+            aria-pressed={!!contextMenu.chat.isFavorite}
+            className="w-full px-3.5 py-3 text-left rounded-xl bg-surface-2 hover:bg-fill-1 active:bg-fill-2 flex items-center space-x-3 transition font-medium text-xs text-ink cursor-pointer disabled:opacity-50"
+          >
+            <Heart size={16} className={contextMenu.chat.isFavorite ? 'text-rose-500 fill-current' : 'text-ink-2'} />
+            <span>{contextMenu.chat.isFavorite ? 'Hapus dari Favorit' : 'Tambahkan ke Favorit'}</span>
           </button>
 
           <button
@@ -221,6 +237,16 @@ export const LiveChatMessageContextMenu: React.FC<LiveChatMessageContextMenuProp
           >
             <Pin size={14} className={contextMenu.chat.isPinned ? 'text-accent fill-current' : 'text-ink-2'} />
             <span>{contextMenu.chat.isPinned ? 'Lepas Sematan (Unpin)' : 'Sematkan Chat (Pin ke Atas)'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { const c = contextMenu.chat; onClose(); onToggleFavorite(c); }}
+            disabled={favoritePendingId === contextMenu.chat.conversationId}
+            aria-pressed={!!contextMenu.chat.isFavorite}
+            className="w-full px-3.5 py-2.5 text-left hover:bg-fill-1 flex items-center space-x-2.5 transition font-medium cursor-pointer disabled:opacity-50"
+          >
+            <Heart size={14} className={contextMenu.chat.isFavorite ? 'text-rose-500 fill-current' : 'text-ink-2'} />
+            <span>{contextMenu.chat.isFavorite ? 'Hapus dari Favorit' : 'Tambahkan ke Favorit'}</span>
           </button>
           <button
             type="button"

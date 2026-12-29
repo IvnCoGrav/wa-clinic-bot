@@ -122,6 +122,8 @@ export const Settings: React.FC = () => {
   const [wahaOutboundCutoff, setWahaOutboundCutoff] = useState(false);
   const [syncPinToWhatsApp, setSyncPinToWhatsApp] = useState(false);
   const [togglingSyncPin, setTogglingSyncPin] = useState(false);
+  const [syncFavoritesToWhatsApp, setSyncFavoritesToWhatsApp] = useState(false);
+  const [togglingSyncFavorites, setTogglingSyncFavorites] = useState(false);
   const [togglingCutoff, setTogglingCutoff] = useState(false);
 
   // Fitur 1: Konek WhatsApp via QR (Admin UI)
@@ -520,6 +522,7 @@ export const Settings: React.FC = () => {
         setWahaSessionId(d.wahaSessionId || 'default');
         setWahaOutboundCutoff(Boolean(d.wahaOutboundCutoff));
         setSyncPinToWhatsApp(Boolean(d.syncPinToWhatsApp));
+        setSyncFavoritesToWhatsApp(Boolean(d.syncFavoritesToWhatsApp));
         setWabaConfigured(!!d.waba?.configured);
         setWabaPhoneNumberId(d.waba?.phoneNumberId || '');
         setWabaBusinessAccountId(d.waba?.businessAccountId || '');
@@ -556,6 +559,34 @@ export const Settings: React.FC = () => {
       toast(`Gagal mengubah sinkronisasi pin: ${err.message}`, 'error');
     } finally {
       setTogglingSyncPin(false);
+    }
+  };
+
+  const handleToggleSyncFavorites = async (newVal: boolean) => {
+    const isConfirm = await confirm({
+      title: newVal ? 'Sinkronkan Favorit ke WhatsApp?' : 'Matikan Sinkronisasi Favorit?',
+      message: newVal
+        ? 'Favorit di dashboard akan disinkronkan ke WhatsApp (daftar favorit penuh/App State). Saat Anda menambah/menghapus favorit dari dashboard, sistem menimpa daftar favorit WhatsApp sesuai data terbaru. Perubahan favorit dari HP tetap masuk ke sistem. Mutasi App State bisa memicu logout perangkat (device_removed) pada beberapa akun - aktifkan hanya bila siap memantau dan scan ulang QR jika terjadi masalah.'
+        : 'Favorit kembali hanya berlaku di dashboard. Perubahan favorit dari HP tetap bisa masuk ke sistem, tetapi dashboard tidak akan mengubah daftar favorit di WhatsApp.',
+      confirmText: newVal ? 'Ya, Aktifkan' : 'Ya, Matikan',
+      danger: newVal,
+    });
+    if (!isConfirm) return;
+
+    setTogglingSyncFavorites(true);
+    try {
+      const res = await apiRequest('/api/admin/whatsapp-provider', {
+        method: 'PATCH',
+        body: JSON.stringify({ sync_favorites_to_whatsapp: newVal }),
+      });
+      if (res && res.success) {
+        setSyncFavoritesToWhatsApp(Boolean(res.data?.syncFavoritesToWhatsApp ?? newVal));
+        toast(newVal ? 'Sinkronisasi favorit ke WhatsApp aktif.' : 'Sinkronisasi favorit dimatikan (favorit lokal saja).', 'success');
+      }
+    } catch (err: any) {
+      toast(`Gagal mengubah sinkronisasi favorit: ${err.message}`, 'error');
+    } finally {
+      setTogglingSyncFavorites(false);
     }
   };
 
@@ -954,6 +985,9 @@ export const Settings: React.FC = () => {
             syncPinToWhatsApp={syncPinToWhatsApp}
             togglingSyncPin={togglingSyncPin}
             handleToggleSyncPin={handleToggleSyncPin}
+            syncFavoritesToWhatsApp={syncFavoritesToWhatsApp}
+            togglingSyncFavorites={togglingSyncFavorites}
+            handleToggleSyncFavorites={handleToggleSyncFavorites}
             qrData={qrData}
             qrStatus={qrStatus}
             qrMessage={qrMessage}
