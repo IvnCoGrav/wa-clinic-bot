@@ -146,6 +146,19 @@ describe('backfill purchase_occurred_at (D2)', () => {
   });
 });
 
+
+describe('CLI guard (Fase 2)', () => {
+  it('menolak eksekusi tanpa --legacy-d2-acknowledged', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const res = spawnSync(process.execPath, ['scripts/backfill-purchase-occurred-at.mjs'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    });
+    expect(res.status).toBe(2);
+    expect((res.stderr || '') + (res.stdout || '')).toContain('legacy-d2-acknowledged');
+  });
+});
+
 function silentLogger() {
   return { log: () => {} };
 }

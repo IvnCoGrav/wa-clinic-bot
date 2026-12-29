@@ -74,6 +74,7 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
   });
 
   afterEach(async () => {
+    memoryReservations.clear();
     vi.clearAllMocks();
     if (app) {
       await app.close().catch(() => {});
@@ -235,8 +236,9 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
     // Iklan disetujui & event dicatat terkirim
     expect(capturedUpdateData.purchase_review_status).toBe('approved');
     expect(capturedUpdateData.purchase_event_sent_at).toBeInstanceOf(Date);
-    // Integritas Kasir & CAPI: purchase_occurred_at selalu diset per Task 2.4 (A-014b) agar tidak null saat kirim CAPI
-    expect(capturedUpdateData.purchase_occurred_at).toBeInstanceOf(Date);
+    // Fase 2 (2026-12-29): approve-purchase adalah moderasi CAPI saja, BUKAN penanda kasir.
+    expect(capturedUpdateData.purchase_occurred_at).toBeUndefined();
+    expect(capturedUpdateData.payment_verified_at).toBeUndefined();
 
     // Guard LTV: jangan katrol LTV bila uang belum diterima
     expect(ltvSpy).not.toHaveBeenCalled();
@@ -283,9 +285,10 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
     // Invarian Anti-Kirim-Ganda: recordPayment DILARANG panggil sendCapiEvent
     expect(capiSpy).not.toHaveBeenCalled();
 
-    // Kasir terisi Lunas & status approved dipertahankan
+    // Kasir terisi Lunas terverifikasi & status approved dipertahankan
     expect(capturedUpdateData).toBeDefined();
     expect(capturedUpdateData.purchase_occurred_at).toBeInstanceOf(Date);
+    expect(capturedUpdateData.payment_verified_at).toBeInstanceOf(Date);
     expect(capturedUpdateData.purchase_review_status).toBe('approved');
     expect(capturedUpdateData.purchase_event_sent_at).toEqual(existingApproved.purchase_event_sent_at);
     expect(capturedUpdateData.status).toBe('completed');
@@ -329,11 +332,12 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
     // Tidak boleh menembak CAPI langsung
     expect(capiSpy).not.toHaveBeenCalled();
 
-    // Event ditahan ke antrean pending
+    // Event ditahan ke antrean pending (tanpa menulis kolom kasir)
     expect(capturedUpdateData).toBeDefined();
     expect(capturedUpdateData.purchase_review_status).toBe('pending');
     expect(capturedUpdateData.purchase_event_sent_at).toBeUndefined();
-    expect(capturedUpdateData.purchase_occurred_at).toBeInstanceOf(Date);
+    expect(capturedUpdateData.purchase_occurred_at).toBeUndefined();
+    expect(capturedUpdateData.payment_verified_at).toBeUndefined();
   });
 
   // 7. outlier_ditolak_tidak_muncul_di_default
@@ -354,13 +358,19 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
       headers: HEADERS,
     });
     expect(resDefault.statusCode).toBe(200);
-    // Verifikasi OR clause mencakup approved dan pending dengan booking_date
+    // Verifikasi OR clause: pending masuk meski booking_date belum ada (anomali legacy / data
+    // tidak lengkap) agar tidak hilang diam-diam dari antrean CAPI.
     expect(capturedWhere.OR).toEqual(
       expect.arrayContaining([
         { purchase_review_status: 'approved' },
-        { purchase_review_status: 'pending', booking_date: { not: null } },
+        { purchase_review_status: 'pending' },
         { purchase_occurred_at: { not: null } },
         { status: 'completed' },
+      ])
+    );
+    expect(capturedWhere.OR).not.toEqual(
+      expect.arrayContaining([
+        { purchase_review_status: 'pending', booking_date: { not: null } },
       ])
     );
     expect(capturedWhere.status?.notIn).toEqual(expect.arrayContaining(['hold', 'rejected', 'cancelled']));
@@ -377,13 +387,15 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
     expect(capturedWhere.purchase_review_status).toBe('ignored_outlier');
   });
 
+
   // 8. kasir_dan_keuangan_konsisten
-  it('8. kasir_dan_keuangan_konsisten — reservasi belum bayar konsisten isReservationPaid=false & TAGIH_DI_TEMPAT', () => {
+  it('8. kasir_dan_keuangan_konsisten - reservasi belum bayar konsisten isReservationPaid=false & TAGIH_DI_TEMPAT; approved CAPI bukan bukti lunas', () => {
     const unpaidConfirmed = {
       id: 'res-check-unpaid',
       status: 'confirmed',
       purchase_occurred_at: null,
-      purchase_review_status: 'approved', // iklan sudah diapprove
+      payment_verified_at: null,
+      purchase_review_status: 'approved', // iklan sudah diapprove, bukan bukti kasir
     };
 
     expect(isReservationPaid(unpaidConfirmed)).toBe(false);
@@ -393,6 +405,7 @@ describe('Meta CAPI Queue-First & Anti-Duplikat Workflow (Fase 5 Suite)', () => 
       id: 'res-check-paid',
       status: 'completed',
       purchase_occurred_at: new Date(),
+      payment_verified_at: new Date(),
       purchase_review_status: 'approved',
     };
 

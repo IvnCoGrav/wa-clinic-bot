@@ -24,7 +24,7 @@ import { resolveZipcode } from '../../utils/gazetteer-zipcode-resolver';
 import { memoryReservations, filterMemoryByTenant } from './stores';
 import { shouldExcludeFromCapiQueue } from '../../utils/dummy-filter';
 import { logRouteError } from '../shared/route-error-logger';
-import { verifyReservationPayment } from '../../services/reservation-payment-verification.service';
+import { verifyReservationPayment, unmarkLegacyPayment } from '../../services/reservation-payment-verification.service';
 import { evaluatePurchaseValueMutation } from '../../domain/purchase-value-guard';
 import {
   getSeriesPurchaseValue,
@@ -86,6 +86,14 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           payload: remove ? { removed: true } : { proofUrl },
           ipAddress: request.ip,
         });
+
+        if ((updated as any).status === 'completed') {
+          import('../../services/sheets/sheets-sync.service')
+            .then(({ enqueueSheetsSyncBestEffort }) => enqueueSheetsSyncBestEffort(id, tenantId, '[Admin API]'))
+            .catch((err: any) => {
+              console.warn(`[Admin API] Gagal enqueue Sheets sync setelah upload/hapus bukti bayar (${id}):`, err?.message || err);
+            });
+        }
 
         return reply.status(200).send({ success: true, data: updated });
       } catch (error) {
@@ -180,6 +188,92 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
         if (fallback) return fallback;
         logRouteError(request, error, 'admin.dispatch.payment-proof');
         return reply.status(500).send({ success: false, error: error.message || 'Gagal memverifikasi pembayaran' });
+      }
+    }
+  );
+
+  /**
+   * POST /api/admin/reservation/:id/unmark-legacy-payment
+   * Fase 2 (2026-12-29, CG-1/CG-3): tandai anomali legacy (purchase_occurred_at ada
+   * tapi payment_verified_at null & tanpa bukti) sebagai BELUM BAYAR.
+   * Bukan reset massal: keputusan per-baris, reason wajib, audit wajib.
+   */
+  fastify.post(
+    '/api/admin/reservation/:id/unmark-legacy-payment',
+    async (
+      request: FastifyRequest<{ Params: { id: string }; Body: { reason?: string } }>,
+      reply: FastifyReply
+    ) => {
+      const tenantId = tenantOf(request);
+      const { id } = request.params;
+      const reason = typeof (request.body as any)?.reason === 'string' ? (request.body as any).reason.trim() : '';
+
+      if (reason.length < 5) {
+        return reply.status(400).send({
+          success: false,
+          error: 'Alasan wajib diisi minimal 5 karakter.',
+        });
+      }
+
+      const memoryFallback = () => {
+        const mock = memoryReservations.get(id);
+        if (!mock || mock.tenant_id !== tenantId) return null;
+        if (mock.payment_verified_at) {
+          return reply.status(409).send({ success: false, error: 'Reservasi ini sudah lunas terverifikasi. Tidak bisa ditandai belum bayar.' });
+        }
+        if (!mock.purchase_occurred_at) {
+          return reply.status(409).send({ success: false, error: 'Reservasi ini tidak memiliki catatan pembayaran legacy yang bisa dibatalkan.' });
+        }
+        if (mock.proof_url && String(mock.proof_url).trim()) {
+          return reply.status(409).send({ success: false, error: 'Reservasi memiliki bukti bayar. Verifikasi atau hapus bukti dulu sebelum menandai belum bayar.' });
+        }
+        const previousPurchaseOccurredAt = mock.purchase_occurred_at;
+        mock.purchase_occurred_at = null;
+        mock.updated_at = new Date();
+        memoryReservations.set(id, mock);
+        return reply.status(200).send({
+          success: true,
+          data: {
+            reservationId: id,
+            previousPurchaseOccurredAt,
+            reason,
+          },
+          note: 'Fallback in-memory mode',
+        });
+      };
+
+      try {
+        const result = await unmarkLegacyPayment({
+          tenantId,
+          reservationId: id,
+          reason,
+          auditContext: {
+            apiKey: (request as any).adminKeyUsed,
+            adminIdentity: (request as any).adminIdentity,
+            ipAddress: request.ip,
+          },
+        });
+
+        if (result.kind === 'not_found') {
+          const fallback = memoryFallback();
+          if (fallback) return fallback;
+          return reply.status(404).send({ success: false, error: 'Reservasi tidak ditemukan.' });
+        }
+        if (result.kind === 'already_verified') {
+          return reply.status(409).send({ success: false, error: 'Reservasi ini sudah lunas terverifikasi. Tidak bisa ditandai belum bayar.' });
+        }
+        if (result.kind === 'no_legacy_payment') {
+          return reply.status(409).send({ success: false, error: 'Reservasi ini tidak memiliki catatan pembayaran legacy yang bisa dibatalkan.' });
+        }
+        if (result.kind === 'has_proof') {
+          return reply.status(409).send({ success: false, error: 'Reservasi memiliki bukti bayar. Verifikasi atau hapus bukti dulu sebelum menandai belum bayar.' });
+        }
+        return reply.status(200).send({ success: true, data: result.data });
+      } catch (error: any) {
+        const fallback = memoryFallback();
+        if (fallback) return fallback;
+        logRouteError(request, error, 'admin.dispatch.unmark-legacy-payment');
+        return reply.status(500).send({ success: false, error: error.message || 'Gagal menandai belum bayar' });
       }
     }
   );
@@ -504,7 +598,8 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
         const reservation = await prisma.reservation.update({
           where: { id },
           data: {
-            purchase_occurred_at: occurredDate, // Task 2.4: SELALU diisi saat approve
+            // Fase 2 (2026-12-29, CG-1): approve-purchase adalah moderasi CAPI saja.
+            // DILARANG menulis purchase_occurred_at / payment_verified_at (state kasir).
             purchase_value: resolvedVal ?? undefined,
             // Snapshot nilai yang BENAR-BENAR diterima Meta tidak boleh ditimpa
             // saat resend terdedup (Meta tidak menerima update nilai retroaktif).
@@ -516,10 +611,6 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             ...(shouldStampSentAt ? { purchase_event_sent_at: new Date() } : {}),
           },
         });
-
-        if (existing.purchase_occurred_at) {
-          await customerService.recalculateCustomerLtv(existing.customer_id, existing.tenant_id || tenantId).catch((_scErr3) => logBestEffortError('reservation_dispatch_payment_proof.customer_recalculateCustomerLtv', _scErr3));
-        }
 
         try {
           await prisma.followUp.updateMany({
@@ -545,7 +636,10 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
           targetId: id,
           tenantId: tenantId,
           payload: {
-            purchase_occurred_at: occurredAt.toISOString(),
+            // Fase 2: purchase_occurred_at BUKAN field kasir yang ditulis approve-purchase.
+            // Simpan waktu event CAPI secara eksplisit agar audit tetap bermakna.
+            event_occurred_at: occurredAt.toISOString(),
+            event_time_source: existing.purchase_occurred_at ? 'purchase_occurred_at' : 'created_at',
             value: resolvedVal,
             event_id: capiResult.sentEventId || effectiveEventId,
             events_received: capiResult.eventsReceived ?? capiResult.events_received ?? 0,
@@ -779,7 +873,9 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
         customer: { is_sandbox_test: false },
         OR: [
           { purchase_review_status: 'approved' },
-          { purchase_review_status: 'pending', booking_date: { not: null } },
+          // Pending tetap masuk antrean meski booking_date belum ada (anomali legacy / data
+          // tidak lengkap) agar admin tetap bisa meninjau, bukan hilang diam-diam.
+          { purchase_review_status: 'pending' },
           { purchase_occurred_at: { not: null } },
           { status: 'completed' },
         ],
@@ -975,7 +1071,10 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             treatment_detail: sanitizedTreatmentDetail,
             raw_text: r.raw_text,
             child_name: childName,
-            purchase_occurred_at: r.purchase_occurred_at || r.created_at,
+            // Waktu event CAPI (bukan status lunas). Raw purchase_occurred_at tetap dikirim terpisah.
+            event_occurred_at: r.purchase_occurred_at || r.created_at,
+            event_time_source: r.purchase_occurred_at ? 'purchase_occurred_at' : 'created_at',
+            purchase_occurred_at: r.purchase_occurred_at ?? null,
             purchase_event_sent_at: r.purchase_event_sent_at,
             purchase_review_status: r.purchase_review_status || 'pending',
             purchase_event_id: (r as any).purchase_event_id || null,
@@ -1092,7 +1191,9 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
             eventType: 'Lead',
             treatment_detail: 'Lead Prospek MQL (Percakapan Aktif)',
             raw_text: `Customer teridentifikasi MQL (${c.mql_bubble_count || 5}+ pesan)`,
-            purchase_occurred_at: occurredDate,
+            event_occurred_at: occurredDate,
+            event_time_source: c.mql_triggered_at ? 'mql_triggered_at' : 'created_at',
+            purchase_occurred_at: null,
             purchase_event_sent_at: null,
             purchase_review_status: 'pending',
             effective_event_id: buildServerEventId({
@@ -1160,7 +1261,9 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
                 eventType: 'Lead',
                 treatment_detail: 'Lead Prospek MQL (Percakapan Aktif)',
                 raw_text: `Customer teridentifikasi MQL (${(c as any).mql_bubble_count || 5}+ pesan)`,
-                purchase_occurred_at: occurredDate,
+                event_occurred_at: occurredDate,
+                event_time_source: (c as any).mql_triggered_at ? 'mql_triggered_at' : 'created_at',
+                purchase_occurred_at: null,
                 purchase_event_sent_at: isSent ? occurredDate : null,
                 purchase_review_status: isSent ? 'approved' : 'ignored_outlier',
                 effective_event_id: buildServerEventId({
@@ -1211,7 +1314,8 @@ export async function reservationDispatchPaymentProofRoutes(fastify: FastifyInst
         if (review === PURCHASE_REVIEW_NOT_APPLICABLE) return false;
         const queueEligible =
           review === 'approved'
-          || (review === 'pending' && Boolean(r.booking_date))
+          // Pending tetap masuk antrean meski booking_date belum ada.
+          || review === 'pending'
           || Boolean(r.purchase_occurred_at)
           || r.status === 'completed';
         if (!queueEligible) return false;
@@ -1261,7 +1365,8 @@ function handleMemoryVerifyPayment(
     });
   }
 
-  if (mock.purchase_occurred_at) {
+  // Fase 2: idempoten pada payment_verified_at (bukan purchase_occurred_at).
+  if (mock.payment_verified_at) {
     return reply.status(200).send({
       success: true,
       data: {
@@ -1272,6 +1377,7 @@ function handleMemoryVerifyPayment(
         proofUrl: mock.proof_url,
         purchaseValue: mock.purchase_value,
         purchaseOccurredAt: mock.purchase_occurred_at,
+        paymentVerifiedAt: mock.payment_verified_at,
         alreadyPaid: true,
         message: 'Pembayaran reservasi ini sudah diverifikasi sebelumnya.',
       },
@@ -1280,13 +1386,16 @@ function handleMemoryVerifyPayment(
 
   // Paritas dengan jalur DB: status kunjungan TIDAK diubah di sini dan
   // purchase_value (GROSS) tidak ditimpa dengan nominal NET/tebakan.
-  mock.purchase_occurred_at = new Date();
+  // purchase_occurred_at = tanggal kejadian (pertahankan yang lama bila ada).
+  const now = new Date();
+  mock.purchase_occurred_at = mock.purchase_occurred_at ?? now;
+  mock.payment_verified_at = now;
   if (typeof inputAmount === 'number' && Number.isFinite(inputAmount)) {
     mock.receipt_amount = Math.round(inputAmount);
   }
   mock.payment_method = paymentMethod;
   mock.proof_url = proofUrl;
-  mock.needs_staff_verification = false;
+  // needs_staff_verification = makna slot/jadwal (bukan bukti bayar) - jangan disentuh.
   mock.updated_at = new Date();
   memoryReservations.set(mock.id, mock);
 
@@ -1300,6 +1409,7 @@ function handleMemoryVerifyPayment(
       proofUrl,
       purchaseValue: mock.purchase_value,
       purchaseOccurredAt: mock.purchase_occurred_at,
+      paymentVerifiedAt: mock.payment_verified_at,
       alreadyPaid: false,
     },
     note: 'Fallback in-memory mode',

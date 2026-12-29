@@ -26,6 +26,7 @@ import { formatPatientName, formatChildAgeText } from '../../utils/staffDisplayF
 import { needsNavigationPreflight } from '../../utils/geoUtils';
 import { StaffTask } from './staffTaskTypes';
 import { AccuracyBadge, AddressUpdatedAtChip, ProfileNewerPinChip, getCategoryIcon } from './staffTaskDisplay';
+import { resolveStaffPaymentPresentation } from '../../utils/staffPaymentPresentation';
 
 export type DetailImageKind = 'house' | 'proof';
 
@@ -38,6 +39,7 @@ interface StaffTaskDetailModalProps {
   onClose: () => void;
   onEditLocation: (task: StaffTask) => void;
   onOpenPayment: (task: StaffTask) => void;
+  onUploadProof: (task: StaffTask) => void;
   onSendPaymentInfo: (task: StaffTask) => void;
   isSendingPaymentInfo: boolean;
   onShowImage: (kind: DetailImageKind, url: string) => void;
@@ -52,12 +54,14 @@ export const StaffTaskDetailModal: React.FC<StaffTaskDetailModalProps> = ({
   onClose,
   onEditLocation,
   onOpenPayment,
+  onUploadProof,
   onSendPaymentInfo,
   isSendingPaymentInfo,
   onShowImage,
   onOpenChat,
   onNavigate,
 }) => {
+  const paymentUi = resolveStaffPaymentPresentation(task.pricing);
   return (
     <Modal
       open
@@ -228,17 +232,23 @@ export const StaffTaskDetailModal: React.FC<StaffTaskDetailModalProps> = ({
         <div className="pt-2 flex items-center justify-between">
           <span className="text-xs text-ink-2">Status Pembayaran:</span>
           {task.pricing.paymentStatus === 'LUNAS' ? (
-            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-bubble-out text-accent border border-accent/30 flex items-center space-x-1">
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-bubble-out text-accent border border-accent/30 flex items-center space-x-1" title={paymentUi.helperText}>
               <CheckCircle2 size={12} />
-              <span>LUNAS</span>
+              <span>{paymentUi.badgeLabel}</span>
+            </span>
+          ) : task.pricing.paymentStatus === 'PERLU_VERIFIKASI' ? (
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-warning-soft text-warning border border-warning-line flex items-center space-x-1" title={paymentUi.helperText}>
+              <CreditCard size={12} />
+              <span>{paymentUi.badgeLabel}</span>
             </span>
           ) : (
-            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-warning-soft text-warning border border-warning-line flex items-center space-x-1">
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-danger-soft text-danger border border-danger/30 flex items-center space-x-1" title={paymentUi.helperText}>
               <CreditCard size={12} />
-              <span>TAGIH DI TEMPAT</span>
+              <span>{paymentUi.badgeLabel}</span>
             </span>
           )}
         </div>
+        <p className="text-[11px] text-ink-2">{paymentUi.helperText}</p>
 
         {/* Aksi pembayaran pasca-selesai (tanpa gate jendela chat) */}
         <div className="pt-2 flex flex-wrap gap-2">
@@ -267,22 +277,28 @@ export const StaffTaskDetailModal: React.FC<StaffTaskDetailModalProps> = ({
               )}
             </>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                if (task.pricing.proofUrl) onShowImage('proof', task.pricing.proofUrl);
-                else onOpenPayment(task);
-              }}
-              className="flex-1 min-w-[160px] py-2.5 px-3 bg-bubble-out hover:bg-accent-soft/80 text-accent border border-accent/30 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 active:scale-95"
-              title={
-                task.pricing.proofUrl
-                  ? 'Lihat bukti pembayaran tersimpan'
-                  : 'Unggah bukti pembayaran / invoice susulan'
-              }
-            >
-              <CheckCircle2 size={14} />
-              <span>{task.pricing.proofUrl ? 'Lihat Bukti Pembayaran' : 'Unggah Bukti Pembayaran'}</span>
-            </button>
+            <>
+              {task.pricing.proofUrl && (
+                <button
+                  type="button"
+                  onClick={() => onShowImage('proof', task.pricing.proofUrl as string)}
+                  className="flex-1 min-w-[160px] py-2.5 px-3 bg-bubble-out hover:bg-accent-soft/80 text-accent border border-accent/30 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 active:scale-95"
+                  title="Lihat bukti pembayaran tersimpan"
+                >
+                  <CheckCircle2 size={14} />
+                  <span>Lihat Bukti Pembayaran</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onUploadProof(task)}
+                className="flex-1 min-w-[160px] py-2.5 px-3 bg-bubble-out hover:bg-accent-soft/80 text-accent border border-accent/30 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 active:scale-95"
+                title={task.pricing.proofUrl ? 'Perbaiki/unggah ulang bukti pembayaran' : 'Unggah bukti pembayaran susulan'}
+              >
+                <CheckCircle2 size={14} />
+                <span>{task.pricing.proofUrl ? 'Perbaiki Bukti Pembayaran' : 'Unggah Bukti Pembayaran'}</span>
+              </button>
+            </>
           )}
         </div>
       </div>

@@ -113,12 +113,18 @@ export const StaffChatHeader: React.FC<StaffChatHeaderProps> = ({
         className={`h-9 w-9 flex items-center justify-center rounded-lg text-xs font-semibold transition shadow-xs active:scale-95 ${
           task.pricing.paymentStatus === 'LUNAS'
             ? 'bg-bubble-out text-accent border border-accent/30'
-            : 'bg-warning-soft hover:bg-warning text-warning border border-warning-line'
+            : task.pricing.paymentStatus === 'PERLU_VERIFIKASI'
+              ? 'bg-warning-soft text-warning border border-warning-line'
+              : 'bg-warning-soft hover:bg-warning text-warning border border-warning-line'
         }`}
         title={
           task.pricing.paymentStatus === 'LUNAS'
-            ? 'Pembayaran sudah lunas'
-            : 'Catat Status Pembayaran Transaksi'
+            ? 'Pembayaran sudah terverifikasi'
+            : task.pricing.paymentStatus === 'PERLU_VERIFIKASI'
+              ? task.pricing.paymentStateReason === 'LEGACY_ANOMALY'
+                ? 'Perlu verifikasi admin (data lama belum diverifikasi)'
+                : 'Menunggu verifikasi pembayaran'
+              : 'Catat Status Pembayaran Transaksi'
         }
       >
         <CreditCard size={16} />

@@ -60,7 +60,7 @@ describe('purchase-detection.service', () => {
         treatment_category: 'BABY',
         purchase_event_sent_at: null,
         purchase_occurred_at: null,
-        purchase_review_status: 'pending',
+        purchase_review_status: 'not_applicable',
         customer: { id: 'c1', adClick: { trackingCode: 'TC1' } },
       } as any);
       vi.mocked(prisma.reservation.update).mockResolvedValue({} as any);
@@ -82,11 +82,13 @@ describe('purchase-detection.service', () => {
       expect(prisma.reservation.update).toHaveBeenCalledWith({
         where: { id: 'r1' },
         data: {
-          purchase_occurred_at: expect.any(Date),
           purchase_review_status: 'pending',
           purchase_value: 250000,
         },
       });
+      const updateArg = vi.mocked(prisma.reservation.update).mock.calls[0][0] as any;
+      expect(updateArg.data.purchase_occurred_at).toBeUndefined();
+      expect(updateArg.data.payment_verified_at).toBeUndefined();
     });
 
     it('FIX 173i-c: Meta GAGAL → status TETAP pending (bukan approved/sent palsu)', async () => {
@@ -100,7 +102,7 @@ describe('purchase-detection.service', () => {
         treatment_category: 'BABY',
         purchase_event_sent_at: null,
         purchase_occurred_at: null,
-        purchase_review_status: 'pending',
+        purchase_review_status: 'not_applicable',
         customer: { id: 'c1', adClick: { trackingCode: 'TC1' } },
       } as any);
       vi.mocked(prisma.reservation.update).mockResolvedValue({} as any);
@@ -131,7 +133,7 @@ describe('purchase-detection.service', () => {
         treatment_category: 'BABY',
         purchase_event_sent_at: null,
         purchase_occurred_at: null,
-        purchase_review_status: 'pending',
+        purchase_review_status: 'not_applicable',
         customer: { id: 'c1', adClick: { trackingCode: 'TC1' } },
       } as any);
       vi.mocked(prisma.reservation.update).mockResolvedValue({} as any);
@@ -150,14 +152,15 @@ describe('purchase-detection.service', () => {
       expect(prisma.reservation.update).toHaveBeenCalledWith({
         where: { id: 'r2' },
         data: {
-          purchase_occurred_at: expect.any(Date),
           purchase_review_status: 'pending',
           purchase_value: 250000,
         },
       });
+      const updateArg2 = vi.mocked(prisma.reservation.update).mock.calls[0][0] as any;
+      expect(updateArg2.data.purchase_occurred_at).toBeUndefined();
     });
 
-    it('skip re-queue jika reservasi sudah ditahan pending review (purchase_occurred_at ter-set)', async () => {
+    it('skip re-queue jika reservasi sudah ditahan pending review (tanpa bergantung purchase_occurred_at)', async () => {
       mockTenantAutoSend(true);
       vi.mocked(prisma.reservation.findFirst).mockResolvedValue({
         id: 'r3',
@@ -213,7 +216,7 @@ describe('purchase-detection.service', () => {
           purchase_value: null,
           purchase_event_sent_at: null,
           purchase_occurred_at: null,
-          purchase_review_status: 'pending',
+          purchase_review_status: 'not_applicable',
           customer: { id: 'c1', adClick: null },
         } as any,
       ]);
@@ -227,7 +230,7 @@ describe('purchase-detection.service', () => {
         purchase_value: null,
         purchase_event_sent_at: null,
         purchase_occurred_at: null,
-        purchase_review_status: 'pending',
+        purchase_review_status: 'not_applicable',
         customer: { id: 'c1', adClick: null },
       } as any);
       vi.mocked(prisma.reservation.update).mockResolvedValue({} as any);
@@ -257,7 +260,7 @@ describe('purchase-detection.service', () => {
         treatment_category: 'BABY',
         purchase_event_sent_at: null,
         purchase_occurred_at: null,
-        purchase_review_status: 'pending',
+        purchase_review_status: 'not_applicable',
         purchase_value: 160000,
         customer: { id: 'c1', adClick: null },
       } as any);
@@ -293,7 +296,7 @@ describe('purchase-detection.service', () => {
         treatment_category: 'BABY',
         purchase_event_sent_at: null,
         purchase_occurred_at: null,
-        purchase_review_status: 'pending',
+        purchase_review_status: 'not_applicable',
         customer: { id: 'c1', adClick: { trackingCode: 'TC1' } },
       } as any);
       vi.mocked(prisma.reservation.update).mockResolvedValue({} as any);
@@ -309,13 +312,56 @@ describe('purchase-detection.service', () => {
       expect(prisma.reservation.update).toHaveBeenCalledWith({
         where: { id: 'r_eq' },
         data: {
-          purchase_occurred_at: expect.any(Date),
           purchase_review_status: 'pending',
           purchase_value: 70000,
         },
       });
+      const updateArgEq = vi.mocked(prisma.reservation.update).mock.calls[0][0] as any;
+      expect(updateArgEq.data.purchase_occurred_at).toBeUndefined();
+      expect(updateArgEq.data.payment_verified_at).toBeUndefined();
     });
 
+
+    it('variasi parafrase chat payment tidak menulis kolom kasir (purchase_occurred_at/payment_verified_at)', async () => {
+      const cases = [
+        { text: 'Payment 250000', expected: 250000 },
+        { text: 'payment Rp 150.000', expected: 150000 },
+        { text: 'PAYMENT 50 rb', expected: 50000 },
+        { text: 'Payment\nTotal = 70.000 + ongkir 15.000 = 85.000', expected: 70000 },
+      ];
+
+      for (let i = 0; i < cases.length; i++) {
+        vi.clearAllMocks();
+        mockTenantAutoSend(false);
+        vi.mocked(prisma.reservation.findFirst).mockResolvedValue({
+          id: 'r_para_' + i,
+          customer_id: 'c1',
+          tenant_id: 'default-tenant',
+          status: 'pending',
+          treatment_detail: 'Pijat Bayi',
+          treatment_category: 'BABY',
+          purchase_event_sent_at: null,
+          purchase_occurred_at: null,
+          purchase_review_status: 'not_applicable',
+          customer: { id: 'c1', adClick: null },
+        } as any);
+        vi.mocked(prisma.reservation.update).mockResolvedValue({} as any);
+
+        const fired = await maybeFirePurchaseEvent({
+          customer: baseCustomer,
+          conversation: {},
+          text: cases[i].text,
+          tenantId: 'default-tenant',
+        });
+
+        expect(fired).toBe(true);
+        const updateArg = vi.mocked(prisma.reservation.update).mock.calls[0][0] as any;
+        expect(updateArg.data.purchase_review_status).toBe('pending');
+        expect(updateArg.data.purchase_value).toBe(cases[i].expected);
+        expect(updateArg.data.purchase_occurred_at).toBeUndefined();
+        expect(updateArg.data.payment_verified_at).toBeUndefined();
+      }
+    });
     it('tidak menimpa status approved jika purchase_event_sent_at sudah lebih dari 7 hari', async () => {
       mockTenantAutoSend(false);
       const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);

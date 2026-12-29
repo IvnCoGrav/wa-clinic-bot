@@ -1,6 +1,8 @@
 import { prisma } from '../db/client';
 import { auditService } from './audit.service';
 import { resolveReservationBilling } from './reservation-billing.service';
+import { resolveReceiptAmountForStorage } from './sheets/sheets-sync.service';
+import { hasSubmittedProofEvidence, isPaymentVerified } from '../domain/reservation-payment';
 
 /**
  * reservation-payment-verification.service.ts — Seam kanonis verifikasi bukti
@@ -36,6 +38,7 @@ export interface VerifiedPaymentData {
   proofUrl: string | null;
   purchaseValue: number | null;
   purchaseOccurredAt: Date | null;
+  paymentVerifiedAt: Date | null;
   alreadyPaid: boolean;
   message?: string;
 }
@@ -84,8 +87,9 @@ export async function verifyReservationPayment(
     return { kind: 'proof_required' };
   }
 
-  // Idempotensi: bila sudah lunas sebelumnya, jangan tulis ulang.
-  if (reservation.purchase_occurred_at) {
+  // Idempotensi: bila sudah terverifikasi kasir, jangan tulis ulang.
+  // Fase 2: sumber kebenaran = payment_verified_at (bukan purchase_occurred_at).
+  if (isPaymentVerified(reservation)) {
     return {
       kind: 'already_paid',
       data: {
@@ -96,6 +100,7 @@ export async function verifyReservationPayment(
         proofUrl: reservation.proof_url,
         purchaseValue: reservation.purchase_value,
         purchaseOccurredAt: reservation.purchase_occurred_at,
+        paymentVerifiedAt: (reservation as any).payment_verified_at ?? null,
         alreadyPaid: true,
         message: 'Pembayaran reservasi ini sudah diverifikasi sebelumnya.',
       },
@@ -120,16 +125,24 @@ export async function verifyReservationPayment(
   // dibiarkan apa adanya agar bidan tetap menutup kunjungan via `completeTask`
   // (Gate 6.1 wajib bidan tidak bisa dilewati dari dashboard).
   const now = new Date();
+  const receiptAmount = resolveReceiptAmountForStorage(billing.totalFee);
   const updated = await prisma.reservation.update({
     where: { id: reservationId },
     data: {
-      purchase_occurred_at: now,
+      // Fase 2: pertahankan tanggal kejadian lama (anomali legacy) bila ada; jika tidak, pakai now.
+      purchase_occurred_at: reservation.purchase_occurred_at ?? now,
+      payment_verified_at: now,
       // Kontrak kanonis: purchase_value = GROSS (sebelum diskon).
       purchase_value: billing.treatmentFee,
       payment_method: paymentMethod,
       proof_url: proofUrl,
-      needs_staff_verification: false,
+      receipt_amount: receiptAmount,
+      // needs_staff_verification = verifikasi slot/jadwal (bukan bukti bayar) - jangan disentuh.
     },
+  });
+
+  await import('./sheets/sheets-sync.service').then(({ enqueueSheetsSyncBestEffort }) => enqueueSheetsSyncBestEffort(reservationId, tenantId, '[ADMIN VERIFY PAYMENT]')).catch((err: any) => {
+    console.warn('[ADMIN VERIFY PAYMENT] Sheets sync enqueue gagal (best-effort):', err?.message || err);
   });
 
   try {
@@ -171,7 +184,75 @@ export async function verifyReservationPayment(
       proofUrl,
       purchaseValue: updated.purchase_value,
       purchaseOccurredAt: updated.purchase_occurred_at,
+      paymentVerifiedAt: (updated as any).payment_verified_at ?? now,
       alreadyPaid: false,
     },
+  };
+}
+
+
+export type UnmarkLegacyPaymentResult =
+  | { kind: 'not_found' }
+  | { kind: 'already_verified' }
+  | { kind: 'no_legacy_payment' }
+  | { kind: 'has_proof' }
+  | { kind: 'unmarked'; data: { reservationId: string; previousPurchaseOccurredAt: string; reason: string } };
+
+/**
+ * Fase 2 (CG-1/CG-3): tandai anomali legacy sebagai BELUM BAYAR (per-baris, audit wajib).
+ * Tidak mengubah purchase_review_status / purchase_event_*.
+ */
+export async function unmarkLegacyPayment(params: {
+  tenantId: string;
+  reservationId: string;
+  reason: string;
+  auditContext: { apiKey?: string; adminIdentity?: string; ipAddress?: string };
+}): Promise<UnmarkLegacyPaymentResult> {
+  const { tenantId, reservationId, reason, auditContext } = params;
+  const existing = await prisma.reservation.findFirst({
+    where: { id: reservationId, tenant_id: tenantId },
+    select: {
+      id: true,
+      purchase_occurred_at: true,
+      payment_verified_at: true,
+      proof_url: true,
+      receipt_reference: true,
+      receipt_amount: true,
+    },
+  });
+  if (!existing) return { kind: 'not_found' };
+  if (existing.payment_verified_at) return { kind: 'already_verified' };
+  if (!existing.purchase_occurred_at) return { kind: 'no_legacy_payment' };
+  if (hasSubmittedProofEvidence(existing)) return { kind: 'has_proof' };
+
+  const previousPurchaseOccurredAt = existing.purchase_occurred_at;
+  const updated = await prisma.reservation.updateMany({
+    where: { id: reservationId, tenant_id: tenantId, payment_verified_at: null },
+    data: { purchase_occurred_at: null },
+  });
+  if (updated.count === 0) {
+    // Baris berubah balapan (sudah diverifikasi/dihapus) setelah read.
+    const current = await prisma.reservation.findFirst({
+      where: { id: reservationId, tenant_id: tenantId },
+      select: { id: true, payment_verified_at: true, purchase_occurred_at: true },
+    });
+    if (!current) return { kind: 'not_found' };
+    if (current.payment_verified_at) return { kind: 'already_verified' };
+    if (!current.purchase_occurred_at) return { kind: 'no_legacy_payment' };
+    return { kind: 'not_found' };
+  }
+
+  await auditService.logAdminAction({
+    apiKey: auditContext.apiKey as string,
+    adminIdentity: auditContext.adminIdentity,
+    action: 'ADMIN_UNMARK_LEGACY_PAYMENT',
+    targetId: reservationId,
+    tenantId,
+    payload: { previousPurchaseOccurredAt: previousPurchaseOccurredAt.toISOString(), reason },
+    ipAddress: auditContext.ipAddress,
+  });
+  return {
+    kind: 'unmarked',
+    data: { reservationId, previousPurchaseOccurredAt: previousPurchaseOccurredAt.toISOString(), reason },
   };
 }

@@ -23,10 +23,12 @@ interface StaffPaymentModalProps {
   /** Metode awal saat modal dibuka, mis. QRIS dari tombol cepat. */
   initialMethod: PaymentMethod;
   submitting: boolean;
+  mode?: 'record' | 'proofOnly';
   onClose: () => void;
   onOpenQris: () => void;
   onCopyAccount: (accountNumber: string, bank: string) => void;
   onSubmit: (method: PaymentMethod, proofImageB64: string | null) => void;
+  onSubmitProof?: (proofImageB64: string) => void;
 }
 
 export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
@@ -35,22 +37,25 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
   loadingPaymentInfo,
   initialMethod,
   submitting,
+  mode = 'record',
   onClose,
   onOpenQris,
   onCopyAccount,
   onSubmit,
+  onSubmitProof,
 }) => {
   const { toast } = useUiFeedback();
   const [method, setMethod] = useState<PaymentMethod>(initialMethod);
   const [proofImageB64, setProofImageB64] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const isProofOnly = mode === 'proofOnly';
   // F2: kewajiban bukti ditentukan oleh STATE DATA, bukan checkbox manual.
   // Bukti yang sudah diunggah CS/WhatsApp pasien (task.pricing.proofUrl) sah
   // dipakai ulang — backend juga mempertahankan bukti lama
   // (staff-reservation.service.ts:1766-1770).
-  const existingProofUrl = method === 'CASH' ? null : task.pricing.proofUrl ?? null;
-  const proofSatisfied = method === 'CASH' || Boolean(proofImageB64) || Boolean(existingProofUrl);
+  const existingProofUrl = !isProofOnly && method === 'CASH' ? null : task.pricing.proofUrl ?? null;
+  const proofSatisfied = isProofOnly ? Boolean(proofImageB64) : (method === 'CASH' || Boolean(proofImageB64) || Boolean(existingProofUrl));
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -73,13 +78,21 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
     e.preventDefault();
     if (!proofSatisfied) {
       toast(
-        'Belum ada bukti pembayaran. Silakan unggah foto bukti transfer / QRIS terlebih dahulu.',
+        isProofOnly
+          ? 'Pilih foto bukti pembayaran terlebih dahulu.'
+          : 'Belum ada bukti pembayaran. Silakan unggah foto bukti transfer / QRIS terlebih dahulu.',
         'error'
       );
       return;
     }
+    if (isProofOnly) {
+      if (proofImageB64) onSubmitProof?.(proofImageB64);
+      return;
+    }
     onSubmit(method, proofImageB64);
   };
+
+  const proofOnlyTitle = task.pricing.proofUrl ? 'Perbaiki Bukti Pembayaran' : 'Unggah Bukti Pembayaran Susulan';
 
   return (
     <Modal
@@ -91,50 +104,53 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
       title={
         <span className="flex items-center gap-2">
           <CreditCard className="text-accent" size={20} aria-hidden="true" />
-          <span>Catat Pembayaran Pasien</span>
+          <span>{isProofOnly ? proofOnlyTitle : 'Catat Pembayaran Pasien'}</span>
         </span>
       }
       subtitle={`${task.customerName || 'Pasien'} • ${task.treatmentDetail || 'Treatment'}`}
     >
-      {/* Total Tagihan Banner */}
-      <div className="bg-fill-1 p-3.5 rounded-2xl border border-divider flex items-center justify-between">
-        <div>
-          <span className="text-xs text-ink-2 block">Total Tagihan:</span>
-          <span className="text-base font-bold text-accent">{formatRupiah(task.pricing.totalFee)}</span>
-          {Number(task.pricing.discountAmount || 0) > 0 && (
-            <span className="block text-[10px] text-rose-600 dark:text-danger font-semibold">
-              Termasuk diskon -{formatRupiah(Number(task.pricing.discountAmount))}
-            </span>
-          )}
+      {!isProofOnly && (
+        <div className="bg-fill-1 p-3.5 rounded-2xl border border-divider flex items-center justify-between">
+          <div>
+            <span className="text-xs text-ink-2 block">Total Tagihan:</span>
+            <span className="text-base font-bold text-accent">{formatRupiah(task.pricing.totalFee)}</span>
+            {Number(task.pricing.discountAmount || 0) > 0 && (
+              <span className="block text-[10px] text-rose-600 dark:text-danger font-semibold">
+                Termasuk diskon -{formatRupiah(Number(task.pricing.discountAmount))}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] font-semibold px-2.5 py-1 bg-surface text-ink-2 rounded-xl border border-divider">
+            Ongkir: {formatRupiah(task.pricing.deliveryFee)}
+          </span>
         </div>
-        <span className="text-[11px] font-semibold px-2.5 py-1 bg-surface text-ink-2 rounded-xl border border-divider">
-          Ongkir: {formatRupiah(task.pricing.deliveryFee)}
-        </span>
-      </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <span className="block text-xs font-semibold text-ink mb-2">Metode Pembayaran:</span>
-          <div className="grid grid-cols-3 gap-2">
-            {(['CASH', 'TRANSFER', 'QRIS'] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setMethod(option)}
-                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
-                  method === option
-                    ? 'bg-accent text-on-solid border-accent shadow-xs'
-                    : 'bg-surface text-ink-2 border-divider hover:bg-fill-1'
-                }`}
-              >
-                {option === 'CASH' ? '💵 Tunai' : option === 'TRANSFER' ? '🏦 Transfer' : '📱 QRIS'}
-              </button>
-            ))}
+        {!isProofOnly && (
+          <div>
+            <span className="block text-xs font-semibold text-ink mb-2">Metode Pembayaran:</span>
+            <div className="grid grid-cols-3 gap-2">
+              {(['CASH', 'TRANSFER', 'QRIS'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setMethod(option)}
+                  className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
+                    method === option
+                      ? 'bg-accent text-on-solid border-accent shadow-xs'
+                      : 'bg-surface text-ink-2 border-divider hover:bg-fill-1'
+                  }`}
+                >
+                  {option === 'CASH' ? '💵 Tunai' : option === 'TRANSFER' ? '🏦 Transfer' : '📱 QRIS'}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Info pembayaran dimuat dari kebijakan klinik di server, bukan hardcode. */}
-        {method === 'QRIS' && (
+        {!isProofOnly && method === 'QRIS' && (
           <div className="p-3 bg-surface-2 rounded-2xl border border-divider space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-ink flex items-center gap-1.5">
@@ -186,7 +202,7 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
           </div>
         )}
 
-        {method === 'TRANSFER' && (
+        {!isProofOnly && method === 'TRANSFER' && (
           <div className="p-3 bg-surface-2 rounded-2xl border border-divider space-y-2.5">
             <span className="text-xs font-bold text-ink block">Rekening Resmi Klinik:</span>
 
@@ -232,7 +248,7 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
           </div>
         )}
 
-        {method === 'CASH' && (
+        {!isProofOnly && method === 'CASH' && (
           <div className="p-3 bg-success-soft/60 rounded-2xl border border-success-line text-xs text-success space-y-1">
             <span className="font-bold block">Pembayaran Tunai di Tempat</span>
             <p className="text-[11px] text-success leading-relaxed">
@@ -243,7 +259,7 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
           </div>
         )}
 
-        {method !== 'CASH' && (
+        {(isProofOnly || method !== 'CASH') && (
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="block text-xs font-semibold text-ink">
@@ -332,7 +348,7 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
             Batal
           </button>
           <button
-            aria-label="Tandai selesai"
+            aria-label={isProofOnly ? (task.pricing.proofUrl ? 'Simpan perbaikan bukti pembayaran' : 'Simpan bukti pembayaran') : 'Simpan status lunas'}
             type="submit"
             disabled={submitting || !proofSatisfied}
             className="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-on-solid text-xs font-bold transition flex items-center space-x-1.5 shadow-xs disabled:opacity-50"
@@ -345,7 +361,7 @@ export const StaffPaymentModal: React.FC<StaffPaymentModalProps> = ({
             ) : (
               <>
                 <CheckCircle2 size={14} />
-                <span>Simpan Status Lunas</span>
+                <span>{isProofOnly ? 'Simpan Bukti' : 'Simpan Status Lunas'}</span>
               </>
             )}
           </button>

@@ -18,6 +18,18 @@ dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **Status deploy:** **BELUM DEPLOY KE LIVE** (lokal saja). Butuh hard-refresh Ctrl+F5. Perlu review/E2E livechat end-to-end.
 
 
+#### 2026-12-29 - Pembayaran: `payment_verified_at` SSOT kasir (pemisahan state kasir vs CAPI/heuristik) (#415, LOKAL — belum deploy)
+
+- **Konteks:** Reservasi belum dibayar bisa tampil LUNAS karena `purchase_occurred_at` dipakai ganda (kasir + approve CAPI + heuristik chat). Kasus nyata: Bunda Lutfiah (`3546e9f4-8909-47c9-a43e-29987640fca1`, 6285168615559) — `purchase_occurred_at=created_at` dari approve CAPI, tanpa bukti/method bayar. Plan: `plans/2026-12-29-status-lunas-terapis-payment-verified-at.md`. Known Issue: #415.
+- **Perubahan kontrak:**
+  - **`payment_verified_at` = SSOT kasir (lunas terverifikasi).** `purchase_occurred_at` tetap tanggal kejadian/pencatatan (bukan penentu lunas). Migrasi additive: `prisma/migrations/20261229090000_add_payment_verified_at/migration.sql`.
+  - **`approve-purchase` (CAPI) tidak lagi menulis kolom kasir** (`payment_verified_at`/`purchase_occurred_at`); hanya `purchase_review_status`/`purchase_event_*`.
+  - **Heuristik chat `purchase-detection` tidak lagi menulis kolom kasir.**
+  - **Auto-proof:** `shouldVerify=true` -> bukti disimpan, `payment_verified_at` kosong (menunggu verifikasi); `shouldVerify=false` tetap auto-lunas (CG-2). `needs_staff_verification` tidak dipakai untuk bukti bayar.
+  - **UI terapis:** state LUNAS TERVERIFIKASI / MENUNGGU VERIFIKASI BUKTI / PERLU VERIFIKASI ADMIN / BELUM BAYAR; aksi unggah bukti susulan; tanpa teks `SUDAH LUNAS: JANGAN TAGIH`.
+  - **Endpoint/skrip baru:** `POST /api/staff/reservations/:id/payment-proof` (lampir bukti saja), `POST /api/admin/reservation/:id/unmark-legacy-payment` (admin, alasan wajib, audit), `scripts/audit-legacy-payment-anomalies.mjs` (dry-run default; apply allowlist+backup).
+- **Status deploy:** **BELUM DEPLOY KE LIVE**. Data produksi lama butuh dry-run + allowlist + backup (CG-3/CG-5) sebelum apply.
+
 #### 2026-12-23 - Loyalty Phase 5/5B/6 Remediation (ringkas, source)
 - Fase 5/5B: perbaikan race klaim, konsistensi lifecycle/reschedule, baseline, dan guardrail terkait temuan audit loyalty.
 - Fase 6: tutup temuan review ulang - legacy ditentukan oleh absennya ledger (bukan pre_loyalty null), guard manualDiscountAmount==existing untuk edit legacy, normalisasi key slot + skrip migrasi + partial unique index (migrasi baru, belum dijalankan ke live), double-apply loyalty dihapus, recompute sebelum complete, konsistensi birthDate ('' = clear), UI sync-history menandai truncated.

@@ -189,6 +189,7 @@ describe('Staff Auth & Reservation Services', () => {
           status: 'confirmed',
           purchase_value: 120000,
           purchase_occurred_at: new Date(),
+          payment_verified_at: new Date(),
           customer: {
             name: 'Bunda Sarah',
             lat: -7.2575,
@@ -227,6 +228,32 @@ describe('Staff Auth & Reservation Services', () => {
       expect(tasks[0].shareLocationText).toContain('125.000');
       expect((tasks[0] as any).customerPhone).toBeUndefined();
       expect((tasks[0] as any).phone).toBeUndefined();
+    });
+
+    it('should mark legacy purchase_occurred_at-only row as PERLU_VERIFIKASI (not LUNAS)', async () => {
+      const today = new Date();
+      (prisma.reservation.findMany as any).mockResolvedValue([
+        {
+          id: 'res-legacy',
+          treatment_detail: 'Pijat Bayi',
+          treatment_category: 'BABY',
+          booking_date: today,
+          status: 'confirmed',
+          purchase_value: 100000,
+          delivery_fee: 10000,
+          purchase_occurred_at: today,
+          payment_verified_at: null,
+          proof_url: null,
+          payment_method: null,
+          customer: { name: 'Bunda Legacy', lat: -7.25, lng: 112.75, kelurahan: 'A', kecamatan: 'B', kota: 'Surabaya', distance_km: 1, ongkir: 10000, children: [], conversations: [] },
+          children: [],
+        },
+      ]);
+
+      const tasks = await StaffReservationService.getTodayTasks('staff-1', 'default-tenant');
+      expect(tasks[0].pricing.paymentStatus).toBe('PERLU_VERIFIKASI');
+      expect(tasks[0].pricing.paymentStateReason).toBe('LEGACY_ANOMALY');
+      expect(tasks[0].pricing.paymentStatusLabel).toBe('Perlu Verifikasi Admin');
     });
 
     it('should set paymentStatus to TAGIH_DI_TEMPAT if purchase_occurred_at is null', async () => {
@@ -276,6 +303,7 @@ describe('Staff Auth & Reservation Services', () => {
           status: 'confirmed',
           purchase_value: 120000,
           purchase_occurred_at: today,
+            payment_verified_at: today,
           customer: {
             name: 'Bunda Aurel',
             lat: -7.34886, // Same as clinic or nearby
@@ -424,6 +452,7 @@ describe('Staff Auth & Reservation Services', () => {
           status: 'completed',
           purchase_value: 140000,
           purchase_occurred_at: yesterday,
+            payment_verified_at: yesterday,
           payment_method: 'CASH',
           customer: {
             name: 'Bunda Ririn',
@@ -484,7 +513,7 @@ describe('Staff Auth & Reservation Services', () => {
       expect(completed).toHaveLength(1);
       expect(completed[0].status).toBe('completed');
       expect(completed[0].pricing.paymentStatus).toBe('TAGIH_DI_TEMPAT');
-      expect(completed[0].pricing.paymentStatusLabel).toContain('Belum Lunas');
+      expect(completed[0].pricing.paymentStatusLabel).toBe('Belum Bayar');
       expect(completed[0].pricing.proofUrl).toBeNull();
       expect(completed[0].pricing.paymentMethod).toBeNull();
     });
@@ -502,6 +531,7 @@ describe('Staff Auth & Reservation Services', () => {
           status: 'completed',
           purchase_value: 130000,
           purchase_occurred_at: yesterday,
+            payment_verified_at: yesterday,
           payment_method: 'TRANSFER',
           proof_url: 'https://cdn.example.com/proof/res-done-proof.jpg',
           customer: {
@@ -557,8 +587,7 @@ describe('Staff Auth & Reservation Services', () => {
       expect(completed[0].pricing.paymentStatus).toBe('TAGIH_DI_TEMPAT');
     });
 
-    it('should preserve an existing proof_url when recording payment without a new photo', async () => {
-      const now = new Date();
+    it('should reject recordPayment when proof is already submitted and awaiting admin verification (Fase 2)', async () => {
       (prisma.reservation.findUnique as any).mockResolvedValue({
         id: 'res-pay-preserve',
         tenant_id: 'default-tenant',
@@ -566,16 +595,10 @@ describe('Staff Auth & Reservation Services', () => {
         status: 'completed',
         purchase_value: 100000,
         purchase_occurred_at: null,
+        payment_verified_at: null,
         payment_method: 'TRANSFER',
         proof_url: 'https://cdn.example.com/proof/old-proof.jpg',
         customer: { id: 'cust-1', name: 'Bunda Lala', conversations: [{ id: 'conv-pay-1' }] },
-      });
-
-      (prisma.reservation.update as any).mockResolvedValue({
-        id: 'res-pay-preserve',
-        status: 'completed',
-        purchase_value: 100000,
-        purchase_occurred_at: now,
       });
 
       const result = await StaffReservationService.recordPayment({
@@ -587,15 +610,9 @@ describe('Staff Auth & Reservation Services', () => {
         amount: 100000,
       });
 
-      expect(result.success).toBe(true);
-      expect(prisma.reservation.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'res-pay-preserve' },
-          data: expect.objectContaining({
-            proof_url: 'https://cdn.example.com/proof/old-proof.jpg',
-          }),
-        })
-      );
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/menunggu verifikasi admin/i);
+      expect(prisma.reservation.update).not.toHaveBeenCalled();
     });
 
     it('should assert conversation ownership based on active task today', async () => {
@@ -799,6 +816,7 @@ describe('Staff Auth & Reservation Services', () => {
         status: 'completed',
         purchase_value: 105000,
         purchase_occurred_at: now,
+            payment_verified_at: now,
       });
 
       const result = await StaffReservationService.recordPayment({
@@ -842,6 +860,7 @@ describe('Staff Auth & Reservation Services', () => {
         status: 'completed',
         purchase_value: 105000,
         purchase_occurred_at: now,
+            payment_verified_at: now,
       });
       // Cek 1 (NEXT) → null; cek 2 (review SENT) → REVIEW SENT (create parsial gagal dulu)
       ((prisma as any).followUp.findFirst as any)
@@ -884,6 +903,7 @@ describe('Staff Auth & Reservation Services', () => {
         status: 'completed',
         purchase_value: 105000,
         purchase_occurred_at: now,
+            payment_verified_at: now,
       });
       // Cek 1 (NEXT) → ada; cek 2 (review SENT) → ada → hemat, hanya Sheets
       ((prisma as any).followUp.findFirst as any)

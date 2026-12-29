@@ -178,12 +178,17 @@ export const TodayTreatmentDetailModal: React.FC<TodayTreatmentDetailModalProps>
             {task.pricing.paymentStatus === 'LUNAS' ? (
               <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-bubble-out text-accent border border-accent/30 flex items-center space-x-1">
                 <CheckCircle2 size={12} />
-                <span>LUNAS</span>
+                <span>{task.pricing.paymentStatusLabel || 'LUNAS'}</span>
+              </span>
+            ) : task.pricing.paymentStatus === 'PERLU_VERIFIKASI' ? (
+              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/40 text-amber-900 dark:text-warning border border-amber-300 dark:border-amber-800/40 flex items-center space-x-1">
+                <CreditCard size={12} />
+                <span>{task.pricing.paymentStatusLabel || 'PERLU VERIFIKASI'}</span>
               </span>
             ) : (
               <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/40 text-amber-900 dark:text-warning border border-amber-300 dark:border-amber-800/40 flex items-center space-x-1">
                 <CreditCard size={12} />
-                <span>TAGIH DI TEMPAT</span>
+                <span>{task.pricing.paymentStatusLabel || 'TAGIH DI TEMPAT'}</span>
               </span>
             )}
           </div>

@@ -55,6 +55,7 @@ describe('Copilot Ambiguity Handling & Code-Computed Facts (Fase 5)', () => {
           discount_amount: 0,
           receipt_amount: 200000,
           purchase_occurred_at: new Date('2026-11-02T11:00:00Z'),
+          payment_verified_at: new Date('2026-11-02T11:05:00Z'),
         },
         {
           id: 'res-2',

@@ -40,7 +40,8 @@ describe('Copilot unpaid reservations (Fase 8 - Menutup V9)', () => {
         treatment_detail: 'Kids Spa',
         purchase_value: 120000,
         delivery_fee: 20000,
-        purchase_occurred_at: new Date('2026-11-03T10:00:00Z'), // LUNAS
+        purchase_occurred_at: new Date('2026-11-03T10:00:00Z'),
+        payment_verified_at: new Date('2026-11-03T10:05:00Z'), // LUNAS terverifikasi
         customer: { id: 'c3', name: 'Bunda Rini', phone: '6281234567803', conversations: [] },
         assigned_staff: { name: 'Thabita' },
       },
@@ -81,6 +82,7 @@ describe('Copilot unpaid reservations (Fase 8 - Menutup V9)', () => {
         purchase_value: 120000,
         delivery_fee: 20000,
         purchase_occurred_at: new Date('2026-11-03T10:00:00Z'),
+        payment_verified_at: new Date('2026-11-03T10:05:00Z'),
         customer: { id: 'c3', name: 'Bunda Rini', phone: '6281234567803', conversations: [] },
         assigned_staff: { name: 'Thabita' },
       },
@@ -95,5 +97,32 @@ describe('Copilot unpaid reservations (Fase 8 - Menutup V9)', () => {
     expect(result.rows[0].isPaid).toBe(true);
     expect(result.rows[0].paymentStatus).toBe('LUNAS');
     expect(result.rows[0].unpaidAmount).toBe(0);
+  });
+
+  it('purchase_occurred_at ada tapi payment_verified_at kosong tetap dianggap belum lunas', async () => {
+    vi.spyOn(prisma.reservation, 'findMany').mockResolvedValueOnce([
+      {
+        id: 'res-anom',
+        booking_date: new Date('2026-11-03T09:00:00Z'),
+        status: 'confirmed',
+        treatment_detail: 'Kids Spa',
+        purchase_value: 120000,
+        delivery_fee: 20000,
+        purchase_occurred_at: new Date('2026-11-03T10:00:00Z'),
+        payment_verified_at: null,
+        customer: { id: 'c3', name: 'Bunda Rini', phone: '6281234567803', conversations: [] },
+        assigned_staff: { name: 'Thabita' },
+      },
+    ] as any);
+
+    const result = await queryReservationsByFilter.run(tenantId, {
+      date: '2026-11-03',
+      paymentStatus: 'unpaid',
+    });
+
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].isPaid).toBe(false);
+    // display status tri-state tetap aman (bukan LUNAS); label detail ada di paymentState domain.
+    expect(result.rows[0].paymentStatus).toBe('TAGIH_DI_TEMPAT');
   });
 });

@@ -36,6 +36,7 @@ describe('queryReservationsByFilter — ambiguitas nama terapis (F14 / N7)', () 
         status: 'confirmed',
         treatment_detail: 'Kala Baby – Pijat Ceria',
         purchase_occurred_at: new Date('2026-11-04T03:00:00Z'),
+        payment_verified_at: new Date('2026-11-04T03:05:00Z'),
         customer: { id: 'c1', name: 'Bunda Rika', phone: '6281234567801', conversations: [] },
         assigned_staff: { name: 'Bidan Yusi F' },
       },

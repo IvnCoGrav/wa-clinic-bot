@@ -14,6 +14,7 @@ describe('Revenue Analytics Service (Fase 1)', () => {
         discount_amount: 25000,
         delivery_fee: 15000,
         purchase_occurred_at: new Date('2026-11-20T10:00:00Z'),
+        payment_verified_at: new Date('2026-11-20T10:05:00Z'),
       };
 
       const result = await resolveRevenueAmounts(reservation, DEFAULT_TENANT_ID, {
@@ -52,12 +53,31 @@ describe('Revenue Analytics Service (Fase 1)', () => {
       expect(result.pendingAmount).toBe(160000);
     });
 
+
+
+    it('purchase_occurred_at ada tapi belum diverifikasi tetap pending (bukan lunas)', async () => {
+      const reservation = {
+        purchase_value: 120000,
+        discount_amount: 0,
+        delivery_fee: 10000,
+        purchase_occurred_at: new Date('2026-11-20T10:00:00Z'),
+        payment_verified_at: null,
+      };
+
+      const result = await resolveRevenueAmounts(reservation, DEFAULT_TENANT_ID, { includeDeliveryFee: true });
+
+      expect(result.isPaid).toBe(false);
+      expect(result.paidAmount).toBe(0);
+      expect(result.pendingAmount).toBe(130000);
+      expect(result.bookingValue).toBe(130000);
+    });
     it('dapat mengecualikan ongkir bila includeDeliveryFee: false', async () => {
       const reservation = {
         purchase_value: 100000,
         discount_amount: 10000,
         delivery_fee: 20000,
         purchase_occurred_at: new Date('2026-11-20T10:00:00Z'),
+        payment_verified_at: new Date('2026-11-20T10:05:00Z'),
       };
 
       const result = await resolveRevenueAmounts(reservation, DEFAULT_TENANT_ID, {

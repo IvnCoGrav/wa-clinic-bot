@@ -67,10 +67,12 @@ function parseArgs(argv) {
   const apply = argv.includes('--apply');
   const limitArg = argv.find((a) => a.startsWith('--limit='));
   const backupArg = argv.find((a) => a.startsWith('--backup-ref='));
+  const legacyD2Acknowledged = argv.includes('--legacy-d2-acknowledged');
   return {
     apply,
     limit: limitArg ? Number(limitArg.split('=')[1]) : undefined,
     backupRef: backupArg ? backupArg.split('=')[1] : undefined,
+    legacyD2Acknowledged,
   };
 }
 
@@ -186,7 +188,13 @@ export async function runBackfill({ prisma, apply = false, limit, backupRef = nu
 }
 
 async function main() {
-  const { apply, limit, backupRef } = parseArgs(process.argv);
+  const { apply, limit, backupRef, legacyD2Acknowledged } = parseArgs(process.argv);
+  // Fase 2 (2026-12-29): skrip ini mencemari kolom kasir (purchase_occurred_at).
+  // Dikunci agar tidak dipakai ulang tanpa keputusan eksplisit.
+  if (!legacyD2Acknowledged) {
+    console.error('REFUSED: scripts/backfill-purchase-occurred-at.mjs dikunci (Fase 2 status kasir). Jalankan hanya dengan --legacy-d2-acknowledged setelah audit manual eksplisit.');
+    process.exit(2);
+  }
   if (apply && !backupRef) {
     console.error('REFUSED: --apply wajib menyertakan --backup-ref=<nama file backup> sebagai bukti backup sudah dibuat.');
     process.exit(2);

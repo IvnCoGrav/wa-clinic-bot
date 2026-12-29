@@ -323,6 +323,10 @@ model Reservation {
   google_calendar_event_id String?
   purchase_event_sent_at   DateTime?
   purchase_occurred_at     DateTime?
+  /// SSOT verifikasi kasir: diisi HANYA saat uang benar diterima/diverifikasi
+  /// (recordPayment cocok, verifyReservationPayment, auto-proof terverifikasi).
+  /// NULL = belum terverifikasi, termasuk data lama yang hanya punya purchase_occurred_at.
+  payment_verified_at      DateTime?
   purchase_value           Int?
   /// Task 2.1 (A-014a/A-002): Snapshot event_id pasti yang dikirimkan ke Meta CAPI.
   /// Mencegah divergensi format ID saat resend/approval ulang.

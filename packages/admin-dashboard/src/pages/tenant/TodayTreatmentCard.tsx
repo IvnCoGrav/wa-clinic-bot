@@ -171,10 +171,12 @@ export const TodayTreatmentCard: React.FC<TodayTreatmentCardProps> = ({
               <StatusChip tone="neutral" label="Akan Datang" icon={<Clock size={12} />} />
             )}
 
-          {isLunas ? (
-            <span className="text-[10px] font-bold text-accent">Lunas</span>
+          {task.pricing.paymentStatus === 'LUNAS' ? (
+            <span className="text-[10px] font-bold text-accent">{(task.pricing.paymentStatusLabel || 'Lunas')} • {formatRupiah(task.pricing.totalFee)}</span>
+          ) : task.pricing.paymentStatus === 'PERLU_VERIFIKASI' ? (
+            <span className="text-[10px] font-bold text-amber-700 dark:text-warning">{(task.pricing.paymentStatusLabel || 'Perlu Verifikasi')} • {formatRupiah(task.pricing.totalFee)}</span>
           ) : (
-            <span className="text-[10px] font-bold text-warning">Tagih: {formatRupiah(task.pricing.totalFee)}</span>
+            <span className="text-[10px] font-bold text-warning">{(task.pricing.paymentStatusLabel || 'Belum Bayar')} • {formatRupiah(task.pricing.totalFee)}</span>
           )}
         </div>
       </div>

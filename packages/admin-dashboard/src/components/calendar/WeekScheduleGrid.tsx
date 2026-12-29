@@ -35,6 +35,7 @@ import { resolveReservationDuration } from '../../utils/durationCalculator';
 import { resolveStaffId, resolveStaffName, staffShortName } from '../../utils/resolveStaffName';
 import { formatReservationArea } from '../../utils/reservationAddress';
 import { stripHonorific } from '../../utils/patientName';
+import { isPaymentVerified } from '../../utils/reservationPayment';
 import { getStaffColor } from '../../utils/staffColors';
 import { GRID_MIN_WIDTH, GRID_TEMPLATE_COLUMNS, TIME_GUTTER } from '../../utils/calendarLayout';
 import { getWeekRange } from '../../utils/calendarWeekRange';
@@ -654,7 +655,7 @@ export const WeekScheduleGrid: React.FC<WeekScheduleGridProps> = ({
                                 ) : (
                                   <ReservationStatusIcon
                                     status={res.status}
-                                    paid={(res as any).purchase_occurred_at ? true : undefined}
+                                    paid={isPaymentVerified(res as any) ? true : undefined}
                                   />
                                 )}
                               </div>

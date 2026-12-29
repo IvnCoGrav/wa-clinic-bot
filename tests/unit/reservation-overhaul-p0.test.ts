@@ -7,8 +7,9 @@ import { classifyPatientEntity } from '../../src/utils/reservation-text-parser';
 import { buildWibIso } from '../../packages/admin-dashboard/src/utils/dateWib';
 
 describe('P0 overhaul seams', () => {
-  it('lunas murni purchase_occurred_at', () => {
-    expect(isReservationPaid({ purchase_occurred_at: new Date() } as any)).toBe(true);
+  it('lunas murni payment_verified_at (purchase_occurred_at saja bukan lunas)', () => {
+    expect(isReservationPaid({ payment_verified_at: new Date(), purchase_occurred_at: new Date() } as any)).toBe(true);
+    expect(isReservationPaid({ payment_verified_at: null, purchase_occurred_at: new Date() } as any)).toBe(false);
     expect(isReservationPaid({ purchase_occurred_at: null } as any)).toBe(false);
     expect(isReservationPaid({ status: 'completed' } as any)).toBe(false);
   });

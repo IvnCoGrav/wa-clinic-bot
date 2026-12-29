@@ -1035,6 +1035,7 @@ export class ReservationCoreService {
                   : PURCHASE_REVIEW_NOT_APPLICABLE,
                 purchase_event_sent_at: null,
                 purchase_occurred_at: null,
+                payment_verified_at: null,
                 // Fase 1: state maternal terbaru (reaktivasi = booking baru).
                 gestational_weeks: maternal.gestationalWeeks ?? (existingByRequest as any).gestational_weeks ?? null,
                 mom_stage: maternal.momStage ?? (existingByRequest as any).mom_stage ?? null,

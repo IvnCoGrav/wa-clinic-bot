@@ -80,11 +80,6 @@ export async function getAttributionCounts(params: AttributionCountParams): Prom
         purchase_review_status: 'pending',
         status: { notIn: [...CAPI_QUEUE_EXCLUDED_RESERVATION_STATUSES] },
         customer: { is_sandbox_test: false },
-        OR: [
-          { booking_date: { not: null } },
-          { purchase_occurred_at: { not: null } },
-          { status: 'completed' },
-        ],
       },
     }),
     prisma.reservation.count({ where: { tenant_id: tenantId, purchase_review_status: 'ignored_outlier' } }),

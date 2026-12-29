@@ -28,6 +28,7 @@ export interface TaskPricing {
   totalFee: number;
   paymentStatus: 'LUNAS' | 'TAGIH_DI_TEMPAT' | 'PERLU_VERIFIKASI';
   paymentStatusLabel: string;
+  paymentStateReason?: 'PROOF_PENDING' | 'LEGACY_ANOMALY' | null;
 }
 
 export interface TreatmentTask {

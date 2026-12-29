@@ -32,13 +32,16 @@ export interface StaffTaskAddress {
   needsMoveConfirmation?: boolean;
 }
 
+export type StaffPaymentStatus = 'LUNAS' | 'TAGIH_DI_TEMPAT' | 'PERLU_VERIFIKASI';
+
 export interface StaffTaskPricing {
   treatmentFee: number;
   discountAmount?: number;
   deliveryFee: number;
   totalFee: number;
-  paymentStatus: 'LUNAS' | 'TAGIH_DI_TEMPAT' | 'PERLU_VERIFIKASI';
+  paymentStatus: StaffPaymentStatus;
   paymentStatusLabel: string;
+  paymentStateReason?: 'PROOF_PENDING' | 'LEGACY_ANOMALY' | null;
   paymentMethod?: string | null;
   proofUrl?: string | null;
 }

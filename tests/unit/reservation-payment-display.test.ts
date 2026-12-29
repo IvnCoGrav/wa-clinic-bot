@@ -1,66 +1,71 @@
 import { describe, it, expect } from 'vitest';
 import {
   isReservationPaid,
+  isPaymentVerified,
   getPaymentDisplayStatus,
   getPaymentDisplayLabel,
 } from '../../src/domain/reservation-payment';
 
 /**
- * Kontrak seam kanonis status finansial (Revisi-1 Opsi B).
- *
- * Prinsip: "selesai dikerjakan" BUKAN bukti "uang diterima". Reservasi
- * `completed` tanpa `purchase_occurred_at` HARUS TIDAK dilabeli
- * "Tagih di Tempat" (yang mengesankan kunjungan belum terjadi), tapi
- * `SELESAI_BELUM_VERIFIKASI`.
+ * Kontrak seam kanonis status finansial (Fase 3).
+ * LUNAS = payment_verified_at ada (verifikasi kasir). purchase_occurred_at saja
+ * BUKAN bukti lunas.
  */
-describe('reservation-payment — seam kanonis status bayar (tri-state)', () => {
-  it('completed + purchase_occurred_at NULL → SELESAI_BELUM_VERIFIKASI (bukan TAGIH_DI_TEMPAT)', () => {
-    expect(getPaymentDisplayStatus({ status: 'completed', purchase_occurred_at: null })).toBe(
+describe('reservation-payment - seam kanonis status bayar (tri-state, verified)', () => {
+  it('completed + payment_verified_at NULL -> SELESAI_BELUM_VERIFIKASI (bukan TAGIH_DI_TEMPAT)', () => {
+    expect(getPaymentDisplayStatus({ status: 'completed', payment_verified_at: null })).toBe(
       'SELESAI_BELUM_VERIFIKASI'
     );
   });
 
-  it('completed + purchase_occurred_at ada → LUNAS', () => {
-    expect(getPaymentDisplayStatus({ status: 'completed', purchase_occurred_at: new Date() })).toBe('LUNAS');
+  it('completed + payment_verified_at ada -> LUNAS', () => {
+    expect(getPaymentDisplayStatus({ status: 'completed', payment_verified_at: new Date() })).toBe('LUNAS');
   });
 
-  it('confirmed + purchase_occurred_at NULL → TAGIH_DI_TEMPAT', () => {
-    expect(getPaymentDisplayStatus({ status: 'confirmed', purchase_occurred_at: null })).toBe('TAGIH_DI_TEMPAT');
+  it('purchase_occurred_at saja (tanpa payment_verified_at) BUKAN LUNAS', () => {
+    expect(isReservationPaid({ purchase_occurred_at: '2026-10-01T04:30:00.000Z', payment_verified_at: null } as any)).toBe(false);
+    expect(isPaymentVerified({ payment_verified_at: null, purchase_occurred_at: '2026-10-01T04:30:00.000Z' } as any)).toBe(false);
+    expect(getPaymentDisplayStatus({ status: 'completed', purchase_occurred_at: '2026-10-01T04:30:00.000Z', payment_verified_at: null } as any)).toBe(
+      'SELESAI_BELUM_VERIFIKASI'
+    );
   });
 
-  it('en_route + purchase_occurred_at ada (dibayar di muka) → LUNAS', () => {
-    expect(getPaymentDisplayStatus({ status: 'en_route', purchase_occurred_at: '2026-10-01T04:30:00.000Z' })).toBe(
+  it('confirmed + payment_verified_at NULL -> TAGIH_DI_TEMPAT', () => {
+    expect(getPaymentDisplayStatus({ status: 'confirmed', payment_verified_at: null })).toBe('TAGIH_DI_TEMPAT');
+  });
+
+  it('en_route + payment_verified_at ada (dibayar di muka terverifikasi) -> LUNAS', () => {
+    expect(getPaymentDisplayStatus({ status: 'en_route', payment_verified_at: '2026-10-01T04:30:00.000Z' })).toBe(
       'LUNAS'
     );
   });
 
-  // Adversarial: bentuk tanggal berbeda tetap konsisten (ISO string vs Date vs undefined).
-  it('adversarial: purchase_occurred_at sebagai ISO string tetap LUNAS', () => {
-    expect(isReservationPaid({ purchase_occurred_at: '2026-10-01T04:30:00.000Z' })).toBe(true);
-    expect(getPaymentDisplayStatus({ status: 'completed', purchase_occurred_at: '2026-10-01T04:30:00.000Z' })).toBe(
+  it('adversarial: payment_verified_at sebagai ISO string tetap LUNAS', () => {
+    expect(isReservationPaid({ payment_verified_at: '2026-10-01T04:30:00.000Z' })).toBe(true);
+    expect(getPaymentDisplayStatus({ status: 'completed', payment_verified_at: '2026-10-01T04:30:00.000Z' })).toBe(
       'LUNAS'
     );
   });
 
-  it('adversarial: status null/undefined tanpa tanggal → TAGIH_DI_TEMPAT (fail-safe, bukan crash)', () => {
+  it('adversarial: status null/undefined tanpa verified -> TAGIH_DI_TEMPAT (fail-safe)', () => {
     expect(getPaymentDisplayStatus(null)).toBe('TAGIH_DI_TEMPAT');
     expect(getPaymentDisplayStatus(undefined)).toBe('TAGIH_DI_TEMPAT');
-    expect(getPaymentDisplayStatus({ status: null, purchase_occurred_at: null })).toBe('TAGIH_DI_TEMPAT');
+    expect(getPaymentDisplayStatus({ status: null, payment_verified_at: null })).toBe('TAGIH_DI_TEMPAT');
   });
 
   it('adversarial: status COMPLETED huruf besar tetap dikenali (case-insensitive)', () => {
-    expect(getPaymentDisplayStatus({ status: 'COMPLETED', purchase_occurred_at: null })).toBe(
+    expect(getPaymentDisplayStatus({ status: 'COMPLETED', payment_verified_at: null })).toBe(
       'SELESAI_BELUM_VERIFIKASI'
     );
   });
 
-  it('cancelled tanpa tanggal → TAGIH_DI_TEMPAT (seam tidak menebak; pemanggil menyaring cancelled)', () => {
-    expect(getPaymentDisplayStatus({ status: 'cancelled', purchase_occurred_at: null })).toBe('TAGIH_DI_TEMPAT');
+  it('cancelled tanpa verified -> TAGIH_DI_TEMPAT (seam tidak menebak; pemanggil menyaring cancelled)', () => {
+    expect(getPaymentDisplayStatus({ status: 'cancelled', payment_verified_at: null })).toBe('TAGIH_DI_TEMPAT');
   });
 
   it('label deterministik per status', () => {
     expect(getPaymentDisplayLabel('LUNAS')).toBe('Lunas');
-    expect(getPaymentDisplayLabel('SELESAI_BELUM_VERIFIKASI')).toContain('verifikasi');
+    expect(getPaymentDisplayLabel('SELESAI_BELUM_VERIFIKASI')).toBe('Selesai — verifikasi bayar');
     expect(getPaymentDisplayLabel('TAGIH_DI_TEMPAT')).toBe('Tagih di Tempat');
   });
 });

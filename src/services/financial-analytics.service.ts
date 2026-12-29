@@ -317,6 +317,8 @@ export class FinancialAnalyticsService {
           discount_amount: true,
           delivery_fee: true,
           treatment_detail: true,
+          purchase_occurred_at: true,
+          payment_verified_at: true,
           customer: { select: { ongkir: true } },
           items: { select: { price: true } },
         },
@@ -1078,6 +1080,8 @@ export class FinancialAnalyticsService {
       discount_amount: unknown;
       delivery_fee: unknown;
       treatment_detail: string | null;
+      purchase_occurred_at?: Date | string | null;
+      payment_verified_at?: Date | string | null;
       customer: { ongkir: unknown } | null;
       items: Array<{ price: unknown }>;
     }> = [];
@@ -1095,6 +1099,8 @@ export class FinancialAnalyticsService {
           discount_amount: true,
           delivery_fee: true,
           treatment_detail: true,
+          purchase_occurred_at: true,
+          payment_verified_at: true,
           customer: { select: { ongkir: true } },
           items: { select: { price: true } },
         },

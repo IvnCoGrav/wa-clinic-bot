@@ -88,6 +88,7 @@ export class ReservationArchiveService {
         is_repeat_order: reservation.is_repeat_order,
         purchase_review_status: reservation.purchase_review_status,
         purchase_occurred_at: reservation.purchase_occurred_at,
+        payment_verified_at: (reservation as any).payment_verified_at ?? null,
         purchase_event_sent_at: reservation.purchase_event_sent_at,
         needs_staff_verification: reservation.needs_staff_verification,
         gestational_weeks: reservation.gestational_weeks,
@@ -349,6 +350,7 @@ export class ReservationArchiveService {
           purchase_review_status:
             resData.purchase_review_status ?? (resData.purchase_event_sent_at ? 'approved' : 'not_applicable'),
           purchase_occurred_at: resData.purchase_occurred_at ? new Date(resData.purchase_occurred_at) : null,
+          payment_verified_at: resData.payment_verified_at ? new Date(resData.payment_verified_at) : null,
           purchase_event_sent_at: resData.purchase_event_sent_at ? new Date(resData.purchase_event_sent_at) : null,
           needs_staff_verification: Boolean(resData.needs_staff_verification),
           gestational_weeks: resData.gestational_weeks ?? null,

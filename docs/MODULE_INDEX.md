@@ -57,6 +57,8 @@ Total kapabilitas terdaftar: **71 modul**.
 | `reservation.payment_evaluation` | **Evaluasi status pembayaran reservasi**<br>Menentukan status evaluasi pembayaran dan snapshot ongkir reservasi secara kanonis (murni, tanpa I/O). | [`src/domain/payment-expected.ts`](../src/domain/payment-expected.ts) | `resolveReservationPaymentEvaluation`, `resolveDeliveryFeeSnapshot` | *Belum ada (Fase lanjutan)* |
 | `reservation.payment_response` | **Response wrapper evaluasi pembayaran reservasi**<br>Menyematkan hasil kalkulasi paymentEvaluation ke dalam payload respons reservasi admin. | [`src/routes/admin/shared/reservation-response.ts`](../src/routes/admin/shared/reservation-response.ts) | `withPaymentEvaluation` | [`reservation-payment-response.test.ts`](../tests/unit/reservation-payment-response.test.ts) |
 | `reservation.payment_verification` | **Verifikasi bukti pembayaran reservasi**<br>Seam kanonis verifikasi pembayaran transfer/non-tunai: simpan bukti permanen, hitung tagihan kanonis (GROSS), catat pembayaran tanpa mengubah status kunjungan, audit tenant-aware — tanpa akses Prisma di route. | [`src/services/reservation-payment-verification.service.ts`](../src/services/reservation-payment-verification.service.ts) | `verifyReservationPayment` | [`admin-verify-payment.test.ts`](../tests/integration/admin-verify-payment.test.ts) |
+| `reservation.payment_state` | **State pembayaran reservasi (verifikasi kasir)**<br>Seam kanonis state kasir reservasi: LUNAS_TERVERIFIKASI hanya bila payment_verified_at ada; bukti pending/anomali lama => PERLU_VERIFIKASI; selain itu TAGIH_DI_TEMPAT. Pure domain, tanpa I/O. | [`src/domain/reservation-payment.ts`](../src/domain/reservation-payment.ts) | `isReservationPaid`, `getPaymentDisplayStatus`, `getPaymentDisplayLabel`, `isPaymentVerified`, `hasSubmittedProofEvidence`, `isLegacyUnverifiedPayment`, `getReservationPaymentState` | [`reservation-payment-state.test.ts`](../tests/unit/reservation-payment-state.test.ts) |
+| `reservation.legacy_payment_audit` | **Klasifikasi & rencana resolusi anomali pembayaran lama**<br>Domain murni klasifikasi anomali payment_verified_at/purchase_occurred_at legacy (VERIFIED_EVIDENCE/PROOF_PENDING_REVIEW/UNVERIFIED_LEGACY/CONFLICT), rekomendasi, validasi allowlist, dan evaluasi apply/rollback deterministik. Tanpa I/O. | [`src/domain/legacy-payment-audit.ts`](../src/domain/legacy-payment-audit.ts) | `classifyLegacyPaymentRow`, `evaluateLegacyApplyDecision`, `validateAllowlistFile`, `isLegacyPaymentAuditTarget`, `buildAllowlistRowHash`, `parseAuditPayload`, `buildCsv` | [`legacy-payment-audit.test.ts`](../tests/unit/legacy-payment-audit.test.ts) |
 | `schedule.overlap` | **Deteksi tumpang tindih slot jadwal**<br>Menghitung durasi efektif dan memeriksa tumpang-tindih interval reservasi atau janji temu. | [`src/services/slot-overlap.service.ts`](../src/services/slot-overlap.service.ts) | `effectiveDuration`, `intervalsOverlap` | [`slot-overlap-parity.test.ts`](../tests/unit/slot-overlap-parity.test.ts) |
 | `security.inbound_event_dedup` | **Klaim sekali-pakai event inbound non-pesan**<br>Dedup idempoten untuk event webhook yang dimutasi sebelum jalur idempotensi pesan (reaction, ack): klaim SET NX di DistributedKv dengan fallback memori, TTL 10 menit. | [`src/services/inbound-event-dedup.service.ts`](../src/services/inbound-event-dedup.service.ts) | `inboundEventDedup` | [`f8-reaction-dedup.test.ts`](../tests/unit/f8-reaction-dedup.test.ts) |
 | `security.script_escape` | **Escaping konteks script HTML**<br>Escaping nilai dinamis yang disisipkan ke dalam <script>: netralkan </script>, <, >, &, dan U+2028/2029 tanpa merusak JSON JavaScript. | [`src/utils/script-escape.ts`](../src/utils/script-escape.ts) | `escapeScriptText`, `jsStringLiteral`, `safeJsonForScript` | [`script-escape.test.ts`](../tests/unit/script-escape.test.ts) |
@@ -68,6 +70,7 @@ Total kapabilitas terdaftar: **71 modul**.
 | `staff.reservation_access` | **Guard akses reservasi staf (tenant + anti-IDOR)**<br>Memuat reservasi dan menegakkan isolasi tenant serta kepemilikan bidan sebelum rute staf memproses perjalanan. | [`src/services/staff-reservation-access.service.ts`](../src/services/staff-reservation-access.service.ts) | `loadAuthorizedReservation` | [`staff-delay-notify.test.ts`](../tests/integration/staff-delay-notify.test.ts) |
 | `staff.scorecard_domain` | **Domain penilaian bidan (bobot, komponen, grade)**<br>Perhitungan deterministik ketepatan waktu, volume kunjungan, kelayakan retensi, komposisi bobot, dan grade A-E. Tanpa I/O; komponen yang sampelnya kurang dikeluarkan dan bobotnya dinormalisasi. | [`src/domain/staff-scorecard.ts`](../src/domain/staff-scorecard.ts) | `computePunctuality`, `computeVolume`, `evaluateRetentionEligibility`, `composeScore`, `gradeFromScore`, `validateWeights`, `DEFAULT_SCORECARD_WEIGHTS`, `DEFAULT_GRADE_THRESHOLDS` | [`staff-scorecard-domain.test.ts`](../tests/unit/staff-scorecard-domain.test.ts) |
 | `staff.scorecard_policy` | **Policy penilaian bidan (versioned)**<br>Validasi dan penyimpanan policy bobot, ambang waktu, target kunjungan, dan grade. Fallback default saat basis data offline; setiap perubahan menjadi versi baru yang tercatat di audit. | [`src/services/staff-scorecard.service.ts`](../src/services/staff-scorecard.service.ts) | `validateStaffScorecardPolicy`, `StaffScorecardService` | [`staff-scorecard-policy.test.ts`](../tests/integration/staff-scorecard-policy.test.ts) |
+| `staff.payment_proof` | **Lampiran bukti bayar staf (tanpa mutasi kasir)**<br>Seam kanonis unggah bukti bayar oleh staf: validasi akses tenant/staf, tolak state TAGIH_DI_TEMPAT, izinkan LUNAS/ PERLU_VERIFIKASI, simpan bukti permanen, update hanya proof_url, audit STAFF_UPLOAD_PAYMENT_PROOF. | [`src/services/staff-payment-proof.service.ts`](../src/services/staff-payment-proof.service.ts) | `attachStaffPaymentProof` | [`staff-payment-proof-upload.test.ts`](../tests/integration/staff-payment-proof-upload.test.ts) |
 | `staff.staff_role` | **Predikat peran staf dan gerbang isolasi alert**<br>Predikat supervisor dan gerbang penerimaan alert staf (fail-closed untuk alert tanpa pemilik) tanpa I/O. | [`src/domain/staff-role.ts`](../src/domain/staff-role.ts) | `isStaffSupervisorRole`, `canReceiveStaffAlert` | [`staff-role-alert-delivery.test.ts`](../tests/unit/staff-role-alert-delivery.test.ts) |
 | `staff.visit_evidence` | **Kontrak bukti kedatangan kunjungan**<br>Jendela bukti deterministik (jadwal s.d. min(tiba, durasi+buffer)), penyusunan bukti TAP/OTW/PHOTO/CHAT, dan kandidat chat yang wajib direview. Tanpa menulis arrived_at. | [`src/domain/visit-evidence.ts`](../src/domain/visit-evidence.ts) | `resolveEvidenceWindow`, `buildVisitEvidence`, `hasVisitEvidence`, `DEFAULT_WINDOW_BUFFER_MINUTES` | [`visit-evidence.test.ts`](../tests/unit/visit-evidence.test.ts) |
 | `tenant.resolve` | **Resolusi ID tenant admin**<br>Mendapatkan tenant_id dari request Fastify admin secara aman dengan fallback DEFAULT_TENANT_ID. | [`src/routes/admin/settings-helpers.ts`](../src/routes/admin/settings-helpers.ts) | `resolveTenantId`, `requireTenantId` | *Belum ada (Fase lanjutan)* |
@@ -499,6 +502,24 @@ Total kapabilitas terdaftar: **71 modul**.
 - **File yang Diizinkan:** `src/services/reservation-payment-verification.service.ts`
 - **File Test:** [`tests/integration/admin-verify-payment.test.ts`](../tests/integration/admin-verify-payment.test.ts)
 
+
+
+### `reservation.payment_state` — State pembayaran reservasi (verifikasi kasir)
+
+- **Deskripsi:** Seam kanonis state kasir reservasi: LUNAS_TERVERIFIKASI hanya bila payment_verified_at ada; bukti pending/anomali lama => PERLU_VERIFIKASI; selain itu TAGIH_DI_TEMPAT. Pure domain, tanpa I/O.
+- **File Kanonis:** [`src/domain/reservation-payment.ts`](../src/domain/reservation-payment.ts)
+- **Ekspor Kanonis:** `isReservationPaid`, `getPaymentDisplayStatus`, `getPaymentDisplayLabel`, `isPaymentVerified`, `hasSubmittedProofEvidence`, `isLegacyUnverifiedPayment`, `getReservationPaymentState`
+- **Simbol Terlarang di Luar Kanonis:** `isReservationPaid`, `getPaymentDisplayStatus`, `getPaymentDisplayLabel`, `isPaymentVerified`, `hasSubmittedProofEvidence`, `isLegacyUnverifiedPayment`, `getReservationPaymentState`
+- **File yang Diizinkan:** `src/domain/reservation-payment.ts`, `packages/admin-dashboard/src/utils/reservationPayment.ts`
+- **File Test:** [`tests/unit/reservation-payment-state.test.ts`](../tests/unit/reservation-payment-state.test.ts)
+### `reservation.legacy_payment_audit` — Klasifikasi & rencana resolusi anomali pembayaran lama
+
+- **Deskripsi:** Domain murni klasifikasi anomali payment_verified_at/purchase_occurred_at legacy (VERIFIED_EVIDENCE/PROOF_PENDING_REVIEW/UNVERIFIED_LEGACY/CONFLICT), rekomendasi, validasi allowlist, dan evaluasi apply/rollback deterministik. Tanpa I/O.
+- **File Kanonis:** [`src/domain/legacy-payment-audit.ts`](../src/domain/legacy-payment-audit.ts)
+- **Ekspor Kanonis:** `classifyLegacyPaymentRow`, `evaluateLegacyApplyDecision`, `validateAllowlistFile`, `isLegacyPaymentAuditTarget`, `buildAllowlistRowHash`, `parseAuditPayload`, `buildCsv`
+- **Simbol Terlarang di Luar Kanonis:** `classifyLegacyPaymentRow`, `evaluateLegacyApplyDecision`, `validateAllowlistFile`, `isLegacyPaymentAuditTarget`
+- **File yang Diizinkan:** `src/domain/legacy-payment-audit.ts`
+- **File Test:** [`tests/unit/legacy-payment-audit.test.ts`](../tests/unit/legacy-payment-audit.test.ts)
 ### `schedule.overlap` — Deteksi tumpang tindih slot jadwal
 
 - **Deskripsi:** Menghitung durasi efektif dan memeriksa tumpang-tindih interval reservasi atau janji temu.
@@ -598,6 +619,15 @@ Total kapabilitas terdaftar: **71 modul**.
 - **File yang Diizinkan:** `src/services/staff-scorecard.service.ts`, `src/routes/admin/staff-scorecard.subroute.ts`
 - **File Test:** [`tests/integration/staff-scorecard-policy.test.ts`](../tests/integration/staff-scorecard-policy.test.ts)
 
+
+### `staff.payment_proof` — Lampiran bukti bayar staf (tanpa mutasi kasir)
+
+- **Deskripsi:** Seam kanonis unggah bukti bayar oleh staf: validasi akses tenant/staf, tolak state TAGIH_DI_TEMPAT, izinkan LUNAS/ PERLU_VERIFIKASI, simpan bukti permanen, update hanya proof_url, audit STAFF_UPLOAD_PAYMENT_PROOF.
+- **File Kanonis:** [`src/services/staff-payment-proof.service.ts`](../src/services/staff-payment-proof.service.ts)
+- **Ekspor Kanonis:** `attachStaffPaymentProof`
+- **Simbol Terlarang di Luar Kanonis:** `attachStaffPaymentProof`
+- **File yang Diizinkan:** `src/services/staff-payment-proof.service.ts`
+- **File Test:** [`tests/integration/staff-payment-proof-upload.test.ts`](../tests/integration/staff-payment-proof-upload.test.ts)
 ### `staff.staff_role` — Predikat peran staf dan gerbang isolasi alert
 
 - **Deskripsi:** Predikat supervisor dan gerbang penerimaan alert staf (fail-closed untuk alert tanpa pemilik) tanpa I/O.

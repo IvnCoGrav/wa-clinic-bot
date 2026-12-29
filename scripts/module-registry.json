@@ -423,7 +423,7 @@
     {
       "id": "reservation.payment_verification",
       "title": "Verifikasi bukti pembayaran reservasi",
-      "description": "Seam kanonis verifikasi pembayaran transfer/non-tunai: simpan bukti permanen, hitung tagihan kanonis (GROSS), catat pembayaran tanpa mengubah status kunjungan, audit tenant-aware — tanpa akses Prisma di route.",
+      "description": "Seam kanonis verifikasi pembayaran transfer/non-tunai: simpan bukti permanen, hitung tagihan kanonis (GROSS), catat pembayaran tanpa mengubah status kunjungan, audit tenant-aware Ã¢â‚¬â€ tanpa akses Prisma di route.",
       "canonical": "src/services/reservation-payment-verification.service.ts",
       "exports": [
         "verifyReservationPayment"
@@ -1403,6 +1403,76 @@
         "src/domain/task-navigation.ts"
       ],
       "test": "tests/unit/task-nav-pin-precedence.test.ts"
+    },
+    {
+      "id": "staff.payment_proof",
+      "title": "Lampiran bukti bayar staf (tanpa mutasi kasir)",
+      "description": "Seam kanonis unggah bukti bayar oleh staf: validasi akses tenant/staf, tolak state TAGIH_DI_TEMPAT, izinkan LUNAS/ PERLU_VERIFIKASI, simpan bukti permanen, update hanya proof_url, audit STAFF_UPLOAD_PAYMENT_PROOF.",
+      "canonical": "src/services/staff-payment-proof.service.ts",
+      "exports": [
+        "attachStaffPaymentProof"
+      ],
+      "forbiddenDeclarations": [
+        "attachStaffPaymentProof"
+      ],
+      "allowedFiles": [
+        "src/services/staff-payment-proof.service.ts"
+      ],
+      "test": "tests/integration/staff-payment-proof-upload.test.ts"
+    },
+    {
+      "id": "reservation.payment_state",
+      "title": "State pembayaran reservasi (verifikasi kasir)",
+      "description": "Seam kanonis state kasir reservasi: LUNAS_TERVERIFIKASI hanya bila payment_verified_at ada; bukti pending/anomali lama => PERLU_VERIFIKASI; selain itu TAGIH_DI_TEMPAT. Pure domain, tanpa I/O.",
+      "canonical": "src/domain/reservation-payment.ts",
+      "exports": [
+        "isReservationPaid",
+        "getPaymentDisplayStatus",
+        "getPaymentDisplayLabel",
+        "isPaymentVerified",
+        "hasSubmittedProofEvidence",
+        "isLegacyUnverifiedPayment",
+        "getReservationPaymentState"
+      ],
+      "forbiddenDeclarations": [
+        "isReservationPaid",
+        "getPaymentDisplayStatus",
+        "getPaymentDisplayLabel",
+        "isPaymentVerified",
+        "hasSubmittedProofEvidence",
+        "isLegacyUnverifiedPayment",
+        "getReservationPaymentState"
+      ],
+      "allowedFiles": [
+        "src/domain/reservation-payment.ts",
+        "packages/admin-dashboard/src/utils/reservationPayment.ts"
+      ],
+      "test": "tests/unit/reservation-payment-state.test.ts"
+    },
+    {
+      "id": "reservation.legacy_payment_audit",
+      "title": "Klasifikasi & rencana resolusi anomali pembayaran lama",
+      "description": "Domain murni klasifikasi anomali payment_verified_at/purchase_occurred_at legacy (VERIFIED_EVIDENCE/PROOF_PENDING_REVIEW/UNVERIFIED_LEGACY/CONFLICT), rekomendasi, validasi allowlist, dan evaluasi apply/rollback deterministik. Tanpa I/O.",
+      "canonical": "src/domain/legacy-payment-audit.ts",
+      "exports": [
+        "classifyLegacyPaymentRow",
+        "evaluateLegacyApplyDecision",
+        "validateAllowlistFile",
+        "isLegacyPaymentAuditTarget",
+        "buildAllowlistRowHash",
+        "parseAuditPayload",
+        "buildCsv"
+      ],
+      "forbiddenDeclarations": [
+        "classifyLegacyPaymentRow",
+        "evaluateLegacyApplyDecision",
+        "validateAllowlistFile",
+        "isLegacyPaymentAuditTarget"
+      ],
+      "allowedFiles": [
+        "src/domain/legacy-payment-audit.ts"
+      ],
+      "test": "tests/unit/legacy-payment-audit.test.ts"
     }
   ]
 }
