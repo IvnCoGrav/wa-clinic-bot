@@ -104,6 +104,26 @@ export async function customersAddressRoutes(fastify: FastifyInstance) {
           return reply.status(404).send({ success: false, error: 'Customer tidak ditemukan.' });
         }
 
+        // T1 (Fase 8): cegah data-loss diam-diam. Kartu pertama/primary tanpa
+        // koordinat akan diproyeksikan ke root dan mengosongkan GPS/ongkir profil
+        // yang sudah ada. Blokir hanya saat root SUDAH punya koordinat.
+        const hasCoords = typeof lat === 'number' && typeof lng === 'number';
+        if (!hasCoords) {
+          const rootHasCoords =
+            typeof (customer as any).lat === 'number' && Number.isFinite((customer as any).lat) &&
+            typeof (customer as any).lng === 'number' && Number.isFinite((customer as any).lng);
+          if (rootHasCoords) {
+            const existing = await customerService.getSavedAddresses(id, tenantId).catch(() => [] as any[]);
+            const willBePrimary = Boolean(body.isPrimary) || existing.length === 0;
+            if (willBePrimary) {
+              return reply.status(400).send({
+                success: false,
+                error: 'Kartu utama tanpa koordinat tidak boleh disimpan karena akan mengosongkan titik lokasi (GPS/ongkir) profil yang sudah ada. Isi koordinat dulu, atau simpan sebagai kartu tambahan (bukan utama).',
+              });
+            }
+          }
+        }
+
         const entry = await customerService.addSavedAddress(
           id,
           {
@@ -121,10 +141,12 @@ export async function customersAddressRoutes(fastify: FastifyInstance) {
         );
         return reply.status(201).send({ success: true, entry });
       } catch (err: any) {
-        console.error('[ADMIN][addresses] gagal menambah alamat:', id, err?.message);
-        return reply
-          .status(500)
-          .send({ success: false, error: 'Gagal menambahkan alamat. Silakan coba lagi.' });
+        const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+        const message = status === 400 ? (err?.message || 'Permintaan tidak valid.') : 'Gagal menambahkan alamat. Silakan coba lagi.';
+        if (status >= 500) {
+          console.error('[ADMIN][addresses] gagal menambah alamat:', id, err?.message);
+        }
+        return reply.status(status).send({ success: false, error: message });
       }
     }
   );

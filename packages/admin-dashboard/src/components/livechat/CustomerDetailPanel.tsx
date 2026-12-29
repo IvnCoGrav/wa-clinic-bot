@@ -21,6 +21,7 @@ import { formatRupiahRingkas as formatRpShort } from '../../utils/money';
 import { formatWib } from '../../utils/dateWib';
 import { buildReservationHistorySummary } from '../../utils/reservationHistory';
 import { filterPatientLabels } from './labelUtils';
+import { buildLocationBadgeSource, resolveCustomerActiveLocation } from '../../utils/customerActiveLocation';
 
 export interface CustomerDetailPanelProps {
   customerDetailData: any;
@@ -65,6 +66,28 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
 
   const customerId = customerDetailData?.id || selectedChat?.customerId || '';
   const customerName = customerDetailData?.name || selectedChat?.customerName || 'Customer';
+  const activeLocation = resolveCustomerActiveLocation(customerDetailData);
+  // S2/T2: badge sumber lokasi tidak boleh "bocor" dari root saat sumber adalah kartu.
+  const badgeSource = buildLocationBadgeSource(activeLocation, customerDetailData);
+  // UX-2: saat reservasi aktif pakai kartu berbeda, tampilkan alamat utama tersimpan.
+  const primaryAddr = customerDetailData?.primary_address;
+  const showPrimaryHint = activeLocation.source === 'reservation_card'
+    && !!primaryAddr
+    && (!activeLocation.cardId || !primaryAddr?.id || String(primaryAddr.id) !== String(activeLocation.cardId));
+  const primaryHintText = primaryAddr?.label?.trim()
+    ? `${primaryAddr.label.trim()} — ${primaryAddr?.address || '-'}`
+    : (primaryAddr?.address || '-');
+  // UX-3: konteks reservasi aktif + penanda bila kartu aktif sama dengan alamat utama.
+  const activeReservation = activeLocation.reservationId
+    ? (Array.isArray(customerDetailData?.reservations) ? customerDetailData.reservations : []).find((r: any) => r?.id === activeLocation.reservationId)
+    : null;
+  const activeReservationWhen = activeReservation?.booking_date
+    ? formatWib(activeReservation.booking_date, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : null;
+  const isSameAsPrimary = activeLocation.source === 'reservation_card'
+    && !!activeLocation.cardId
+    && !!primaryAddr?.id
+    && String(activeLocation.cardId) === String(primaryAddr.id);
 
   return (
     <div className={`${compact ? 'p-3 space-y-3.5' : 'p-5 space-y-5'} text-xs text-ink`}>
@@ -160,7 +183,7 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
             <span>Alamat & Lokasi</span>
           </h4>
           {(() => {
-            const badge = getLocationBadgeConfig(customerDetailData);
+            const badge = getLocationBadgeConfig(badgeSource);
             if (!badge.source) return null;
             return (
               <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${badge.badgeClass}`}>
@@ -177,10 +200,23 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
         </div>
         <div className="p-2.5 bg-surface-2 border border-divider rounded-xl space-y-1.5">
           <div>
-            <span className="text-ink-3 text-[10px] block">Alamat Utama</span>
-            <p className="font-medium text-ink break-words">
-              {customerDetailData?.preferences?.address || customerDetailData?.address || '-'}
-            </p>
+            <span className="text-ink-3 text-[10px] block">
+              {activeLocation.heading}
+              {activeLocation.label ? ` • ${activeLocation.label}` : ''}
+              {isSameAsPrimary ? ' (= alamat utama)' : ''}
+              {activeReservationWhen ? ` • ${activeReservationWhen}` : ''}
+            </span>
+            <p className="font-medium text-ink break-words">{activeLocation.address || '-'}</p>
+            {activeLocation.isReservationFallback && (
+              <p className="text-[10px] text-ink-3 mt-0.5">
+                Reservasi aktif belum tertaut ke kartu alamat yang tersimpan — memakai alamat utama.
+              </p>
+            )}
+            {showPrimaryHint && (
+              <p className="text-[10px] text-ink-3 mt-0.5">
+                Alamat utama tersimpan: {primaryHintText}
+              </p>
+            )}
             {!showInlineActions && (
               <div className="mt-1">
                 <button
@@ -195,45 +231,49 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
                 </button>
               </div>
             )}
-            {(customerDetailData?.preferences?.landmark || customerDetailData?.preferences?.address_notes) && (
+            {activeLocation.landmark && (
               <p className="text-[11px] text-accent mt-0.5 font-medium">
-                Patokan: {customerDetailData?.preferences?.landmark || customerDetailData?.preferences?.address_notes}
+                Patokan: {activeLocation.landmark}
               </p>
             )}
-            {customerDetailData?.kelurahan && (
-              <p className="text-[10px] text-ink-3 mt-0.5">Kel. {customerDetailData.kelurahan}</p>
+            {activeLocation.kelurahan && (
+              <p className="text-[10px] text-ink-3 mt-0.5">Kel. {activeLocation.kelurahan}</p>
             )}
           </div>
           <div className="grid grid-cols-2 gap-2 pt-1 border-t border-divider">
             <div>
               <span className="text-ink-3 text-[10px] block">Kecamatan</span>
-              <p className="font-medium text-ink truncate">{customerDetailData?.kecamatan || selectedChat?.kecamatan || '-'}</p>
+              <p className="font-medium text-ink truncate">{activeLocation.kecamatan || (activeLocation.source === 'root' ? selectedChat?.kecamatan : null) || '-'}</p>
             </div>
             <div>
               <span className="text-ink-3 text-[10px] block">Kota / Wilayah</span>
-              <p className="font-medium text-ink truncate">{customerDetailData?.kota || selectedChat?.kota || '-'}</p>
+              <p className="font-medium text-ink truncate">{activeLocation.kota || (activeLocation.source === 'root' ? selectedChat?.kota : null) || '-'}</p>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2 pt-1 border-t border-divider">
             <div>
               <span className="text-ink-3 text-[10px] block">Jarak & Ongkir</span>
-              <p className="font-medium text-ink">
-                {(customerDetailData?.distance_km != null ? customerDetailData.distance_km : selectedChat?.distanceKm) != null
-                  ? `${customerDetailData?.distance_km ?? selectedChat?.distanceKm} km`
-                  : '-'}{' '}
-                (Rp {Number(customerDetailData?.ongkir ?? selectedChat?.ongkir ?? 0).toLocaleString('id-ID')})
-              </p>
+              {(() => {
+                const dKm = activeLocation.distanceKm ?? (activeLocation.source === 'root' ? selectedChat?.distanceKm ?? null : null);
+                const fee = activeLocation.ongkir ?? (activeLocation.source === 'root' ? selectedChat?.ongkir ?? null : null);
+                if (dKm == null && fee == null) return <p className="font-medium text-ink">-</p>;
+                return (
+                  <p className="font-medium text-ink">
+                    {dKm != null ? `${dKm} km` : '-'} (Rp {Number(fee ?? 0).toLocaleString('id-ID')})
+                  </p>
+                );
+              })()}
             </div>
             <div>
               <span className="text-ink-3 text-[10px] block">Koordinat GPS</span>
-              {customerDetailData?.lat && customerDetailData?.lng ? (
+              {activeLocation.lat != null && activeLocation.lng != null ? (
                 <a
-                  href={getGoogleMapsDirectionUrl(customerDetailData.lat, customerDetailData.lng, customerDetailData.address)}
+                  href={getGoogleMapsDirectionUrl(activeLocation.lat, activeLocation.lng, activeLocation.address)}
                   target="_blank"
                   rel="noreferrer"
                   className="font-medium text-accent hover:underline flex items-center space-x-1"
                 >
-                  <span>{Number(customerDetailData.lat).toFixed(4)}, {Number(customerDetailData.lng).toFixed(4)}</span>
+                  <span>{Number(activeLocation.lat).toFixed(4)}, {Number(activeLocation.lng).toFixed(4)}</span>
                   <ExternalLink size={10} />
                 </a>
               ) : (

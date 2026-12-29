@@ -9,6 +9,8 @@ import {
   invalidateCachedLabels,
   getCachedLidPhone,
   setCachedLidPhone,
+  getCachedLabelObjects,
+  setCachedLabelObjects,
 } from './label-cache';
 import {
   buildWahaMessageCandidates as buildCandidatesHelper,
@@ -118,6 +120,13 @@ export interface IWahaClient {
   removeLabel(chatId: string, labelName: string): Promise<boolean>;
   getChatLabels(chatId: string): Promise<string[]>;
   getChatLabelsOrNull(chatId: string): Promise<string[] | null>;
+  /** Read-only: mempertahankan ID label WAHA (pemetaan ID, bukan nama). */
+  getChatLabelObjectsOrNull?(chatId: string): Promise<Array<{ id: string; name: string }> | null>;
+  /**
+   * Opt-in seam (labelSyncService saja): tulis asosiasi label ke WAHA pakai ID label WAHA eksplisit.
+   * DILARANG dipanggil dari luar labelSyncService (ditegakkan guard test).
+   */
+  applyChatLabelsByWahaIds?(chatId: string, addIds: string[], removeIds: string[]): Promise<boolean>;
 
   getSessionStatus(session?: string): Promise<string>;
   startSession(session?: string): Promise<string>;
@@ -673,6 +682,8 @@ export class WahaClient implements IWahaClient {
 
   // --- MOCK LABELS FOR TESTING ---
   public mockLabels: Map<string, string[]> = new Map();
+  /** Mock ID label WAHA per chat (untuk applyChatLabelsByWahaIds mode mock). */
+  public mockChatLabelIds: Map<string, string[]> = new Map();
   public mockChats: WahaChat[] = [];
   public mockMessages: Map<string, WahaMessage[]> = new Map();
   /**
@@ -1067,6 +1078,144 @@ export class WahaClient implements IWahaClient {
   public async getChatLabels(chatId: string): Promise<string[]> {
     const res = await this.getChatLabelsOrNull(chatId);
     return res || [];
+  }
+
+  /**
+   * Seperti getChatLabelsOrNull tetapi mempertahankan ID label WAHA.
+   * Dipakai jalur identitas label (pemetaan ID, bukan nama).
+   */
+  public async getChatLabelObjectsOrNull(chatId: string): Promise<Array<{ id: string; name: string }> | null> {
+    const targetChatId = await this.resolvePrimaryJid(chatId);
+    const cached = getCachedLabelObjects(targetChatId);
+    if (cached) return cached;
+    if (this.shouldMock) {
+      return (this.mockLabels.get(targetChatId) || []).map((name, idx) => ({ id: `mock_${idx}_${name}`, name }));
+    }
+    try {
+      const response = await this.withRetry('getChatLabelObjects', () =>
+        axios.get(`${this.baseUrl}/api/${this.session}/labels/chats/${targetChatId}`, {
+          headers: this.headers, timeout: this.timeoutMs,
+        })
+      );
+      const raw = response.data?.value || response.data || [];
+      const objs = raw
+        .map((l: any) => ({ id: String(l?.id ?? ''), name: String(l?.name ?? '') }))
+        .filter((o: { id: string; name: string }) => o.id && o.name);
+      setCachedLabelObjects(targetChatId, objs);
+      return objs;
+    } catch (error: any) {
+      console.warn(`[WAHA API ERROR] getChatLabelObjectsOrNull failed for ${targetChatId}:`, error?.response?.data || error.message);
+      return null;
+    }
+  }
+
+  public async getFavoriteChatIds(): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+    if (this.shouldMock) return { ok: true, ids: [...this.mockFavoriteIds] };
+    try {
+      const response = await axios.get(`${this.baseUrl}/api/${this.session}/chats/favorites`, {
+        headers: this.headers,
+        timeout: this.timeoutMs,
+      });
+      const data = response.data;
+      const raw = Array.isArray(data) ? data : (data?.ids ?? data?.favorites ?? []);
+      const ids = (Array.isArray(raw) ? raw : [])
+        .map((x: any) => (typeof x === 'string' ? x : x?.id))
+        .filter((x: any) => typeof x === 'string' && x.length > 0);
+      return { ok: true, ids };
+    } catch (error: any) {
+      console.warn('[WAHA API WARN] getFavoriteChatIds gagal:', error?.response?.status || error?.code || 'error');
+      return { ok: false, error: error?.message || 'waha_error' };
+    }
+  }
+
+  public async setFavorites(ids: string[], expectedIds?: string[]): Promise<WahaFavoritesWriteResult> {
+    const list = Array.isArray(ids) ? ids.map((x) => String(x || '').trim()).filter(Boolean) : null;
+    if (!list) return { ok: false, error: 'ids wajib array.' };
+    if (this.shouldMock) {
+      this.mockFavoriteIds = [...list];
+      return { ok: true, ids: [...list], count: list.length };
+    }
+    try {
+      const body: any = { ids: list };
+      if (Array.isArray(expectedIds)) body.expectedIds = expectedIds;
+      const response = await this.runSerialized(() =>
+        this.withRetry('setFavorites', () =>
+          axios.put(`${this.baseUrl}/api/${this.session}/chats/favorites`, body, { headers: this.headers, timeout: Math.max(this.timeoutMs, 15000) })
+        )
+      );
+      const data = response.data || {};
+      const raw = Array.isArray(data) ? data : (data.ids ?? data.favorites ?? list);
+      const out = (Array.isArray(raw) ? raw : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x: any) => typeof x === 'string' && x);
+      return { ok: true, ids: out, count: typeof data.count === 'number' ? data.count : out.length };
+    } catch (error: any) {
+      const status = error?.response?.status;
+      const data = error?.response?.data || {};
+      if (status === 409) {
+        const raw = Array.isArray(data.ids) ? data.ids : (Array.isArray(data.currentIds) ? data.currentIds : []);
+        return { ok: false, conflict: true, ids: raw, count: raw.length, error: data.message || 'Favorites berubah di perangkat lain.' };
+      }
+      console.warn('[WAHA API ERROR] setFavorites gagal:', status || error?.code || 'error');
+      return { ok: false, error: data.message || error?.message || 'waha_error', status };
+    }
+  }
+
+  /**
+   * Terapkan asosiasi label ke chat MENGGUNAKAN ID LABEL WAHA secara eksplisit
+   * (tidak pernah membuat label baru, tidak mencocokkan nama, tidak menulis DB).
+   * Hanya boleh dipanggil dari `labelSyncService` (opt-in flag tenant; lihat AGENTS.md).
+   * Best-effort: return false bila gagal.
+   */
+  public async applyChatLabelsByWahaIds(chatId: string, addIds: string[], removeIds: string[]): Promise<boolean> {
+    const targetChatId = await this.resolveActiveJid(chatId);
+    const add = Array.from(new Set((addIds || []).map(String).filter(Boolean)));
+    const rem = Array.from(new Set((removeIds || []).map(String).filter(Boolean)));
+    if (add.length === 0 && rem.length === 0) return true;
+
+    if (this.shouldMock) {
+      const cur = new Set(this.mockChatLabelIds.get(targetChatId) || []);
+      for (const id of add) cur.add(id);
+      for (const id of rem) cur.delete(id);
+      this.mockChatLabelIds.set(targetChatId, Array.from(cur));
+      invalidateCachedLabels(targetChatId);
+      return true;
+    }
+
+    return this.withLabelLock(targetChatId, () =>
+      this.runSerialized(() =>
+        this.withRetry('applyChatLabelsByWahaIds', async () => {
+          const currentRes = await axios.get(
+            `${this.baseUrl}/api/${this.session}/labels/chats/${targetChatId}`,
+            { headers: this.headers, timeout: this.timeoutMs }
+          );
+          const current = currentRes.data?.value || currentRes.data || [];
+          const currentIds: string[] = (Array.isArray(current) ? current : []).map((l: any) => String(l.id));
+          const finalIds = currentIds.filter((id) => !rem.includes(id));
+          for (const id of add) {
+            if (!finalIds.includes(id)) finalIds.push(id);
+          }
+          const same = finalIds.length === currentIds.length && finalIds.every((id, i) => id === currentIds[i]);
+          if (same) {
+            console.log(`[WAHA LABEL SYNC] no-op target=${targetChatId} ids=[${finalIds.join(',')}]`);
+            return true;
+          }
+          await axios.put(
+            `${this.baseUrl}/api/${this.session}/labels/chats/${targetChatId}`,
+            { labels: finalIds.map((id) => ({ id })) },
+            { headers: this.headers, timeout: this.timeoutMs }
+          );
+          invalidateCachedLabels(targetChatId);
+          console.log(`[WAHA LABEL SYNC] applied target=${targetChatId} add=[${add.join(',')}] remove=[${rem.join(',')}] final=[${finalIds.join(',')}]`);
+          const defaultCooldown = process.env.NODE_ENV === 'test' ? '0' : '2000';
+          const cooldownMs = parseInt(process.env.WAHA_LABEL_COOLDOWN_MS || defaultCooldown, 10);
+          if (cooldownMs > 0) await this.sleep(cooldownMs);
+          return true;
+        })
+      )
+    ).catch((error: any) => {
+      const status = error?.response?.status;
+      console.error(`[WAHA LABEL SYNC] FAILED target=${targetChatId} status=${status ?? '-'}:`, error?.response?.data || error.message);
+      return false;
+    });
   }
   /**
    * Mengambil SATU halaman daftar chat dari WAHA (GET /api/{session}/chats).
@@ -1807,56 +1956,6 @@ export class WahaClient implements IWahaClient {
    * Mengirim reaksi emotikon ke pesan WhatsApp tertentu.
    * Format reaksi emoji (mis. "👍", "❤️", "😂") atau "" (string kosong) untuk menghapus reaksi.
    */
-  public async getFavoriteChatIds(): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
-    if (this.shouldMock) return { ok: true, ids: [...this.mockFavoriteIds] };
-    try {
-      const response = await axios.get(`${this.baseUrl}/api/${this.session}/chats/favorites`, {
-        headers: this.headers,
-        timeout: this.timeoutMs,
-      });
-      const data = response.data;
-      const raw = Array.isArray(data) ? data : (data?.ids ?? data?.favorites ?? []);
-      const ids = (Array.isArray(raw) ? raw : [])
-        .map((x: any) => (typeof x === 'string' ? x : x?.id))
-        .filter((x: any) => typeof x === 'string' && x.length > 0);
-      return { ok: true, ids };
-    } catch (error: any) {
-      console.warn('[WAHA API WARN] getFavoriteChatIds gagal:', error?.response?.status || error?.code || 'error');
-      return { ok: false, error: error?.message || 'waha_error' };
-    }
-  }
-
-  public async setFavorites(ids: string[], expectedIds?: string[]): Promise<WahaFavoritesWriteResult> {
-    const list = Array.isArray(ids) ? ids.map((x) => String(x || '').trim()).filter(Boolean) : null;
-    if (!list) return { ok: false, error: 'ids wajib array.' };
-    if (this.shouldMock) {
-      this.mockFavoriteIds = [...list];
-      return { ok: true, ids: [...list], count: list.length };
-    }
-    try {
-      const body: any = { ids: list };
-      if (Array.isArray(expectedIds)) body.expectedIds = expectedIds;
-      const response = await this.runSerialized(() =>
-        this.withRetry('setFavorites', () =>
-          axios.put(`${this.baseUrl}/api/${this.session}/chats/favorites`, body, { headers: this.headers, timeout: Math.max(this.timeoutMs, 15000) })
-        )
-      );
-      const data = response.data || {};
-      const raw = Array.isArray(data) ? data : (data.ids ?? data.favorites ?? list);
-      const out = (Array.isArray(raw) ? raw : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x: any) => typeof x === 'string' && x);
-      return { ok: true, ids: out, count: typeof data.count === 'number' ? data.count : out.length };
-    } catch (error: any) {
-      const status = error?.response?.status;
-      const data = error?.response?.data || {};
-      if (status === 409) {
-        const raw = Array.isArray(data.ids) ? data.ids : (Array.isArray(data.currentIds) ? data.currentIds : []);
-        return { ok: false, conflict: true, ids: raw, count: raw.length, error: data.message || 'Favorites berubah di perangkat lain.' };
-      }
-      console.warn('[WAHA API ERROR] setFavorites gagal:', status || error?.code || 'error');
-      return { ok: false, error: data.message || error?.message || 'waha_error', status };
-    }
-  }
-
   public async sendReaction(chatId: string, messageId: string, emoji: string): Promise<boolean> {
     if (this.shouldMock) {
       console.log(`[WAHA MOCK] sendReaction: chat=${chatId}, msgId=${messageId}, emoji="${emoji}"`);

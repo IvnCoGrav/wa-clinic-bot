@@ -79,4 +79,49 @@ describe('Admin Labels CRUD & Customer Label Assignment (Offline Fallback)', () 
     expect(Array.isArray(body.data)).toBe(true);
     expect(body.data.every((l: any) => l.tenant_id === 'tenant-b')).toBe(true);
   });
+
+  it('5. PATCH /api/admin/labels/:id memvalidasi waha_label_id (string angka/null) dan menyimpannya', async () => {
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/admin/labels',
+      headers: { 'x-api-key': adminKey },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listBody = JSON.parse(listRes.payload);
+    const target = listBody.data[0];
+    expect(target).toBeTruthy();
+
+    const badRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/labels/${target.id}`,
+      headers: { 'x-api-key': adminKey },
+      payload: { waha_label_id: 'abc' },
+    });
+    expect(badRes.statusCode).toBe(400);
+    const badBody = JSON.parse(badRes.payload);
+    expect(badBody.success).toBe(false);
+    expect(badBody.error).toBe('waha_label_id harus string angka atau null.');
+
+    const okRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/labels/${target.id}`,
+      headers: { 'x-api-key': adminKey },
+      payload: { waha_label_id: '7' },
+    });
+    expect(okRes.statusCode).toBe(200);
+    const okBody = JSON.parse(okRes.payload);
+    expect(okBody.success).toBe(true);
+    expect(okBody.data.waha_label_id).toBe('7');
+
+    const nullRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/labels/${target.id}`,
+      headers: { 'x-api-key': adminKey },
+      payload: { waha_label_id: null },
+    });
+    expect(nullRes.statusCode).toBe(200);
+    const nullBody = JSON.parse(nullRes.payload);
+    expect(nullBody.success).toBe(true);
+    expect(nullBody.data.waha_label_id).toBeNull();
+  });
 });

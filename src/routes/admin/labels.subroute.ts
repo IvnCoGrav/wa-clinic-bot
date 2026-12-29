@@ -4,6 +4,7 @@ import { DEFAULT_TENANT_ID } from '../../config/tenant';
 import { auditService } from '../../services/audit.service';
 import { logRouteError } from '../shared/route-error-logger';
 import { logBestEffortError } from '../../utils/safe-catch';
+import { labelSyncService } from '../../services/label-sync.service';
 
 // In-memory fallback store for offline tests
 export interface MemoryLabel {
@@ -12,12 +13,14 @@ export interface MemoryLabel {
   name: string;
   color: string;
   description?: string | null;
+  waha_label_id?: string | null;
   created_at: Date;
   updated_at: Date;
   _count?: { customers: number };
 }
 
-import { isSystemLabelName, isBypassLabelName } from '../../utils/customer-bypass';
+import { isSystemLabelName } from '../../utils/customer-bypass';
+import { customerService } from '../../services/customer.service';
 import { resolveSessionTenantId } from './route-helpers';
 
 
@@ -230,20 +233,27 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
 
   /**
    * PATCH /api/admin/labels/:id
-   * Memperbarui label kustom (nama, warna, deskripsi).
+   * Memperbarui label kustom (nama, warna, deskripsi, waha_label_id).
    */
   fastify.patch(
     '/api/admin/labels/:id',
     async (
       request: FastifyRequest<{
         Params: { id: string };
-        Body: { name?: string; color?: string; description?: string };
+        Body: { name?: string; color?: string; description?: string; waha_label_id?: string | null };
       }>,
       reply: FastifyReply
     ) => {
       const tenantId = resolveTenant(request);
       const { id } = request.params;
-      const { name, color, description } = request.body || {};
+      const { name, color, description, waha_label_id } = request.body || {};
+
+      if (waha_label_id !== undefined) {
+        const isValidWahaLabelId = waha_label_id === null || (typeof waha_label_id === 'string' && /^\d+$/.test(waha_label_id));
+        if (!isValidWahaLabelId) {
+          return reply.status(400).send({ success: false, error: 'waha_label_id harus string angka atau null.' });
+        }
+      }
 
       try {
         const existing = await prisma.label.findFirst({
@@ -258,6 +268,7 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
         if (name && name.trim()) data.name = name.trim();
         if (color && color.trim()) data.color = color.trim();
         if (description !== undefined) data.description = description ? description.trim() : null;
+        if (waha_label_id !== undefined) data.waha_label_id = waha_label_id === null ? null : String(waha_label_id);
 
         const updated = await prisma.label.update({
           where: { id },
@@ -281,6 +292,7 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
           if (name && name.trim()) mem.name = name.trim();
           if (color && color.trim()) mem.color = color.trim();
           if (description !== undefined) mem.description = description ? description.trim() : null;
+          if (waha_label_id !== undefined) mem.waha_label_id = waha_label_id === null ? null : String(waha_label_id);
           mem.updated_at = new Date();
           return reply.status(200).send({ success: true, data: { ...mem, is_system: isSystemLabelName(mem.name) }, note: 'Fallback in-memory mode' });
         }
@@ -395,6 +407,19 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
           });
           const validLabelIds = validLabels.map((l) => l.id);
 
+          // Capture previous label IDs for WAHA sync diff (seam opt-in; default OFF).
+          let beforeLabelIds: string[] = [];
+          try {
+            const beforeRows = await prisma.customerLabel.findMany({
+              where: { customer_id: resolvedCustomerId },
+              select: { label_id: true },
+            });
+            beforeLabelIds = beforeRows.map((r) => r.label_id);
+          } catch (_err) {
+            logBestEffortError('labels.sync_diff_before', _err);
+          }
+
+          // Replace all customer labels atomically
           await prisma.$transaction([
             prisma.customerLabel.deleteMany({ where: { customer_id: resolvedCustomerId } }),
             prisma.customerLabel.createMany({
@@ -403,27 +428,22 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
             }),
           ]);
 
-          // Sinkronisasi flags boolean
-          const hasHold = validLabels.some((l) => l.name.toLowerCase() === 'hold');
-          const hasAdmin = validLabels.some((l) => l.name.toLowerCase().includes('admin'));
-          const hasBypass = validLabels.some((l) => isBypassLabelName(l.name));
-
-          await prisma.customer.update({
-            where: { id: resolvedCustomerId },
-            data: {
-              is_hold_labeled: hasHold,
-              is_admin_labeled: hasAdmin || hasBypass,
-              labels_synced_at: new Date(),
-            },
-          }).catch((_scErr3) => logBestEffortError('labels.customer_update', _scErr3));
-
-          // Jika terdapat label bypass/admin, batalkan seluruh follow-up aktif — SKIPPED kanonis, tenant-isolated
-          if (hasBypass || hasAdmin) {
-            try {
-              const { followUpService } = await import('../../services/follow-up.service');
-              await followUpService.skipFollowUpsForBypassCustomer(resolvedCustomerId, tenantId);
-            } catch (_scErr4) { logBestEffortError('labels.followup', _scErr4); }
+          // Sinkronisasi flags boolean secara kanonis (row -> boolean) dari seluruh label terpasang.
+          try {
+            await customerService.syncFlagsFromAssignedLabels(resolvedCustomerId, tenantId, validLabels as any);
+          } catch (_scErr3) {
+            logBestEffortError('labels.customer_update', _scErr3);
           }
+
+          const removedLabelIds = beforeLabelIds.filter((id) => !validLabelIds.includes(id));
+          const addedLabelIds = validLabelIds.filter((id) => !beforeLabelIds.includes(id));
+          const wahaSync = await labelSyncService.syncCustomerLabelsToWhatsApp({
+            tenantId,
+            customerId: resolvedCustomerId,
+            addLabelIds: addedLabelIds,
+            removeLabelIds: removedLabelIds,
+            origin: 'admin_customer_labels_replace',
+          });
 
           const updatedCustomer = await prisma.customer.findUnique({
             where: { id: resolvedCustomerId },
@@ -437,6 +457,7 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
           return reply.status(200).send({
             success: true,
             data: updatedCustomer?.labels.map((cl) => cl.label) || [],
+            wahaSync,
           });
         }
 
@@ -495,48 +516,34 @@ export async function labelsAdminRoutes(fastify: FastifyInstance) {
           });
         }
 
-        // Auto-sync customer boolean flags (is_hold_labeled, is_admin_labeled)
-        try {
-          const normName = targetLabel.name.toLowerCase();
-          const isAssigned = !isRemove;
-          const isBypass = isBypassLabelName(targetLabel.name);
-          const flagUpdates: Record<string, boolean> = {};
-
-          if (normName === 'hold') {
-            flagUpdates.is_hold_labeled = isAssigned;
-          } else if (normName.includes('admin') || isBypass) {
-            flagUpdates.is_admin_labeled = isAssigned;
-          }
-
-          if (Object.keys(flagUpdates).length > 0) {
-            await prisma.customer.updateMany({
-              where: { id: resolvedCustomerId },
-              data: {
-                ...flagUpdates,
-                labels_synced_at: new Date(),
-              },
-            });
-          }
-
-          // Jika label bypass/admin di-assign, batalkan follow-up aktif seketika — SKIPPED kanonis
-          if (isAssigned && (isBypass || normName.includes('admin'))) {
-            try {
-              const { followUpService } = await import('../../services/follow-up.service');
-              await followUpService.skipFollowUpsForBypassCustomer(resolvedCustomerId, tenantId);
-            } catch (_scErr5) { logBestEffortError('labels.followup', _scErr5); }
-          }
-        } catch (_scErr4) {
-          logBestEffortError('labels.customer_updateMany', _scErr4);
-        }
-
         const activeLabels = await prisma.customerLabel.findMany({
           where: { customer_id: resolvedCustomerId },
           include: { label: true },
         });
 
+        // Sinkronisasi flags boolean secara kanonis (row -> boolean) dari seluruh label terpasang.
+        try {
+          await customerService.syncFlagsFromAssignedLabels(
+            resolvedCustomerId,
+            tenantId,
+            activeLabels.map((cl) => cl.label).filter(Boolean) as any
+          );
+        } catch (_scErr4) {
+          logBestEffortError('labels.customer_updateMany', _scErr4);
+        }
+
+        const wahaSync = await labelSyncService.syncCustomerLabelsToWhatsApp({
+          tenantId,
+          customerId: resolvedCustomerId,
+          addLabelIds: isRemove ? [] : [resolvedLabelId],
+          removeLabelIds: isRemove ? [resolvedLabelId] : [],
+          origin: 'admin_customer_label_assign',
+        });
+
         return reply.status(200).send({
           success: true,
           data: activeLabels.map((cl) => cl.label),
+          wahaSync,
         });
       } catch (err: any) {
         // In-memory fallback

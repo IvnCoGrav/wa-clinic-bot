@@ -6,6 +6,7 @@ import { prisma } from '../../src/db/client';
 import { queueService } from '../../src/services/queue.service';
 import { staffTripTrackingService } from '../../src/services/staff-trip-tracking.service';
 import { getLiveChatHub } from '../../src/services/live-chat-hub.service';
+import { customerService } from '../../src/services/customer.service';
 
 const ADMIN_KEY = 'test_admin_key_trip_dispatch';
 const ADMIN_HEADERS = { 'x-api-key': ADMIN_KEY };
@@ -322,5 +323,274 @@ describe('Staff Trip Telemetry & Admin Dispatch (Fase 2)', () => {
     expect(bodyAdmin.data.delayStatus.reason).toBe('NON_THERAPIST');
     expect(bodyAdmin.data.delayStatus.isDelayed).toBe(false);
     expect(bodyAdmin.data.delayStatus.level).toBe('none');
+  });
+
+  it('GET /api/admin/dispatch/trip/:id memakai customer_address kartu reservasi (bukan root customer)', async () => {
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValueOnce({
+      ...reservationRow,
+      customer_id: 'cust-1',
+      customer_address_id: 'card-2',
+      customer_address: {
+        id: 'card-2',
+        tenant_id: TENANT,
+        address: 'Jl. Kenanga No.5',
+        kelurahan: 'Waru',
+        kecamatan: 'Waru',
+        kota: 'Sidoarjo',
+        lat: -7.35,
+        lng: 112.72,
+        distance_km: 18,
+        ongkir: 25000,
+        landmark: null,
+        location_source: 'manual_staff',
+        is_primary: false,
+        created_at: new Date('2026-01-01'),
+        last_used_at: new Date('2026-01-02'),
+      },
+      customer: {
+        id: 'cust-1',
+        name: 'Bunda Rina',
+        phone: '0812',
+        lat: -7.32,
+        lng: 112.77,
+        kelurahan: 'Rungkut',
+        kecamatan: 'Rungkut',
+        kota: 'Surabaya',
+        ongkir: 10000,
+        distance_km: 5,
+        location_source: 'estimated_area',
+        share_location_sent: null,
+        preferences: {},
+        children: [],
+      },
+    } as any);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/admin/dispatch/trip/${RES_ID}`,
+      headers: ADMIN_HEADERS,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.data.customerCoords.lat).toBeCloseTo(-7.35, 5);
+    expect(body.data.customerCoords.lng).toBeCloseTo(112.72, 5);
+    expect(body.data.destination.cardId).toBe('card-2');
+    expect(body.data.destination.source).toBe('reservation_card');
+    expect(body.data.destination.isBoundCard).toBe(true);
+    expect(body.data.destination.kota).toBe('Sidoarjo');
+    expect(body.data.destination.address).toBe('Jl. Kenanga No.5');
+    expect(body.data.customer.kecamatan).toBe('Waru');
+  });
+
+  it('GET /api/admin/dispatch/trip/:id fallback ke kartu primary saat tidak ada kartu reservasi', async () => {
+    vi.spyOn(customerService, 'resolveActiveSavedAddress').mockResolvedValueOnce({
+      id: 'card-primary',
+      label: 'Rumah',
+      address: 'Jl. Mawar 1',
+      kelurahan: 'Waru',
+      kecamatan: 'Waru',
+      kota: 'Sidoarjo',
+      lat: -7.351,
+      lng: 112.721,
+      distanceKm: 18,
+      ongkir: 25000,
+      landmark: 'Dekat masjid',
+      locationSource: 'manual_staff',
+      isPrimary: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      lastUsedAt: '2026-01-02T00:00:00.000Z',
+    } as any);
+
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValueOnce({
+      ...reservationRow,
+      customer_id: 'cust-1',
+      customer_address_id: null,
+      customer_address: null,
+      customer: {
+        id: 'cust-1',
+        name: 'Bunda Rina',
+        phone: '0812',
+        lat: -7.32,
+        lng: 112.77,
+        kelurahan: 'Rungkut',
+        kecamatan: 'Rungkut',
+        kota: 'Surabaya',
+        ongkir: 10000,
+        distance_km: 5,
+        location_source: 'estimated_area',
+        share_location_sent: null,
+        preferences: {},
+        children: [],
+      },
+    } as any);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/admin/dispatch/trip/${RES_ID}`,
+      headers: ADMIN_HEADERS,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.data.customerCoords.lat).toBeCloseTo(-7.351, 5);
+    expect(body.data.customerCoords.lng).toBeCloseTo(112.721, 5);
+    expect(body.data.destination.source).toBe('primary_card');
+    expect(body.data.destination.isBoundCard).toBe(false);
+    expect(body.data.destination.cardId).toBe('card-primary');
+  });
+
+  it('GET /api/admin/dispatch/trip/:id mengabaikan kartu reservasi beda tenant (tidak bocor)', async () => {
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValueOnce({
+      ...reservationRow,
+      customer_id: 'cust-1',
+      customer_address_id: 'card-x',
+      customer_address: {
+        id: 'card-x',
+        tenant_id: 'tenant-lain',
+        address: 'Jl. Bocor',
+        kelurahan: 'X',
+        kecamatan: 'X',
+        kota: 'X',
+        lat: -1,
+        lng: 1,
+        distance_km: 1,
+        ongkir: 1,
+        landmark: null,
+        location_source: 'manual_staff',
+        is_primary: false,
+        created_at: new Date(),
+        last_used_at: new Date(),
+      },
+      customer: {
+        id: 'cust-1',
+        name: 'Bunda Rina',
+        phone: '0812',
+        lat: -7.32,
+        lng: 112.77,
+        kelurahan: 'Rungkut',
+        kecamatan: 'Rungkut',
+        kota: 'Surabaya',
+        ongkir: 10000,
+        distance_km: 5,
+        location_source: 'estimated_area',
+        share_location_sent: null,
+        preferences: {},
+        children: [],
+      },
+    } as any);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/admin/dispatch/trip/${RES_ID}`,
+      headers: ADMIN_HEADERS,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.data.destination.source).not.toBe('reservation_card');
+    expect(body.data.customerCoords.lat).not.toBeCloseTo(-1, 5);
+  });
+
+  it('GET /api/admin/dispatch/trip/:id kartu tanpa lat/lng jatuh ke root tanpa crash', async () => {
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValueOnce({
+      ...reservationRow,
+      customer_id: 'cust-1',
+      customer_address_id: 'card-nocoord',
+      customer_address: {
+        id: 'card-nocoord',
+        tenant_id: TENANT,
+        address: 'Jl. Tanpa Koordinat',
+        kelurahan: 'Waru',
+        kecamatan: 'Waru',
+        kota: 'Sidoarjo',
+        lat: null,
+        lng: null,
+        distance_km: null,
+        ongkir: 20000,
+        landmark: null,
+        location_source: 'manual_staff',
+        is_primary: false,
+        created_at: new Date(),
+        last_used_at: new Date(),
+      },
+      customer: {
+        id: 'cust-1',
+        name: 'Bunda Rina',
+        phone: '0812',
+        lat: -7.32,
+        lng: 112.77,
+        kelurahan: 'Rungkut',
+        kecamatan: 'Rungkut',
+        kota: 'Surabaya',
+        ongkir: 10000,
+        distance_km: 5,
+        location_source: 'estimated_area',
+        share_location_sent: null,
+        preferences: {},
+        children: [],
+      },
+    } as any);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/admin/dispatch/trip/${RES_ID}`,
+      headers: ADMIN_HEADERS,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.data.destination.cardId).toBe('card-nocoord');
+    expect(body.data.destination.source).toBe('reservation_card');
+    expect(body.data.customerCoords.lat).toBeCloseTo(-7.32, 5);
+    expect(body.data.customerCoords.lng).toBeCloseTo(112.77, 5);
+  });
+
+  it('GET /api/admin/dispatch/trip/:id reservasi completed tetap pakai kartu reservasi', async () => {
+    vi.mocked(prisma.reservation.findUnique).mockResolvedValueOnce({
+      ...reservationRow,
+      status: 'completed',
+      customer_id: 'cust-1',
+      customer_address_id: 'card-done',
+      customer_address: {
+        id: 'card-done',
+        tenant_id: TENANT,
+        address: 'Jl. Selesai',
+        kelurahan: 'Waru',
+        kecamatan: 'Waru',
+        kota: 'Sidoarjo',
+        lat: -7.35,
+        lng: 112.72,
+        distance_km: 18,
+        ongkir: 25000,
+        landmark: null,
+        location_source: 'manual_staff',
+        is_primary: false,
+        created_at: new Date(),
+        last_used_at: new Date(),
+      },
+      customer: {
+        id: 'cust-1',
+        name: 'Bunda Rina',
+        phone: '0812',
+        lat: -7.32,
+        lng: 112.77,
+        kelurahan: 'Rungkut',
+        kecamatan: 'Rungkut',
+        kota: 'Surabaya',
+        ongkir: 10000,
+        distance_km: 5,
+        location_source: 'estimated_area',
+        share_location_sent: null,
+        preferences: {},
+        children: [],
+      },
+    } as any);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/admin/dispatch/trip/${RES_ID}`,
+      headers: ADMIN_HEADERS,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.data.destination.source).toBe('reservation_card');
+    expect(body.data.destination.cardId).toBe('card-done');
   });
 });

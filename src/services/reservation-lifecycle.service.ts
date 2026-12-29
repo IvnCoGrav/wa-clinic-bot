@@ -627,11 +627,25 @@ export class ReservationLifecycleService {
           where: { customer_id: customerId, label_id: { in: removeIds } },
         });
       }
+
+      // Seam opt-in (default OFF). Tanpa flag tenant -> disabled, nol panggilan WAHA.
+      const addIds = add
+        .map((name) => labelIds.get(name))
+        .filter((id): id is string => !!id);
+      const { labelSyncService } = await import('./label-sync.service');
+      const wahaSync = await labelSyncService.syncCustomerLabelsToWhatsApp({
+        tenantId,
+        customerId,
+        addLabelIds: addIds,
+        removeLabelIds: removeIds,
+        origin: 'lifecycle_apply',
+      });
+
       console.log(
-        `[LIFECYCLE LABEL] DB-only lifecycle applied for customer ${customerId}: +[${add.join(', ')}] -[${remove.join(', ')}]`
+        `[LIFECYCLE LABEL] DB lifecycle applied for customer ${customerId}: +[${add.join(', ')}] -[${remove.join(', ')}] wahaSync=${wahaSync.status}`
       );
     } catch (err: any) {
-      console.warn('[LIFECYCLE LABEL] DB-only lifecycle tagging failed:', err?.message || err);
+      console.warn('[LIFECYCLE LABEL] DB lifecycle tagging failed:', err?.message || err);
     }
     // Catatan: label lain (mis. 'legacy') dibiarkan tak tersentuh.
   }

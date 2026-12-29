@@ -15,9 +15,11 @@ import {
 import { fireAndForget } from '../services/errorPolicy';
 import { reportClientError } from '../services/clientErrorReporter';
 import { resolveEffectiveLocationSource } from '../utils/geoUtils';
+import { patchActiveLocationForLocationUpdate } from '../utils/customerActiveLocation';
 import {
   pickOwnedActiveReservations,
   filterOwnedReservations,
+  pickDispatchReservationId,
 } from '../utils/reservationOwnership';
 import { filterPatientLabels } from '../components/livechat/labelUtils';
 
@@ -278,24 +280,43 @@ export function useLiveChatReservations({
       const res: any = await apiRequest(`/api/admin/customers/${customerId}/refresh-location`, { method: 'POST' });
       if (res?.success && res?.data) {
         const d = res.data;
-        setCustomerDetailData((prev: any) => ({
-          ...prev,
-          lat: d.lat,
-          lng: d.lng,
-          distance_km: d.distanceKm,
-          ongkir: d.ongkir,
-          is_out_of_coverage: d.isOutOfCoverage,
-          kelurahan: d.kelurahan ?? prev?.kelurahan,
-          kecamatan: d.kecamatan ?? prev?.kecamatan,
-          kota: d.kota ?? prev?.kota,
-          preferences: {
-            ...(prev?.preferences || {}),
-            location_source: d.source,
-            location_source_label: d.sourceLabel,
-            location_refreshed_at: d.refreshedAt,
-            location_refreshed_by: d.refreshedBy,
-          },
-        }));
+        setCustomerDetailData((prev: any) => {
+          const next: any = {
+            ...prev,
+            lat: d.lat,
+            lng: d.lng,
+            distance_km: d.distanceKm,
+            ongkir: d.ongkir,
+            is_out_of_coverage: d.isOutOfCoverage,
+            kelurahan: d.kelurahan ?? prev?.kelurahan,
+            kecamatan: d.kecamatan ?? prev?.kecamatan,
+            kota: d.kota ?? prev?.kota,
+            preferences: {
+              ...(prev?.preferences || {}),
+              location_source: d.source,
+              location_source_label: d.sourceLabel,
+              location_refreshed_at: d.refreshedAt,
+              location_refreshed_by: d.refreshedBy,
+            },
+          };
+          // T3/M-1: sinkron active_location (root/primary_card; reservation_card hanya jika reservationId cocok).
+          // M-1: normalisasi source mentah (bidan_shareloc/db_coords/geocoding) ke enum active_location.
+          next.active_location = patchActiveLocationForLocationUpdate(
+            prev?.active_location,
+            {
+              lat: d.lat,
+              lng: d.lng,
+              distanceKm: d.distanceKm,
+              ongkir: d.ongkir,
+              kelurahan: d.kelurahan ?? prev?.kelurahan,
+              kecamatan: d.kecamatan ?? prev?.kecamatan,
+              kota: d.kota ?? prev?.kota,
+              locationSource: resolveEffectiveLocationSource(d.source),
+            },
+            undefined,
+          );
+          return next;
+        });
         // sync ke daftar chats tanpa reload
         const updatedChats = chatsRef.current.map((c) =>
           c.customerId === customerId
@@ -569,27 +590,20 @@ export function useLiveChatReservations({
     return activeConfirmedReservation || activePendingReservation || activeHoldReservation || null;
   }, [activeConfirmedReservation, activePendingReservation, activeHoldReservation]);
 
-  // Reservasi aktif terpilih (prioritas: OTW aktif > confirmed > hold > pending).
+  // Reservasi aktif terpilih untuk dispatch/trip.
+  // S3: prioritaskan active_reservation_id kanonis dari backend, fallback heuristik lama.
   const dispatchReservationId = useMemo<string | null>(() => {
-    const fromChat = [
-      (selectedChat as any)?.activeConfirmedReservation,
-      (selectedChat as any)?.activeHoldReservation,
-      (selectedChat as any)?.activePendingReservation,
-    ].find((r: any) => r?.otw_sent_at && !r?.arrived_at);
-    if (fromChat?.id) return fromChat.id;
-    const fromDetail = (customerDetailData?.reservations || []).find(
-      (r: any) => r.otw_sent_at && !r.arrived_at && !['completed', 'cancelled', 'rejected'].includes(String(r.status))
-    );
-    if (fromDetail?.id) return fromDetail.id;
-    if (selectedReservation?.reservationId && selectedReservation?.otwSentAt && !selectedReservation?.arrivedAt) {
-      return selectedReservation.reservationId;
-    }
-    return (
-      activeConfirmedReservation?.id ||
-      activeHoldReservation?.id ||
-      activePendingReservation?.id ||
-      null
-    );
+    return pickDispatchReservationId({
+      activeReservationId: (customerDetailData as any)?.active_reservation_id ?? null,
+      chatOtwCandidates: [
+        (selectedChat as any)?.activeConfirmedReservation,
+        (selectedChat as any)?.activeHoldReservation,
+        (selectedChat as any)?.activePendingReservation,
+      ],
+      detailReservations: customerDetailData?.reservations || [],
+      selectedReservation,
+      fallbackIds: [activeConfirmedReservation?.id, activeHoldReservation?.id, activePendingReservation?.id],
+    });
   }, [selectedChat, customerDetailData, selectedReservation, activeConfirmedReservation, activeHoldReservation, activePendingReservation]);
 
   dispatchReservationIdRef.current = dispatchReservationId;
@@ -653,6 +667,7 @@ export function useLiveChatReservations({
 
   // Provenance akurasi lokasi dari data customer-detail via shared geoUtils (Mikro 3.2, D-1a)
   const dispatchLocationSource =
+    resolveEffectiveLocationSource(dispatchTrip?.destination?.locationSource) ||
     resolveEffectiveLocationSource(customerDetailData) ||
     resolveEffectiveLocationSource(activeConfirmedReservation) ||
     resolveEffectiveLocationSource(activeHoldReservation) ||

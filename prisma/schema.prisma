@@ -1231,7 +1231,6 @@ model WhatsappLidMap {
   @@map("whatsapp_lid_map")
 }
 
-
 /// Daftar penuh chat Favorites WhatsApp (urutan = position), source of truth per tenant.
 /// Diisi dari event WAHA `favorites.update` (favoritesAction App State field 56) / API read-only.
 model WhatsappFavorite {

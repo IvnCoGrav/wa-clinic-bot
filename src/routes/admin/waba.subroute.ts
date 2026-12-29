@@ -82,6 +82,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
           wahaStatus,
           wahaOutboundCutoff,
           syncPinToWhatsApp: !!tenant?.sync_pin_to_whatsapp,
+          syncLabelsToWhatsApp: !!(tenant as any)?.sync_labels_to_whatsapp,
           syncFavoritesToWhatsApp: !!(tenant as any)?.sync_favorites_to_whatsapp,
           waba: {
             configured: !!(tenant?.waba_phone_number_id && tenant?.waba_access_token),
@@ -298,6 +299,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
           waba_access_token?: string;
           waba_webhook_verify_token?: string;
           sync_pin_to_whatsapp?: boolean;
+          sync_labels_to_whatsapp?: boolean;
           sync_favorites_to_whatsapp?: boolean;
         };
       }>,
@@ -313,6 +315,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
         waba_access_token,
         waba_webhook_verify_token,
         sync_pin_to_whatsapp,
+        sync_labels_to_whatsapp,
         sync_favorites_to_whatsapp,
       } = body;
 
@@ -321,6 +324,9 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
       }
       if (sync_pin_to_whatsapp !== undefined && typeof sync_pin_to_whatsapp !== 'boolean') {
         return reply.status(400).send({ error: 'sync_pin_to_whatsapp harus boolean.' });
+      }
+      if (sync_labels_to_whatsapp !== undefined && typeof sync_labels_to_whatsapp !== 'boolean') {
+        return reply.status(400).send({ error: 'sync_labels_to_whatsapp harus boolean.' });
       }
       if (sync_favorites_to_whatsapp !== undefined && typeof sync_favorites_to_whatsapp !== 'boolean') {
         return reply.status(400).send({ error: 'sync_favorites_to_whatsapp harus boolean.' });
@@ -333,6 +339,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
         if (provider) data.whatsapp_provider = provider;
         if (waha_session_id) data.waha_session_id = waha_session_id;
         if (sync_pin_to_whatsapp !== undefined) data.sync_pin_to_whatsapp = sync_pin_to_whatsapp;
+        if (sync_labels_to_whatsapp !== undefined) data.sync_labels_to_whatsapp = sync_labels_to_whatsapp;
         if (sync_favorites_to_whatsapp !== undefined) data.sync_favorites_to_whatsapp = sync_favorites_to_whatsapp;
         if (waba_phone_number_id !== undefined) data.waba_phone_number_id = waba_phone_number_id || null;
         if (waba_business_account_id !== undefined) data.waba_business_account_id = waba_business_account_id || null;
@@ -374,6 +381,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
             waba_phone_number_id: tenant.waba_phone_number_id,
             waba_configured: !!(tenant.waba_phone_number_id && tenant.waba_access_token),
             sync_pin_to_whatsapp: !!tenant.sync_pin_to_whatsapp,
+            sync_labels_to_whatsapp: !!(tenant as any).sync_labels_to_whatsapp,
             sync_favorites_to_whatsapp: !!(tenant as any).sync_favorites_to_whatsapp,
             tenantId,
           },
@@ -386,6 +394,7 @@ export async function wabaAdminRoutes(fastify: FastifyInstance) {
           data: {
             provider: tenant.whatsapp_provider,
             syncPinToWhatsApp: !!tenant.sync_pin_to_whatsapp,
+            syncLabelsToWhatsApp: !!(tenant as any).sync_labels_to_whatsapp,
             syncFavoritesToWhatsApp: !!(tenant as any).sync_favorites_to_whatsapp,
           },
         });

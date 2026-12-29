@@ -13,6 +13,7 @@ import { saveConversationScroll, getConversationScroll } from './useLiveChatScro
 import { extractQuotedMessage, type LiveChatItem, type ChatMessage } from '../types/livechat';
 import { useUiFeedback } from '../components/common/UiFeedback';
 import { isReservationOwnedBy } from '../utils/reservationOwnership';
+import { patchActiveLocationForLocationUpdate } from '../utils/customerActiveLocation';
 
 export interface UseLiveChatSseParams {
   selectedIdRef: React.MutableRefObject<string | null>;
@@ -503,7 +504,7 @@ export function useLiveChatSse({
             }
           }
         } else if (type === 'customer.location_updated') {
-          const { customerId, reservationId, lat, lng, distanceKm, ongkir, landmark, housePhotoUrl } = payload;
+          const { customerId, reservationId, lat, lng, distanceKm, ongkir, landmark, housePhotoUrl, coordsUpdated } = payload;
           if (selectedIdRef.current) {
             setSelectedReservation((prev: any) => {
               if (!prev) return prev;
@@ -538,7 +539,7 @@ export function useLiveChatSse({
             startTransition(() => setChats(updatedChats));
             setCustomerDetailData((prev: any) => {
               if (!prev || prev.id !== customerId) return prev;
-              return {
+              const next: any = {
                 ...prev,
                 distance_km: distanceKm ?? prev.distance_km,
                 ongkir: ongkir ?? prev.ongkir,
@@ -549,6 +550,21 @@ export function useLiveChatSse({
                   ...(landmark ? { landmark } : {}),
                 },
               };
+              // T3: sinkron active_location (root/primary_card, atau reservation_card yang cocok).
+              // Payload SSE membawa reservationId + coordsUpdated (bukti verifikasi lapangan -> manual_staff).
+              next.active_location = patchActiveLocationForLocationUpdate(
+                prev.active_location,
+                {
+                  lat,
+                  lng,
+                  distanceKm,
+                  ongkir,
+                  landmark,
+                  locationSource: coordsUpdated ? 'manual_staff' : null,
+                },
+                reservationId,
+              );
+              return next;
             });
           }
         } else if (type === 'staff.task_completed') {

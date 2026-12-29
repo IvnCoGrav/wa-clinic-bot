@@ -1,0 +1,10 @@
+﻿[Saya fallback-2]
+Perintah verifikasi:
+- npm run typecheck => PASS (exit 0)
+- npm run build => PASS (exit 0)
+- npm --prefix packages/admin-dashboard run build => PASS (exit 0) setelah perbaiki 2 type error (ReservationDetailModal payment method typing, StaffTaskDetailModal proofUrl narrowing)
+- npm run check:ui-reuse => PASS (0 pelanggaran baru)
+- npm run check:reuse => FAIL 1 pelanggaran baru pre-existing WT non-scope: src/services/customer.service.ts naik 3334->3349 (+15), bukan perubahan saya (git diff menunjukkan 283+/100- di WT)
+- npm run check:architecture => PASS (Baru: 0, Dispensasi: 0)
+- Suite test diminta => 11 file, 112 passed, 0 failed (setelah perbaikan test 7 OR expectation + test script baru)
+- npm test penuh => masih berjalan (background)

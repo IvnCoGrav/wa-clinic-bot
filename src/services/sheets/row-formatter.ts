@@ -3,21 +3,37 @@ import { isValidChildName } from '../../utils/name-sanitizer';
 import { escapeSheetCell } from '../../utils/spreadsheet-escape';
 
 /**
- * row-formatter.ts — konversi entitas reservasi → TEPAT 16 elemen array sesuai
- * kolom A–P rekapan operasional klinik. Modul MURNI (tanpa I/O) agar deterministik
+ * row-formatter.ts — konversi entitas reservasi → TEPAT 17 elemen array sesuai
+ * kolom A–Q rekapan operasional klinik. Modul MURNI (tanpa I/O) agar deterministik
  * dan dapat diuji offline. Semua keputusan berbasis STATE/KONTRAK DATA, bukan
  * pencocokan kalimat.
  *
  * Pemetaan kolom:
  *   A Tanggal | B Hari | C Customer | D Lokasi | E Bayi/Layanan | F Tipe Customer
  *   G Layanan Detail | H Ongkir | I Total | J Diskon | K Harga akhir | L Metode Bayar
- *   M Bidan | N Tip | O Follow up | P Catatan
+ *   M Bukti Bayar | N Bidan | O Tip | P Follow up | Q Catatan
  */
 
-/** Placeholder seragam agar kolom tidak pernah bergeser (16 sel selalu terisi). */
+/** Placeholder seragam agar kolom tidak pernah bergeser (17 sel selalu terisi). */
 export const EMPTY_CELL = '-';
 
-export const SHEET_COLUMN_COUNT = 16;
+export type SheetColumnKey =
+  | 'tanggal' | 'hari' | 'customer' | 'lokasi' | 'bayi_layanan' | 'tipe_customer'
+  | 'layanan_detail' | 'ongkir' | 'total' | 'diskon' | 'harga_akhir' | 'metode_bayar'
+  | 'bukti_bayar' | 'bidan' | 'tip' | 'follow_up' | 'catatan';
+
+const SHEET_COLUMNS: readonly SheetColumnKey[] = [
+  'tanggal', 'hari', 'customer', 'lokasi', 'bayi_layanan', 'tipe_customer',
+  'layanan_detail', 'ongkir', 'total', 'diskon', 'harga_akhir', 'metode_bayar',
+  'bukti_bayar', 'bidan', 'tip', 'follow_up', 'catatan',
+];
+export const SHEET_COLUMN_COUNT = SHEET_COLUMNS.length; // 17
+
+const PROTECTED_COLUMN_KEYS: readonly SheetColumnKey[] = ['harga_akhir', 'tip', 'follow_up', 'catatan'];
+/** Indeks 0-based: K(10), O(14), P(15), Q(16). */
+export const SHEET_PROTECTED_COLUMN_INDEXES: ReadonlySet<number> = new Set(
+  PROTECTED_COLUMN_KEYS.map((key) => SHEET_COLUMNS.indexOf(key))
+);
 
 export interface SheetRowReservation {
   id?: string | null;
@@ -221,6 +237,14 @@ export function resolvePaymentMethodCell(
   return toCell(label);
 }
 
+export function resolveReceiptAmountCell(reservation: SheetRowReservation): number | '' {
+  const hasProof = Boolean(reservation.proof_url && reservation.proof_url.trim());
+  if (!hasProof) return '';
+  const amount = reservation.receipt_amount;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return '';
+  return Math.round(amount);
+}
+
 function resolveDiscount(reservation: SheetRowReservation): number | string {
   const d = reservation.discount_amount;
   if (typeof d === 'number' && Number.isFinite(d) && d > 0) {
@@ -256,7 +280,7 @@ export function resolveTotalCellNote(
 }
 
 /**
- * Bangun baris 16 kolom. WAJIB mengembalikan array panjang tepat 16.
+ * Bangun baris 17 kolom. WAJIB mengembalikan array panjang tepat 17.
  * @throws INVALID_BOOKING_DATE bila `booking_date` kosong/rusak.
  */
 export function formatReservationToRow(input: SheetRowInput): (string | number)[] {
@@ -289,11 +313,12 @@ export function formatReservationToRow(input: SheetRowInput): (string | number)[
     total,                                                      // I Total
     discount,                                                   // J Diskon (nominal bila >0, else '')
     '',                                                         // K Harga akhir (selalu kosong, dihitung rumus spreadsheet klinik)
-    resolvePaymentMethodCell(reservation, input.publicBaseUrl), // L Metode Bayar (Hyperlink bukti bayar jika ada)
-    sanitizeStaffName(assignedStaffName),                       // M Bidan (nama saja tanpa kata "Bidan")
-    '',                                                         // N Tip (kosong / tulisan manual admin di sheet)
-    '',                                                         // O Follow up (selalu kosong, tulisan manual admin di sheet)
-    '',                                                         // P Catatan (tidak perlu diisi / tulisan manual admin)
+    resolvePaymentMethodCell(reservation, input.publicBaseUrl), // L Metode Bayar
+    resolveReceiptAmountCell(reservation),                      // M Bukti Bayar (nominal bukti bayar; '' bila tidak ada)
+    sanitizeStaffName(assignedStaffName),                       // N Bidan
+    '',                                                         // O Tip
+    '',                                                         // P Follow up
+    '',                                                         // Q Catatan
   ];
 
   if (row.length !== SHEET_COLUMN_COUNT) {

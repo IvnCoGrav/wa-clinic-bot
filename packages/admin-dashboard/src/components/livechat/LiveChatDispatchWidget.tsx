@@ -29,6 +29,21 @@ export interface DispatchTripData {
     originSource?: 'gps' | 'prev_patient' | 'clinic' | 'staff_base' | 'unknown' | null;
   } | null;
   customerCoords?: { lat: number | null; lng: number | null };
+  destination?: {
+    cardId: string | null;
+    isBoundCard: boolean;
+    source: 'reservation_card' | 'primary_card' | 'root';
+    reservationId: string | null;
+    label: string | null;
+    address: string;
+    kelurahan: string | null;
+    kecamatan: string | null;
+    kota: string | null;
+    lat: number | null;
+    lng: number | null;
+    addressSource: 'card' | 'profile' | 'profile_newer_pin' | null;
+    locationSource: 'gps_pin' | 'estimated_area' | 'manual_staff' | null;
+  } | null;
   remainingKm?: number | null;
   etaMinutes?: number | null;
   isStalledOutsideTarget?: boolean;
@@ -121,6 +136,16 @@ export const LiveChatDispatchWidget: React.FC<LiveChatDispatchWidgetProps> = ({
   const isFresh = trip != null && trip.lastUpdateSec < 60;
   const delay = data?.delayStatus || null;
   const isDelayed = !!delay?.isDelayed;
+  const destination = data?.destination || null;
+  const destinationFallback = [destination?.kelurahan, destination?.kecamatan, destination?.kota]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(', ');
+  const destinationAddress = (destination?.address || '').trim() || destinationFallback;
+  // UX-1: label kartu ikut ditampilkan agar admin tidak bingung "Tujuan" vs "Posisi Bidan".
+  const destinationLabel = destination?.label?.trim()
+    ? `${destination.label.trim()} — ${destinationAddress || '-'}`
+    : destinationAddress;
+  const destinationIsMainAddress = destination?.source === 'primary_card' || destination?.source === 'root';
 
   const copyReadyText = async () => {
     const text = (data?.readyText || '').trim();
@@ -282,6 +307,13 @@ export const LiveChatDispatchWidget: React.FC<LiveChatDispatchWidgetProps> = ({
             Jadwal hari ini sudah tercatat &mdash; pemantauan akan aktif otomatis begitu Bidan menekan tombol
             <span className="font-semibold text-ink"> Navigasi</span>.
           </p>
+          {destinationLabel && (
+            <p className="text-[11px] text-ink-2" title={destinationLabel}>
+              <span className="font-semibold text-ink">Tujuan:</span> {destinationLabel}
+              {destinationIsMainAddress ? <span className="text-ink-3"> (alamat utama)</span> : null}
+              {destination?.addressSource === 'profile_newer_pin' ? <span className="text-ink-3"> (pin profil lebih baru)</span> : null}
+            </p>
+          )}
           {data?.customerCoords && data.customerCoords.lat != null && data.customerCoords.lng != null && (
             <div className="flex items-center gap-1.5 text-[11px] text-ink-2">
               <Map size={12} /> Lokasi pasien tersimpan, siap dipetakan.
@@ -299,7 +331,16 @@ export const LiveChatDispatchWidget: React.FC<LiveChatDispatchWidgetProps> = ({
         </div>
       ) : trip ? (
         <div className="space-y-1.5">
-          <p className="text-sm font-semibold text-ink">{trip.areaName}</p>
+          {destinationLabel && (
+            <p className="text-xs text-ink" title={destinationLabel}>
+              <span className="font-semibold text-ink">Tujuan:</span> {destinationLabel}
+              {destinationIsMainAddress ? <span className="text-ink-3"> (alamat utama)</span> : null}
+              {destination?.addressSource === 'profile_newer_pin' ? <span className="text-ink-3"> (pin profil lebih baru)</span> : null}
+            </p>
+          )}
+          <p className="text-[11px] text-ink-2">
+            <span className="font-semibold text-ink-2">Posisi Bidan (GPS):</span> {trip.areaName}
+          </p>
           <p className="text-[10px] text-ink-2">Update {formatStale(trip.lastUpdateSec)}</p>
           {trip.originSource && trip.originSource !== 'gps' && (
             <p className="text-[10px] text-warning bg-warning-soft border border-warning-line rounded-md px-1.5 py-0.5 inline-block">

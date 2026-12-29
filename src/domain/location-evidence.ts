@@ -70,7 +70,7 @@ function extractGeoUriEvidence(text: string): LocationEvidenceItem[] {
         source: 'geo_coords',
       });
     } catch {
-      // Bukan URI valid → bukan bukti lokasi.
+      // safe-catch-ok: Bukan URI valid → bukan bukti lokasi.
     }
   }
   return out;

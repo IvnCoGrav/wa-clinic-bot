@@ -8,6 +8,7 @@ import { AI_ELIGIBILITY_ESCALATION_REASON } from '../../services/ai-eligibility.
 import { responseCacheService } from '../../services/response-cache.service';
 import { tenantOf } from './route-helpers';
 import { resolveLocationSource } from '../../domain/location-source';
+import { resolveCustomerAddressView, selectActiveTreatmentReservation } from '../../domain/customer-address';
 import { resolveReservationPaymentEvaluation } from '../../services/reservation-core.service';
 import { normalizePhoneID } from '../../utils/phone-normalizer';
 import { staffOwnershipService } from '../../services/staff-ownership.service';
@@ -16,6 +17,7 @@ import { customersAddressRoutes } from './customers-address.subroute';
 import { logRouteError } from '../shared/route-error-logger';
 import { customersLocationRoutes } from './customers-location.subroute';
 import { logBestEffortError } from '../../utils/safe-catch';
+import { labelSyncService } from '../../services/label-sync.service';
 
 export async function customerAdminRoutes(fastify: FastifyInstance) {
   // Register submodules (API-01: Modular route split)
@@ -231,6 +233,19 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
 
         const customerAddress = (customer as any).address || (customer as any).preferences?.address || (customer as any).preferences?.full_address || null;
         const savedAddresses = await customerService.getSavedAddresses(customer.id, tenantId).catch(() => []);
+        const primaryAddress = savedAddresses.find((a: any) => a?.isPrimary) || savedAddresses[0] || null;
+        const reservationsForAddress = Array.isArray((customer as any).reservations) ? (customer as any).reservations : [];
+        const activeReservation = selectActiveTreatmentReservation(reservationsForAddress);
+        const cardsById = new Map(savedAddresses.map((a: any) => [String(a?.id ?? ''), a]));
+        const reservationCard = activeReservation?.customer_address_id
+          ? cardsById.get(String(activeReservation.customer_address_id)) || null
+          : null;
+        const activeLocation = resolveCustomerAddressView({
+          customer,
+          activeReservation,
+          reservationCard,
+          primaryCard: primaryAddress,
+        });
         const ownershipMap = await staffOwnershipService.getByCustomerIds(tenantId, [customer.id]);
 
         return reply.status(200).send({
@@ -240,6 +255,9 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
             effective_location_source: resolveLocationSource(customer),
             address: customerAddress,
             saved_addresses: savedAddresses,
+            primary_address: primaryAddress,
+            active_reservation_id: activeReservation?.id ?? null,
+            active_location: activeLocation,
             children: enrichedChildren,
             reservations: customer.reservations || [],
             labels: customerLabels,
@@ -558,16 +576,26 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
           tenantId
         );
 
-        // 2. Mandat Anti-Label WAHA: label toggle hanya via DB internal (customer.labels)
-        // Zero WAHA label mutation — is_admin_labeled / is_hold_labeled sudah di-sync oleh reconciliation service
-
+        // 2. Label internal DB adalah sumber kebenaran. Sinkronisasi WAHA hanya lewat seam opt-in
+        // (default OFF, flag tenant). Tidak ada panggilan WAHA langsung dari route ini.
+        // Resolve nama label -> ID dilakukan di dalam seam; konsep toggle 'admin' dipetakan ke kandidat nama internal kanonis.
+        const adminCandidates = ['Admin (CS)', 'Admin CS', 'Admin'];
+        const syncNames = normalizedLabel === 'admin' ? adminCandidates : ['Hold'];
+        const wahaSync = await labelSyncService.syncCustomerLabelsToWhatsApp({
+          tenantId,
+          customerId: customer.id,
+          phone: customer.phone,
+          addLabelNames: enabled ? syncNames : [],
+          removeLabelNames: enabled ? [] : syncNames,
+          origin: 'admin_customer_label_toggle',
+        });
 
         await auditService.logAdminAction({
           apiKey: (request as any).adminKeyUsed,
           adminIdentity: (request as any).adminIdentity,
           action: enabled ? 'ADD_LABEL' : 'REMOVE_LABEL',
           targetId: id,
-          payload: { label, enabled, dbOnly: true },
+          payload: { label, enabled, wahaSync: wahaSync.status },
           ipAddress: request.ip,
           tenantId,
         });
@@ -575,7 +603,7 @@ export async function customerAdminRoutes(fastify: FastifyInstance) {
         return reply.status(200).send({
           success: true,
           message: `Label "${label}" ${enabled ? 'dipasang' : 'dilepas'} untuk ${customer.name || customer.phone}.`,
-          data: { id, phone: customer.phone, label, enabled, dbOnly: true },
+          data: { id, phone: customer.phone, label, enabled, wahaSync: wahaSync.status },
         });
       } catch (err: any) {
         logRouteError(request, err, 'admin.customers');

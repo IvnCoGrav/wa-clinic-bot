@@ -9,8 +9,10 @@ import {
   resolveCustomerType,
   resolvePaymentMethodCell,
   resolveTotalCellNote,
+  resolveReceiptAmountCell,
   EMPTY_CELL,
   SHEET_COLUMN_COUNT,
+  SHEET_PROTECTED_COLUMN_INDEXES,
 } from '../../src/services/sheets/row-formatter';
 
 describe('month-resolver — pemetaan tanggal WIB ke tab bulan', () => {
@@ -74,7 +76,7 @@ describe('month-resolver — pemetaan tanggal WIB ke tab bulan', () => {
   });
 });
 
-describe('row-formatter — 16 kolom A–P', () => {
+describe('row-formatter — 17 kolom A–Q', () => {
   const base = {
     reservation: {
       booking_date: new Date('2026-10-01T03:00:00Z'),
@@ -99,12 +101,13 @@ describe('row-formatter — 16 kolom A–P', () => {
     assignedStaffName: 'Bidan Siti',
   };
 
-  it('menghasilkan tepat 16 sel', () => {
+  it('menghasilkan tepat 17 sel', () => {
     const row = formatReservationToRow(base);
     expect(row).toHaveLength(SHEET_COLUMN_COUNT);
+    expect(row).toHaveLength(17);
   });
 
-  it('memetakan kolom A–P sesuai spesifikasi', () => {
+  it('memetakan kolom A–Q sesuai spesifikasi', () => {
     const row = formatReservationToRow(base);
     expect(row[0]).toBe('2026-10-01');       // A Tanggal
     expect(row[1]).toBe('Kamis');            // B Hari
@@ -118,10 +121,11 @@ describe('row-formatter — 16 kolom A–P', () => {
     expect(row[9]).toBe('');                 // J Diskon (kosong bila 0)
     expect(row[10]).toBe('');                // K Harga akhir (selalu kosong, rumus sheet)
     expect(row[11]).toBe('Transfer');        // L Metode Bayar
-    expect(row[12]).toBe('Siti');            // M Bidan (tanpa kata "Bidan")
-    expect(row[13]).toBe('');                // N Tip (kosong / tulisan manual di sheet)
-    expect(row[14]).toBe('');                // O Follow up (selalu kosong, tulisan manual di sheet)
-    expect(row[15]).toBe('');                // P Catatan (kosong)
+    expect(row[12]).toBe('');                // M Bukti Bayar (tanpa proof)
+    expect(row[13]).toBe('Siti');            // N Bidan (tanpa kata "Bidan")
+    expect(row[14]).toBe('');                // O Tip (kosong / tulisan manual di sheet)
+    expect(row[15]).toBe('');                // P Follow up (selalu kosong, tulisan manual di sheet)
+    expect(row[16]).toBe('');                // Q Catatan (kosong)
   });
 
   it('New customer dari traffic ads → kolom F "New Ads"', () => {
@@ -159,7 +163,7 @@ describe('row-formatter — 16 kolom A–P', () => {
     expect(row[10]).toBe('');
   });
 
-  it('EDGE data kosong: nama anak/alamat/metode/bidan kosong → "-", susunan tetap 16', () => {
+  it('EDGE data kosong: nama anak/alamat/metode/bidan kosong → "-", susunan tetap 17', () => {
     const row = formatReservationToRow({
       reservation: {
         booking_date: new Date('2026-11-15T03:00:00Z'),
@@ -174,20 +178,21 @@ describe('row-formatter — 16 kolom A–P', () => {
       child: null,
       assignedStaffName: null,
     });
-    expect(row).toHaveLength(16);
+    expect(row).toHaveLength(17);
     expect(row[2]).toBe(EMPTY_CELL);   // Customer
     expect(row[3]).toBe(EMPTY_CELL);   // Lokasi
     expect(row[4]).toBe(EMPTY_CELL);   // Bayi
     expect(row[6]).toBe(EMPTY_CELL);   // Layanan
     expect(row[11]).toBe(EMPTY_CELL);  // Metode bayar
-    expect(row[12]).toBe(EMPTY_CELL);  // Bidan
-    expect(row[13]).toBe('');          // Tip (kosong)
-    expect(row[15]).toBe('');          // Catatan (kosong)
+    expect(row[12]).toBe('');          // Bukti bayar (tanpa proof)
+    expect(row[13]).toBe(EMPTY_CELL);  // Bidan
+    expect(row[14]).toBe('');          // Tip (kosong)
+    expect(row[15]).toBe('');          // Follow up (kosong)
+    expect(row[16]).toBe('');          // Catatan (kosong)
     expect(row[7]).toBe(0);
     expect(row[8]).toBe(0);
     expect(row[9]).toBe('');
     expect(row[10]).toBe('');
-    expect(row[14]).toBe('');
   });
 
   it('membersihkan tag internal dari Layanan Detail', () => {
@@ -202,18 +207,20 @@ describe('row-formatter — 16 kolom A–P', () => {
     expect(String(row[6])).not.toContain('[SAME_DAY_REQUEST]');
   });
 
-  it('kolom O selalu kosong ("") terlepas dari status (diisi manual admin di sheet)', () => {
+  it('kolom P (Follow up) dan Q (Catatan) selalu kosong ("") terlepas dari status (diisi manual admin di sheet)', () => {
     const rowCompleted = formatReservationToRow({
       ...base,
       reservation: { ...base.reservation, status: 'completed' },
     });
-    expect(rowCompleted[14]).toBe('');
+    expect(rowCompleted[15]).toBe('');
+    expect(rowCompleted[16]).toBe('');
 
     const rowConfirmed = formatReservationToRow({
       ...base,
       reservation: { ...base.reservation, status: 'confirmed' },
     });
-    expect(rowConfirmed[14]).toBe('');
+    expect(rowConfirmed[15]).toBe('');
+    expect(rowConfirmed[16]).toBe('');
   });
 
   it('diskon invalid (negatif, 0, NaN, null) menghasilkan string kosong ""', () => {
@@ -456,6 +463,82 @@ describe('row-formatter — otoritas ordinal atas flag DB terkontaminasi', () =>
       );
 
       expect(val).toBe('=HYPERLINK("https://custom.kalababyspa.online/proof/res-custom-base"; "QRIS")');
+    });
+  });
+
+  describe('Kolom M: nominal bukti bayar (state-driven, bukan hafalan teks)', () => {
+    it('proof ada + receipt_amount 250000 → 250000', () => {
+      const row = formatReservationToRow({
+        ...base,
+        reservation: {
+          ...base.reservation,
+          id: 'res-proof-amount',
+          proof_url: '/media/outbound/default-tenant/bukti.jpg',
+          receipt_amount: 250000,
+        },
+      });
+      expect(row[12]).toBe(250000);
+    });
+
+    it('proof null walau receipt ada → "" (tanpa bukti, nominal tidak ditampilkan)', () => {
+      expect(resolveReceiptAmountCell({
+        booking_date: new Date(),
+        proof_url: null,
+        receipt_amount: 250000,
+      } as any)).toBe('');
+    });
+
+    it('proof ada + receipt null/0/-50000/NaN/undefined → ""', () => {
+      const cases = [null, 0, -50000, NaN, undefined];
+      for (const receipt_amount of cases) {
+        expect(resolveReceiptAmountCell({
+          booking_date: new Date(),
+          proof_url: '/media/outbound/default-tenant/bukti.jpg',
+          receipt_amount,
+        } as any)).toBe('');
+      }
+    });
+
+    it('proof ada + payment_method "Transfer BCA" + receipt null → M "" & L tetap HYPERLINK', () => {
+      const row = formatReservationToRow({
+        ...base,
+        reservation: {
+          ...base.reservation,
+          id: 'res-proof-no-amount',
+          payment_method: 'Transfer BCA',
+          proof_url: '/media/outbound/default-tenant/bukti.jpg',
+          receipt_amount: null,
+        },
+      });
+      expect(row[11]).toBe('=HYPERLINK("https://app.kalababyspa.online/proof/res-proof-no-amount"; "Transfer BCA")');
+      expect(row[12]).toBe('');
+    });
+
+    it('desimal 250000.6 → dibulatkan 250001', () => {
+      expect(resolveReceiptAmountCell({
+        booking_date: new Date(),
+        proof_url: '/media/outbound/default-tenant/bukti.jpg',
+        receipt_amount: 250000.6,
+      } as any)).toBe(250001);
+    });
+
+    it('proof whitespace saja → ""', () => {
+      expect(resolveReceiptAmountCell({
+        booking_date: new Date(),
+        proof_url: '   ',
+        receipt_amount: 250000,
+      } as any)).toBe('');
+    });
+
+    it('kontrak: SHEET_COLUMN_COUNT===17, protected [10,14,15,16], M(12)/N(13) tidak protected', () => {
+      expect(SHEET_COLUMN_COUNT).toBe(17);
+      expect([...SHEET_PROTECTED_COLUMN_INDEXES].sort((a, b) => a - b)).toEqual([10, 14, 15, 16]);
+      expect(SHEET_PROTECTED_COLUMN_INDEXES.has(12)).toBe(false); // M Bukti Bayar
+      expect(SHEET_PROTECTED_COLUMN_INDEXES.has(13)).toBe(false); // N Bidan
+      expect(SHEET_PROTECTED_COLUMN_INDEXES.has(10)).toBe(true);  // K Harga akhir
+      expect(SHEET_PROTECTED_COLUMN_INDEXES.has(14)).toBe(true);  // O Tip
+      expect(SHEET_PROTECTED_COLUMN_INDEXES.has(15)).toBe(true);  // P Follow up
+      expect(SHEET_PROTECTED_COLUMN_INDEXES.has(16)).toBe(true);  // Q Catatan
     });
   });
 

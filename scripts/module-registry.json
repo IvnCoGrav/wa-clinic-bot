@@ -1,1478 +1,1529 @@
 {
-  "$schema": "./reuse/module-registry.schema.json",
-  "version": 1,
-  "description": "Registry modul kanonis sistem untuk reuse dan pencegahan duplikasi pengetahuan.",
-  "capabilities": [
-    {
-      "id": "capi.pure_helpers",
-      "title": "Helper murni Meta Conversions API",
-      "description": "Transformasi deterministik nilai CAPI, format _fbc, hash SHA-256, decrypt token, kanonikalisasi landing URL, ekstraksi nominal template, dan event_id Purchase — tanpa I/O.",
-      "canonical": "src/services/capi.helpers.ts",
-      "exports": [
-        "maskName",
-        "parseCapiValue",
-        "formatMetaFbc",
-        "sha256Hash",
-        "decryptCapiToken",
-        "resolveCanonicalLandingUrl",
-        "extractValueByFormat",
-        "normalizeCapiMatchingGeo",
-        "buildDeterministicPurchaseEventId",
-        "buildLegacyPurchaseEventId"
-      ],
-      "forbiddenDeclarations": [
-        "maskName",
-        "parseCapiValue",
-        "formatMetaFbc",
-        "sha256Hash",
-        "decryptCapiToken",
-        "resolveCanonicalLandingUrl",
-        "extractValueByFormat",
-        "normalizeCapiMatchingGeo",
-        "buildDeterministicPurchaseEventId",
-        "buildLegacyPurchaseEventId"
-      ],
-      "allowedFiles": [
-        "src/services/capi.helpers.ts"
-      ],
-      "test": "tests/unit/capi-value-guard.test.ts"
-    },
-    {
-      "id": "date.parse_indonesian",
-      "title": "Parser tanggal bahasa Indonesia",
-      "description": "Parsing ekspresi tanggal bahasa alami Indonesia (hari, nama bulan teks/angka, relatif) menjadi objek Date standar.",
-      "canonical": "src/utils/indonesian-date-parser.ts",
-      "exports": [
-        "parseIndonesianDate",
-        "parseHistoricalIndonesianDate",
-        "applyBookingTimeToDate"
-      ],
-      "forbiddenDeclarations": [
-        "parseIndonesianDate"
-      ],
-      "allowedFiles": [
-        "src/utils/indonesian-date-parser.ts"
-      ],
-      "test": "tests/unit/v3/indonesian-date-parser.test.ts"
-    },
-    {
-      "id": "child.display_selection",
-      "title": "Pemilihan anak kanonis untuk tampilan (reservasi vs profil customer)",
-      "description": "Seam domain murni pemilihan anak: anak yang terdaftar pada reservasi menjadi sumber kebenaran, anak profil customer hanya fallback untuk reservasi lama tanpa tautan; dedupe ternormalisasi + current_age via computeCurrentAge. Dipakai kartu tugas staf, Sheets sync, dan dispatch trip tanpa siklus import service.",
-      "canonical": "src/domain/child-display.ts",
-      "exports": [
-        "selectTaskChildren",
-        "StaffTaskChild",
-        "SelectableChild"
-      ],
-      "forbiddenDeclarations": [
-        "selectTaskChildren"
-      ],
-      "allowedFiles": [
-        "src/domain/child-display.ts"
-      ],
-      "test": "tests/unit/reservation-child-fallback.test.ts"
-    },
-    {
-      "id": "json.extract",
-      "title": "Ekstraksi JSON dari output AI",
-      "description": "Mengekstrak blok JSON seimbang dari respons teks LLM yang mengandung markdown atau teks pelengkap.",
-      "canonical": "src/utils/json-extract.ts",
-      "exports": [
-        "extractBalancedJson",
-        "extractJsonContent",
-        "repairTruncatedJson"
-      ],
-      "forbiddenDeclarations": [
-        "extractBalancedJson"
-      ],
-      "allowedFiles": [
-        "src/utils/json-extract.ts"
-      ],
-      "test": "tests/unit/json-extract.test.ts"
-    },
-    {
-      "id": "livechat.serialize",
-      "title": "Proyeksi DTO LiveChat",
-      "description": "Memetakan baris percakapan/kustomer/reservasi menjadi DTO LiveChat (badge reservasi, sumber lokasi, awaiting-reply) tanpa akses DB.",
-      "canonical": "src/services/live-chat.serializer.ts",
-      "exports": [
-        "serializeLiveChatConversation",
-        "buildLiveChatLocationFields",
-        "buildLiveChatLocationOverrides"
-      ],
-      "forbiddenDeclarations": [
-        "serializeLiveChatConversation",
-        "buildLiveChatLocationFields",
-        "buildLiveChatLocationOverrides"
-      ],
-      "allowedFiles": [
-        "src/services/live-chat.serializer.ts"
-      ],
-      "test": "tests/unit/livechat-payload-completeness.test.ts"
-    },
-    {
-      "id": "livechat.thread_pagination",
-      "title": "Paginasi dua arah thread pesan Live Chat",
-      "description": "Jendela fokus di sekitar pesan hasil pencarian dan paginasi dua arah (before/after) dengan penanda hasNewer/newestCursor, tenant-scoped dan tahan DB offline.",
-      "canonical": "src/services/message-thread.service.ts",
-      "exports": [
-        "messageThreadService"
-      ],
-      "forbiddenDeclarations": [],
-      "allowedFiles": [
-        "src/services/message-thread.service.ts"
-      ],
-      "test": "tests/unit/live-chat-paged-messages.test.ts"
-    },
-    {
-      "id": "log.date_key",
-      "title": "Kunci tanggal nama file log harian",
-      "description": "Menghasilkan tanggal YYYY-MM-DD dari komponen lokal server untuk penamaan file log harian (llm-*.jsonl, app-*.log).",
-      "canonical": "src/utils/log-date.ts",
-      "exports": [
-        "getLogDateString"
-      ],
-      "forbiddenDeclarations": [
-        "getLogDateString"
-      ],
-      "allowedFiles": [
-        "src/utils/log-date.ts"
-      ],
-      "test": "tests/unit/log-date.test.ts"
-    },
-    {
-      "id": "location.clinic_question",
-      "title": "Klasifikasi pertanyaan lokasi klinik",
-      "description": "Mendeteksi apakah pesan customer menanyakan lokasi atau alamat klinik fisik.",
-      "canonical": "src/utils/location-classifier.ts",
-      "exports": [
-        "isClinicLocationQuestion"
-      ],
-      "forbiddenDeclarations": [
-        "isClinicLocationQuestion"
-      ],
-      "allowedFiles": [
-        "src/utils/location-classifier.ts"
-      ],
-      "test": "tests/unit/location-classifier.test.ts"
-    },
-    {
-      "id": "phone.normalize",
-      "title": "Normalisasi nomor telepon Indonesia",
-      "description": "Normalisasi nomor HP format Indonesia (08x, +628x, 628x) ke format 628x standar atau E164.",
-      "canonical": "src/utils/phone-normalizer.ts",
-      "exports": [
-        "normalizePhoneID",
-        "normalizePhoneToE164"
-      ],
-      "forbiddenDeclarations": [
-        "normalizePhone",
-        "normalizePhoneID",
-        "normalizePhoneToE164"
-      ],
-      "allowedFiles": [
-        "src/utils/phone-normalizer.ts"
-      ],
-      "test": "tests/unit/security-and-parsing-helpers.test.ts"
-    },
-    {
-      "id": "pii.mask_phone",
-      "title": "Masking nomor telepon (PII)",
-      "description": "Menyensor nomor HP untuk log internal, audit trail, dan tampilan staf.",
-      "canonical": "src/utils/pii-masker.ts",
-      "exports": [
-        "maskPhoneNumber",
-        "maskPhoneInText",
-        "maskPhoneWithTenantSuffix"
-      ],
-      "forbiddenDeclarations": [
-        "maskPhone",
-        "maskPhoneNumber",
-        "maskPhoneInText",
-        "maskPhoneWithTenantSuffix"
-      ],
-      "allowedFiles": [
-        "src/utils/pii-masker.ts"
-      ],
-      "test": "tests/unit/staff-chat-pii-masker.test.ts"
-    },
-    {
-      "id": "queue.job_age_gate",
-      "title": "Gerbang umur job antrean (anti-replay)",
-      "description": "Menentukan apakah job antrean pesan sudah kedaluwarsa dan harus dibuang tanpa diproses (insiden replay job test 2026-12-14, #386). Ambang default 6 jam via env QUEUE_JOB_MAX_AGE_MS; timestamp tidak valid/masa depan fail-safe ke memproses.",
-      "canonical": "src/utils/queue-job-age.ts",
-      "exports": [
-        "resolveQueueJobMaxAgeMs",
-        "isQueueJobStale"
-      ],
-      "forbiddenDeclarations": [
-        "resolveQueueJobMaxAgeMs",
-        "isQueueJobStale"
-      ],
-      "allowedFiles": [
-        "src/utils/queue-job-age.ts"
-      ],
-      "test": "tests/unit/queue-job-age-gate.test.ts"
-    },
-    {
-      "id": "regex.escape",
-      "title": "Escape string untuk ekspresi reguler",
-      "description": "Meng-escape karakter khusus regex (.*+?^${}()|[\\]) agar aman digunakan di RegExp dinamis.",
-      "canonical": "src/utils/regex-escape.ts",
-      "exports": [
-        "escapeRegex"
-      ],
-      "forbiddenDeclarations": [
-        "escapeRegex",
-        "escapeRegExp"
-      ],
-      "allowedFiles": [
-        "src/utils/regex-escape.ts"
-      ],
-      "test": "tests/unit/regex-escape.test.ts"
-    },
-    {
-      "id": "reservation.payment_evaluation",
-      "title": "Evaluasi status pembayaran reservasi",
-      "description": "Menentukan status evaluasi pembayaran dan snapshot ongkir reservasi secara kanonis (murni, tanpa I/O).",
-      "canonical": "src/domain/payment-expected.ts",
-      "exports": [
-        "resolveReservationPaymentEvaluation",
-        "resolveDeliveryFeeSnapshot"
-      ],
-      "forbiddenDeclarations": [
-        "resolveReservationPaymentEvaluation",
-        "resolveDeliveryFeeSnapshot"
-      ],
-      "allowedFiles": [
-        "src/domain/payment-expected.ts"
-      ],
-      "test": null
-    },
-    {
-      "id": "reservation.payment_response",
-      "title": "Response wrapper evaluasi pembayaran reservasi",
-      "description": "Menyematkan hasil kalkulasi paymentEvaluation ke dalam payload respons reservasi admin.",
-      "canonical": "src/routes/admin/shared/reservation-response.ts",
-      "exports": [
-        "withPaymentEvaluation"
-      ],
-      "forbiddenDeclarations": [
-        "withPaymentEvaluation"
-      ],
-      "allowedFiles": [
-        "src/routes/admin/shared/reservation-response.ts"
-      ],
-      "test": "tests/unit/reservation-payment-response.test.ts"
-    },
-    {
-      "id": "tenant.resolve",
-      "title": "Resolusi ID tenant admin",
-      "description": "Mendapatkan tenant_id dari request Fastify admin secara aman dengan fallback DEFAULT_TENANT_ID.",
-      "canonical": "src/routes/admin/settings-helpers.ts",
-      "exports": [
-        "resolveTenantId",
-        "requireTenantId"
-      ],
-      "forbiddenDeclarations": [
-        "resolveTenant",
-        "resolveTenantId"
-      ],
-      "allowedFiles": [
-        "src/routes/admin/settings-helpers.ts"
-      ],
-      "test": null
-    },
-    {
-      "id": "tenant.scope",
-      "title": "Isolasi tenant pembacaan baris",
-      "description": "Gerbang kanonis yang hanya mengembalikan baris milik tenant pemanggil (atau baris tanpa tenant_id/data lama), dan menolak baris milik tenant lain.",
-      "canonical": "src/utils/tenant-scope.ts",
-      "exports": [
-        "tenantScopedRow"
-      ],
-      "forbiddenDeclarations": [
-        "tenantScopedRow"
-      ],
-      "allowedFiles": [
-        "src/utils/tenant-scope.ts"
-      ],
-      "test": "tests/unit/tenant-scope.test.ts"
-    },
-    {
-      "id": "text.strip_edges",
-      "title": "Pembersihan tepi token kata utuh",
-      "description": "Membuang karakter non-alfanumerik (a-z, 0-9) di awal dan akhir token hasil split spasi sebelum dicocokkan dengan himpunan kata.",
-      "canonical": "src/utils/text-edge.ts",
-      "exports": [
-        "stripNonAlnumEdges"
-      ],
-      "forbiddenDeclarations": [
-        "stripNonAlnumEdges"
-      ],
-      "allowedFiles": [
-        "src/utils/text-edge.ts"
-      ],
-      "test": "tests/unit/text-edge.test.ts"
-    },
-    {
-      "id": "time.wib",
-      "title": "Waktu Indonesia Barat (WIB)",
-      "description": "Operasi waktu dan tanggal berbasis WIB (UTC+7), offset milidetik, konversi UTC, dan batasan hari WIB.",
-      "canonical": "src/utils/wib-time.ts",
-      "exports": [
-        "WIB_OFFSET_MS",
-        "getWibNow",
-        "wibDayBoundsUtc",
-        "formatWibTime",
-        "wibDayRangeToUtc",
-        "formatWibDateYYYYMMDD",
-        "getWibDayName"
-      ],
-      "forbiddenDeclarations": [
-        "WIB_OFFSET_MS",
-        "getWibNow",
-        "wibDayBoundsUtc",
-        "formatWibTime",
-        "wibDayRangeToUtc"
-      ],
-      "allowedFiles": [
-        "src/utils/wib-time.ts",
-        "src/utils/time-wib.ts"
-      ],
-      "test": "tests/unit/wib-time-consolidation.test.ts"
-    },
-    {
-      "id": "schedule.overlap",
-      "title": "Deteksi tumpang tindih slot jadwal",
-      "description": "Menghitung durasi efektif dan memeriksa tumpang-tindih interval reservasi atau janji temu.",
-      "canonical": "src/services/slot-overlap.service.ts",
-      "exports": [
-        "effectiveDuration",
-        "intervalsOverlap"
-      ],
-      "forbiddenDeclarations": [
-        "effectiveDuration",
-        "intervalsOverlap"
-      ],
-      "allowedFiles": [
-        "src/services/slot-overlap.service.ts"
-      ],
-      "test": "tests/unit/slot-overlap-parity.test.ts"
-    },
-    {
-      "id": "log.staff_rejection",
-      "title": "Logging penolakan bisnis rute staf",
-      "description": "Logging terstruktur ke console.warn untuk penolakan bisnis (HTTP 400) rute staf agar otomatis diserap ke logs/app-YYYY-MM-DD.log.",
-      "canonical": "src/utils/staff-rejection-log.ts",
-      "exports": [
-        "logStaffRejection"
-      ],
-      "forbiddenDeclarations": [
-        "logStaffRejection"
-      ],
-      "allowedFiles": [
-        "src/utils/staff-rejection-log.ts"
-      ],
-      "test": "tests/unit/staff-rejection-log.test.ts"
-    },
-    {
-      "id": "migration.staging",
-      "title": "Akses data staging migrasi & FAQ",
-      "description": "Query tenant-scoped untuk antrean staging migrasi legacy, LTV customer, serta staging FAQ medis/umum (termasuk batch chunk anti N+1).",
-      "canonical": "src/services/migration-staging.service.ts",
-      "exports": [
-        "listLegacyStaging",
-        "listLegacyStagingByStatus",
-        "updateLegacyStagingStatus",
-        "bulkApproveStagingPurchases",
-        "countTenantConversations",
-        "clearPendingFaqStaging",
-        "deleteAllFaqStaging",
-        "listFaqStaging",
-        "reviewMedicalFaqStaging",
-        "reviewGeneralFaqStaging"
-      ],
-      "forbiddenDeclarations": [
-        "bulkApproveStagingPurchases",
-        "listLegacyStaging",
-        "listFaqStaging"
-      ],
-      "allowedFiles": [
-        "src/services/migration-staging.service.ts"
-      ],
-      "test": "tests/unit/migration-staging.test.ts"
-    },
-    {
-      "id": "treatment.catalog_value",
-      "title": "Resolusi nilai treatment dari katalog",
-      "description": "Mencari harga treatment (promo/original) dari katalog tenant dengan pencocokan alias, bundle, multi-item, dan fallback kategori — tanpa DB langsung.",
-      "canonical": "src/services/treatment-value.service.ts",
-      "exports": [
-        "resolveTreatmentValue"
-      ],
-      "forbiddenDeclarations": [
-        "resolveTreatmentValue"
-      ],
-      "allowedFiles": [
-        "src/services/treatment-value.service.ts"
-      ],
-      "test": "tests/unit/capi-value-no-hardcode.test.ts"
-    },
-    {
-      "id": "reservation.payment_verification",
-      "title": "Verifikasi bukti pembayaran reservasi",
-      "description": "Seam kanonis verifikasi pembayaran transfer/non-tunai: simpan bukti permanen, hitung tagihan kanonis (GROSS), catat pembayaran tanpa mengubah status kunjungan, audit tenant-aware Ã¢â‚¬â€ tanpa akses Prisma di route.",
-      "canonical": "src/services/reservation-payment-verification.service.ts",
-      "exports": [
-        "verifyReservationPayment"
-      ],
-      "forbiddenDeclarations": [
-        "verifyReservationPayment"
-      ],
-      "allowedFiles": [
-        "src/services/reservation-payment-verification.service.ts"
-      ],
-      "test": "tests/integration/admin-verify-payment.test.ts"
-    },
-    {
-      "id": "location.source_seam",
-      "title": "Sumber & label lokasi kanonis (anti-siklus)",
-      "description": "Normalisasi sumber lokasi (gps_pin/manual_staff/estimated_area) dan label dinamis sebagai seam bersama domain/services untuk memutus siklus import (Plan Lokasi Kepercayaan v2.2).",
-      "canonical": "src/domain/location-source.ts",
-      "exports": [
-        "resolveEffectiveLocationSource",
-        "resolveLocationSource",
-        "buildLocationSourceLabel",
-        "STAFF_VERIFIED_LOCATION_LABEL",
-        "FIELD_VERIFIED_LOCATION_LABEL"
-      ],
-      "forbiddenDeclarations": [
-        "resolveLocationSource",
-        "STAFF_VERIFIED_LOCATION_LABEL"
-      ],
-      "allowedFiles": [
-        "src/domain/location-source.ts"
-      ],
-      "test": "tests/unit/staff-location-sync.test.ts"
-    },
-    {
-      "id": "location.adequacy",
-      "title": "Kecukupan, presisi, dan precedence lokasi tugas",
-      "description": "Resolver kanonis kecukupan/presisi/kepercayaan lokasi serta precedence titik tugas (pemilik koordinat) berbasis status; mencegah penurunan label & shareloc palsu.",
-      "canonical": "src/domain/location-adequacy.ts",
-      "exports": [
-        "resolveLocationAdequacy",
-        "resolveTaskLocationPrecedence",
-        "extractStaffVerifiedCoords",
-        "SAME_PLACE_TOLERANCE_M"
-      ],
-      "forbiddenDeclarations": [
-        "resolveLocationAdequacy",
-        "resolveTaskLocationPrecedence"
-      ],
-      "allowedFiles": [
-        "src/domain/location-adequacy.ts"
-      ],
-      "test": "tests/unit/location-adequacy.test.ts"
-    },
-    {
-      "id": "location.trust_verification",
-      "title": "Verifikasi lapangan lokasi (field_verified)",
-      "description": "Kontrak derivasi field_verified dari bukti GPS lapangan nyata (foto + GPS segar/valid + rumah sama) dan riwayat verifikasi.",
-      "canonical": "src/domain/location-trust.ts",
-      "exports": [
-        "deriveFieldVerification",
-        "hasFieldVerifiedGpsHistory"
-      ],
-      "forbiddenDeclarations": [
-        "deriveFieldVerification"
-      ],
-      "allowedFiles": [
-        "src/domain/location-trust.ts"
-      ],
-      "test": "tests/unit/staff-task-location-precedence.test.ts"
-    },
-    {
-      "id": "location.gps_tier",
-      "title": "Pemilihan tier kandidat GPS",
-      "description": "Pemilih deterministik kandidat koordinat berdasarkan hierarki tier dan kebaruan dalam tier yang sama.",
-      "canonical": "src/domain/gps-tier.ts",
-      "exports": [
-        "pickGpsTier"
-      ],
-      "forbiddenDeclarations": [
-        "pickGpsTier"
-      ],
-      "allowedFiles": [
-        "src/domain/gps-tier.ts"
-      ],
-      "test": "tests/unit/location-ingest.test.ts"
-    },
-    {
-      "id": "location.travel_duration",
-      "title": "Estimasi durasi tempuh motor",
-      "description": "Estimasi durasi tempuh sepeda motor dari jarak km (kalibrasi + buffer) untuk kartu/itinerary staf.",
-      "canonical": "src/utils/travel-duration.ts",
-      "exports": [
-        "estimateTravelDurationMinutes"
-      ],
-      "forbiddenDeclarations": [
-        "estimateTravelDurationMinutes"
-      ],
-      "allowedFiles": [
-        "src/utils/travel-duration.ts"
-      ],
-      "test": "tests/unit/staff-location-sync.test.ts"
-    },
-    {
-      "id": "location.heal_provenance",
-      "title": "Healing provenance kartu lokasi (data)",
-      "description": "Skrip idempoten (default dry-run, tenant-scoped) untuk memperbaiki provenance 1-kartu yang cocok dengan pin WA pelanggan; audit trail, tanpa tulis last_used_at.",
-      "canonical": "src/scripts/heal-single-card-provenance.ts",
-      "exports": [
-        "runHeal",
-        "hasWaGpsEvidence"
-      ],
-      "forbiddenDeclarations": [
-        "runHeal"
-      ],
-      "allowedFiles": [
-        "src/scripts/heal-single-card-provenance.ts"
-      ],
-      "test": "tests/unit/heal-single-card-provenance.test.ts"
-    },
-    {
-      "id": "followup.holiday_scheduling",
-      "title": "Kontrak & resolusi Mode Libur Follow-Up",
-      "description": "Parser konfigurasi libur tenant, resolver state (active/exit_pending/manual_expired), clamp jadwal ke hari buka pertama, dan epoch skema repeat 25/50/75 hari yang non-retroaktif.",
-      "canonical": "src/config/followup-scheduling.ts",
-      "exports": [
-        "parseFollowUpHolidayConfig",
-        "parseFollowUpHolidayInput",
-        "resolveFollowUpHolidayState",
-        "clampScheduledAtToPostHoliday",
-        "countWibDaysBetween",
-        "isRepeatSchemeEligible",
-        "NEXT_TREATMENT_SCHEME_EPOCH"
-      ],
-      "forbiddenDeclarations": [
-        "parseFollowUpHolidayConfig",
-        "parseFollowUpHolidayInput",
-        "resolveFollowUpHolidayState",
-        "clampScheduledAtToPostHoliday",
-        "isRepeatSchemeEligible"
-      ],
-      "allowedFiles": [
-        "src/config/followup-scheduling.ts"
-      ],
-      "test": "tests/unit/followup-holiday-state.test.ts"
-    },
-    {
-      "id": "followup.schedule_allocator",
-      "title": "Alokator slot follow-up beban-aware",
-      "description": "Membagi antrean follow-up ke slot jam kerja WIB secara deterministik, menghormati beban existing per hari, dan mengisi celah slot kosong untuk mencegah blasting.",
-      "canonical": "src/services/followup-schedule-allocator.ts",
-      "exports": [
-        "allocateFollowUpSlots",
-        "loadFollowUpDailyLoad",
-        "loadFollowUpDailyLoadDetailed",
-        "getWibMinutes"
-      ],
-      "forbiddenDeclarations": [
-        "allocateFollowUpSlots",
-        "loadFollowUpDailyLoad"
-      ],
-      "allowedFiles": [
-        "src/services/followup-schedule-allocator.ts"
-      ],
-      "test": "tests/unit/followup-schedule-allocator.test.ts"
-    },
-    {
-      "id": "rbac.role_module_scopes",
-      "title": "Kebijakan Layer 1 RBAC & derivasi scope custom role",
-      "description": "Sumber kebenaran tunggal daftar batas keamanan Layer 1 RBAC (Super Admin only/write-only/restricted sub-paths) dan pemetaan deterministik modul UI ke role_api_scopes tanpa I/O.",
-      "canonical": "src/domain/role-module-scopes.ts",
-      "exports": [
-        "SUPER_ADMIN_ONLY_PREFIXES",
-        "SETTINGS_READ_ALLOWLIST",
-        "SUPER_ADMIN_WRITE_PREFIXES",
-        "SUPER_ADMIN_RESTRICTED_SUBPATHS",
-        "SUPER_ADMIN_ONLY_MODULE_PATHS",
-        "BASELINE_STAFF_API_SCOPES",
-        "MODULE_PATH_TO_API_SCOPES",
-        "isScopeFullyBlockedByLayer1",
-        "deriveApiScopesForAllowedPaths"
-      ],
-      "forbiddenDeclarations": [
-        "deriveApiScopesForAllowedPaths",
-        "isScopeFullyBlockedByLayer1"
-      ],
-      "allowedFiles": [
-        "src/domain/role-module-scopes.ts"
-      ],
-      "test": "tests/unit/rbac-route-contract-matrix.test.ts"
-    },
-    {
-      "id": "staff.scorecard_domain",
-      "title": "Domain penilaian bidan (bobot, komponen, grade)",
-      "description": "Perhitungan deterministik ketepatan waktu, volume kunjungan, kelayakan retensi, komposisi bobot, dan grade A-E. Tanpa I/O; komponen yang sampelnya kurang dikeluarkan dan bobotnya dinormalisasi.",
-      "canonical": "src/domain/staff-scorecard.ts",
-      "exports": [
-        "computePunctuality",
-        "computeVolume",
-        "evaluateRetentionEligibility",
-        "composeScore",
-        "gradeFromScore",
-        "validateWeights",
-        "DEFAULT_SCORECARD_WEIGHTS",
-        "DEFAULT_GRADE_THRESHOLDS"
-      ],
-      "forbiddenDeclarations": [
-        "computePunctuality",
-        "computeVolume",
-        "evaluateRetentionEligibility",
-        "composeScore",
-        "gradeFromScore",
-        "validateWeights"
-      ],
-      "allowedFiles": [
-        "src/domain/staff-scorecard.ts"
-      ],
-      "test": "tests/unit/staff-scorecard-domain.test.ts"
-    },
-    {
-      "id": "staff.visit_evidence",
-      "title": "Kontrak bukti kedatangan kunjungan",
-      "description": "Jendela bukti deterministik (jadwal s.d. min(tiba, durasi+buffer)), penyusunan bukti TAP/OTW/PHOTO/CHAT, dan kandidat chat yang wajib direview. Tanpa menulis arrived_at.",
-      "canonical": "src/domain/visit-evidence.ts",
-      "exports": [
-        "resolveEvidenceWindow",
-        "buildVisitEvidence",
-        "hasVisitEvidence",
-        "DEFAULT_WINDOW_BUFFER_MINUTES"
-      ],
-      "forbiddenDeclarations": [
-        "resolveEvidenceWindow",
-        "buildVisitEvidence",
-        "hasVisitEvidence"
-      ],
-      "allowedFiles": [
-        "src/domain/visit-evidence.ts",
-        "src/services/visit-evidence.service.ts",
-        "src/scripts/backfill-visit-evidence.ts"
-      ],
-      "test": "tests/unit/visit-evidence.test.ts"
-    },
-    {
-      "id": "staff.scorecard_policy",
-      "title": "Policy penilaian bidan (versioned)",
-      "description": "Validasi dan penyimpanan policy bobot, ambang waktu, target kunjungan, dan grade. Fallback default saat basis data offline; setiap perubahan menjadi versi baru yang tercatat di audit.",
-      "canonical": "src/services/staff-scorecard.service.ts",
-      "exports": [
-        "validateStaffScorecardPolicy",
-        "StaffScorecardService"
-      ],
-      "forbiddenDeclarations": [
-        "validateStaffScorecardPolicy"
-      ],
-      "allowedFiles": [
-        "src/services/staff-scorecard.service.ts",
-        "src/routes/admin/staff-scorecard.subroute.ts"
-      ],
-      "test": "tests/integration/staff-scorecard-policy.test.ts"
-    },
-    {
-      "id": "staff.delay_watchdog_domain",
-      "title": "Prediksi keterlambatan dan deadline keberangkatan staf",
-      "description": "Domain murni untuk menentukan origin leg (rumah vs tugas sebelumnya), deadline keberangkatan, dan prediksi keterlambatan (on_time, warning, critical) tanpa I/O.",
-      "canonical": "src/domain/delay-watchdog.ts",
-      "exports": [
-        "resolveLegOrigin",
-        "computeDepartureDeadline",
-        "etaMinutesTo",
-        "predictTaskDelay",
-        "computeItineraryDelays"
-      ],
-      "forbiddenDeclarations": [
-        "resolveLegOrigin",
-        "computeDepartureDeadline",
-        "etaMinutesTo",
-        "predictTaskDelay",
-        "computeItineraryDelays"
-      ],
-      "allowedFiles": [
-        "src/domain/delay-watchdog.ts"
-      ],
-      "test": "tests/unit/delay-watchdog-domain.test.ts"
-    },
-    {
-      "id": "staff.delay_watchdog_config",
-      "title": "Resolusi konfigurasi delay watchdog per-tenant",
-      "description": "Resolver konfigurasi delay watchdog tenant-aware dengan TTL cache 5 menit dan fallback deterministik ke StaffScorecardPolicy atau default 30 menit.",
-      "canonical": "src/config/delay-watchdog-config.ts",
-      "exports": [
-        "getDelayWatchdogSettings",
-        "clearDelayWatchdogCache",
-        "DEFAULT_DELAY_WATCHDOG_SETTINGS"
-      ],
-      "forbiddenDeclarations": [
-        "getDelayWatchdogSettings",
-        "clearDelayWatchdogCache"
-      ],
-      "allowedFiles": [
-        "src/config/delay-watchdog-config.ts"
-      ],
-      "test": "tests/unit/delay-watchdog-config.test.ts"
-    },
-    {
-      "id": "staff.departure_watchdog_service",
-      "title": "Service watchdog keterlambatan & notifikasi admin",
-      "description": "Evaluasi jadwal hari ini untuk deteksi keterlambatan staf serta pengiriman notifikasi WhatsApp ke nomor admin resmi dengan audit trail.",
-      "canonical": "src/services/staff-departure-watchdog.service.ts",
-      "exports": [
-        "StaffDepartureWatchdogService",
-        "staffDepartureWatchdogService"
-      ],
-      "forbiddenDeclarations": [
-        "StaffDepartureWatchdogService",
-        "staffDepartureWatchdogService"
-      ],
-      "allowedFiles": [
-        "src/services/staff-departure-watchdog.service.ts"
-      ],
-      "test": "tests/unit/staff-departure-watchdog.test.ts"
-    },
-    {
-      "id": "location.trip_progress",
-      "title": "Rumus jarak, ETA, dan prediksi keterlambatan perjalanan",
-      "description": "Fungsi murni (tanpa I/O) untuk Haversine + ETA motor dan level keterlambatan; dipakai domain delay watchdog dan service trip tracking.",
-      "canonical": "src/utils/trip-progress.ts",
-      "exports": [
-        "calculateTripProgress",
-        "calculateDelayStatus",
-        "isValidCoord",
-        "WIB_TIME_FORMATTER",
-        "DELAY_WARN_MIN",
-        "DELAY_CRITICAL_MIN"
-      ],
-      "forbiddenDeclarations": [
-        "calculateTripProgress",
-        "calculateDelayStatus",
-        "isValidCoord"
-      ],
-      "allowedFiles": [
-        "src/utils/trip-progress.ts"
-      ],
-      "test": "tests/unit/staff-trip-arrival-and-delay.test.ts"
-    },
-    {
-      "id": "staff.staff_role",
-      "title": "Predikat peran staf dan gerbang isolasi alert",
-      "description": "Predikat supervisor dan gerbang penerimaan alert staf (fail-closed untuk alert tanpa pemilik) tanpa I/O.",
-      "canonical": "src/domain/staff-role.ts",
-      "exports": [
-        "isStaffSupervisorRole",
-        "canReceiveStaffAlert"
-      ],
-      "forbiddenDeclarations": [
-        "isStaffSupervisorRole",
-        "canReceiveStaffAlert"
-      ],
-      "allowedFiles": [
-        "src/domain/staff-role.ts"
-      ],
-      "test": "tests/unit/staff-role-alert-delivery.test.ts"
-    },
-    {
-      "id": "staff.reservation_access",
-      "title": "Guard akses reservasi staf (tenant + anti-IDOR)",
-      "description": "Memuat reservasi dan menegakkan isolasi tenant serta kepemilikan bidan sebelum rute staf memproses perjalanan.",
-      "canonical": "src/services/staff-reservation-access.service.ts",
-      "exports": [
-        "loadAuthorizedReservation"
-      ],
-      "forbiddenDeclarations": [
-        "loadAuthorizedReservation"
-      ],
-      "allowedFiles": [
-        "src/services/staff-reservation-access.service.ts"
-      ],
-      "test": "tests/integration/staff-delay-notify.test.ts"
-    },
-    {
-      "id": "whatsapp.message_id",
-      "title": "Validasi & klasifikasi format WhatsApp Message ID",
-      "description": "Leaf util murni tanpa I/O untuk validasi format message ID reply_to per provider (WAHA serialized vs WABA wamid) dan deteksi error format ID untuk fallback fail-open.",
-      "canonical": "src/utils/whatsapp-message-id.ts",
-      "exports": [
-        "isValidReplyToForProvider",
-        "isReplyIdFormatError"
-      ],
-      "forbiddenDeclarations": [
-        "isValidReplyToForProvider",
-        "isReplyIdFormatError"
-      ],
-      "allowedFiles": [
-        "src/utils/whatsapp-message-id.ts"
-      ],
-      "test": "tests/unit/whatsapp-message-id.test.ts"
-    },
-    {
-      "id": "analytics.daily_baseline",
-      "title": "Perhitungan kurva baseline multi-bulan & profil kepadatan harian (domain murni)",
-      "description": "Perhitungan statistik baseline multi-bulan (weekday atau kalender moving average), komparasi bulan lalu, dan profil distribusi hari-sepekan (Senin–Minggu) serta per-tanggal (1–31) untuk analitik tren tanpa I/O.",
-      "canonical": "src/domain/daily-baseline.ts",
-      "exports": [
-        "buildDailyBaseline",
-        "computeCumulativeAndForecast",
-        "daysInMonth",
-        "wibDateParts",
-        "AnalyticsProfiles",
-        "WeekdayProfileItem",
-        "DayOfMonthProfileItem"
-      ],
-      "forbiddenDeclarations": [
-        "buildDailyBaseline"
-      ],
-      "allowedFiles": [
-        "src/domain/daily-baseline.ts"
-      ],
-      "test": "tests/unit/daily-baseline.test.ts"
-    },
-    {
-      "id": "analytics.baseline_settings",
-      "title": "Konfigurasi baseline analitik tenant-aware",
-      "description": "Pengaturan jendela bulan, mode weekday/kalender, dan moving average smoothing per tenant dengan normalisasi ketat dan cache memori 5 menit.",
-      "canonical": "src/config/analytics-baseline.ts",
-      "exports": [
-        "getAnalyticsBaselineSettings",
-        "normalizeAnalyticsBaselineSettings",
-        "resolveBaselineSettingsForRequest",
-        "ALLOWED_BASELINE_MONTHS"
-      ],
-      "forbiddenDeclarations": [
-        "getAnalyticsBaselineSettings"
-      ],
-      "allowedFiles": [
-        "src/config/analytics-baseline.ts"
-      ],
-      "test": "tests/unit/analytics-baseline-config.test.ts"
-    },
-    {
-      "id": "analytics.revenue_contract",
-      "title": "Kontrak kanonis revenue dan analitik dashboard",
-      "description": "Definisi tipe RevenueBasis, RevenueStatusFilter, RevenueQuery, RevenueAmounts, RevenueBasisMeta, dan helper filter status serta metadata basis analitik.",
-      "canonical": "src/domain/analytics-contract.ts",
-      "exports": [
-        "RevenueBasis",
-        "RevenueStatusFilter",
-        "RevenueQuery",
-        "RevenueAmounts",
-        "RevenueBasisMeta",
-        "DEFAULT_REVENUE_QUERY",
-        "isRevenueStatusIncluded",
-        "describeRevenueBasis",
-        "buildRevenueBasisMeta"
-      ],
-      "forbiddenDeclarations": [
-        "isRevenueStatusIncluded",
-        "describeRevenueBasis"
-      ],
-      "allowedFiles": [
-        "src/domain/analytics-contract.ts",
-        "src/services/revenue-analytics.service.ts"
-      ],
-      "test": "tests/unit/analytics-contract.test.ts"
-    },
-    {
-      "id": "staff.otw_departure",
-      "title": "Kontrak keberangkatan OTW: kirim dulu, peta kemudian",
-      "description": "Urutan pengiriman OTW dengan batas tunggu 10 detik (bukan fire-and-forget), penyusunan payload ETA/GPS, keputusan kirim-ulang antrean pending berbasis jendela waktu server, dan kunci idempotensi per percobaan keberangkatan. Murni tanpa DOM/jaringan.",
-      "canonical": "packages/admin-dashboard/src/pages/staff/otwDeparture.ts",
-      "exports": [
-        "OTW_SEND_DEADLINE_MS",
-        "buildOtwPayload",
-        "sendOtwWithDeadline",
-        "resolveFlushDecision",
-        "createOtwRequestId",
-        "describeOtwError"
-      ],
-      "forbiddenDeclarations": [],
-      "allowedFiles": [
-        "packages/admin-dashboard/src/pages/staff/otwDeparture.ts",
-        "packages/admin-dashboard/src/pages/staff/otwPendingStore.ts",
-        "packages/admin-dashboard/src/pages/staff/otwFlush.ts"
-      ],
-      "test": "tests/unit/otw-departure.test.ts"
-    },
-    {
-      "id": "gesture.swipe",
-      "title": "Fisika & klasifikasi gestur swipe kanonis",
-      "description": "Redaman eksponensial, dominansi sumbu, arah swipe, dan pemetaan kelas slide tab — murni tanpa DOM.",
-      "canonical": "packages/admin-dashboard/src/utils/swipeGesture.ts",
-      "exports": [
-        "SWIPE_RATIO",
-        "EDGE_RATIO",
-        "TAB_SWIPE_MIN_PX",
-        "EDGE_OPEN_MIN_PX",
-        "EDGE_ZONE_PX",
-        "SWIPE_MAX_DURATION_MS",
-        "applyRubberBand",
-        "isDominantHorizontal",
-        "resolveSwipeDirection",
-        "slideClassFor"
-      ],
-      "forbiddenDeclarations": [
-        "applyRubberBand",
-        "isDominantHorizontal",
-        "resolveSwipeDirection",
-        "slideClassFor"
-      ],
-      "allowedFiles": [
-        "packages/admin-dashboard/src/utils/swipeGesture.ts"
-      ],
-      "test": "tests/unit/swipe-gesture.test.ts"
-    },
-    {
-      "id": "security.tenant_id",
-      "title": "Validasi identitas tenant kanonik",
-      "description": "Pola tenant id kanonik dan guard untuk mencegah traversal/path injection saat tenant dipakai sebagai komponen path, kunci cache, atau filter query.",
-      "canonical": "src/utils/tenant-id.ts",
-      "exports": [
-        "TENANT_ID_PATTERN",
-        "isValidTenantId",
-        "assertValidTenantId"
-      ],
-      "forbiddenDeclarations": [
-        "TENANT_ID_PATTERN",
-        "isValidTenantId",
-        "assertValidTenantId"
-      ],
-      "allowedFiles": [
-        "src/utils/tenant-id.ts"
-      ],
-      "test": "tests/unit/tenant-id.test.ts"
-    },
-    {
-      "id": "security.script_escape",
-      "title": "Escaping konteks script HTML",
-      "description": "Escaping nilai dinamis yang disisipkan ke dalam <script>: netralkan </script>, <, >, &, dan U+2028/2029 tanpa merusak JSON JavaScript.",
-      "canonical": "src/utils/script-escape.ts",
-      "exports": [
-        "escapeScriptText",
-        "jsStringLiteral",
-        "safeJsonForScript"
-      ],
-      "forbiddenDeclarations": [
-        "escapeScriptText",
-        "jsStringLiteral",
-        "safeJsonForScript"
-      ],
-      "allowedFiles": [
-        "src/utils/script-escape.ts"
-      ],
-      "test": "tests/unit/script-escape.test.ts"
-    },
-    {
-      "id": "ai.copilot_quota",
-      "title": "Kuota admission Copilot per principal",
-      "description": "Bucket 6 request/menit per principal (staf, sesi admin, atau API key) yang dipakai bersama oleh /chat dan /stream; identitas header klien tidak boleh menjadi principal.",
-      "canonical": "src/services/copilot/copilot-quota.ts",
-      "exports": [
-        "checkCopilotQuota",
-        "copilotPrincipalKey",
-        "resetCopilotQuota"
-      ],
-      "forbiddenDeclarations": [
-        "checkCopilotQuota",
-        "copilotPrincipalKey"
-      ],
-      "allowedFiles": [
-        "src/services/copilot/copilot-quota.ts"
-      ],
-      "test": "tests/unit/f6-copilot-contract.test.ts"
-    },
-    {
-      "id": "ai.copilot_token_budget",
-      "title": "Anggaran token Copilot per turn dan harian",
-      "description": "Plafon 20k token/turn dan 500k token/hari/tenant (env-overridable) dengan agregasi llm_audit_logs terbatas task_type AI_COPILOT_CHAT dan lantai in-memory saat buffer audit belum ter-flush atau DB offline.",
-      "canonical": "src/services/copilot/copilot-budget.ts",
-      "exports": [
-        "assertCopilotDailyBudget",
-        "estimateTurnTokens",
-        "getCopilotDailyTokensUsed",
-        "maxTokensPerDay",
-        "maxTokensPerTurn",
-        "recordCopilotTokens",
-        "resetCopilotBudgetCache"
-      ],
-      "forbiddenDeclarations": [
-        "assertCopilotDailyBudget",
-        "getCopilotDailyTokensUsed",
-        "recordCopilotTokens"
-      ],
-      "allowedFiles": [
-        "src/services/copilot/copilot-budget.ts"
-      ],
-      "test": "tests/unit/f6-copilot-budget.test.ts"
-    },
-    {
-      "id": "security.inbound_event_dedup",
-      "title": "Klaim sekali-pakai event inbound non-pesan",
-      "description": "Dedup idempoten untuk event webhook yang dimutasi sebelum jalur idempotensi pesan (reaction, ack): klaim SET NX di DistributedKv dengan fallback memori, TTL 10 menit.",
-      "canonical": "src/services/inbound-event-dedup.service.ts",
-      "exports": [
-        "inboundEventDedup"
-      ],
-      "forbiddenDeclarations": [
-        "inboundEventDedup"
-      ],
-      "allowedFiles": [
-        "src/services/inbound-event-dedup.service.ts"
-      ],
-      "test": "tests/unit/f8-reaction-dedup.test.ts"
-    },
-    {
-      "id": "data.spreadsheet_escape",
-      "title": "Netralisasi formula spreadsheet",
-      "description": "Encoder sel CSV/Google Sheets yang menetralkan awalan formula (= + - @ TAB CR) untuk mencegah formula injection.",
-      "canonical": "src/utils/spreadsheet-escape.ts",
-      "exports": [
-        "neutralizeFormula",
-        "escapeCsvCell",
-        "escapeSheetCell"
-      ],
-      "forbiddenDeclarations": [],
-      "allowedFiles": [
-        "src/utils/spreadsheet-escape.ts",
-        "src/services/financial-analytics.service.ts"
-      ],
-      "test": "tests/unit/spreadsheet-escape.test.ts"
-    },
-    {
-      "id": "landing.field_contract",
-      "title": "Kontrak field landing",
-      "description": "Validasi dan sanitasi metaPixelId/whatsappNumber pada batas tulis dan render landing agar tidak masuk ke konteks script sebagai nilai bebas.",
-      "canonical": "src/utils/landing-fields.ts",
-      "exports": [
-        "parseMetaPixelId",
-        "parseWhatsappNumber",
-        "sanitizePixelForRender",
-        "sanitizePhoneForRender"
-      ],
-      "forbiddenDeclarations": [
-        "parseMetaPixelId",
-        "parseWhatsappNumber",
-        "sanitizePixelForRender",
-        "sanitizePhoneForRender"
-      ],
-      "allowedFiles": [
-        "src/utils/landing-fields.ts"
-      ],
-      "test": "tests/unit/landing-fields.test.ts"
-    },
-    {
-      "id": "analytics.financial_targets",
-      "title": "Resolusi target finansial bulanan per-tenant",
-      "description": "Resolver target omset dan booking bulanan tenant-aware dari Tenant.settings dengan cache 5 menit dan fallback aman.",
-      "canonical": "src/config/financial-targets.ts",
-      "exports": [
-        "getFinancialTargets",
-        "clearFinancialTargetsCache",
-        "DEFAULT_FINANCIAL_TARGETS"
-      ],
-      "forbiddenDeclarations": [
-        "getFinancialTargets",
-        "clearFinancialTargetsCache"
-      ],
-      "allowedFiles": [
-        "src/config/financial-targets.ts"
-      ],
-      "test": "tests/unit/financial-targets-config.test.ts"
-    },
-    {
-      "id": "capi.event_id",
-      "title": "Kontrak kanonis event_id server Meta CAPI",
-      "description": "Satu rumus event_id untuk pengiriman CAPI dan preview antrean admin: deterministik Purchase, trackingCode murni untuk event browser, CTWA, dan bucket per jam untuk event organik (bukan created_at).",
-      "canonical": "src/services/capi-event-id.ts",
-      "exports": [
-        "buildServerEventId"
-      ],
-      "forbiddenDeclarations": [
-        "buildServerEventId"
-      ],
-      "allowedFiles": [
-        "src/services/capi-event-id.ts"
-      ],
-      "test": "tests/unit/capi-event-id-contract.test.ts"
-    },
-    {
-      "id": "capi.user_data_contract",
-      "title": "Kontrak sanitasi user_data Meta CAPI",
-      "description": "Sanitasi per-field customUserData untuk Meta CAPI: wajib hash SHA-256 + E.164 untuk field PII, tolak IP privat & external_id sintetis, validasi WABA tenant, dan drop key tak dikenal.",
-      "canonical": "src/services/capi-user-data-contract.ts",
-      "exports": [
-        "sanitizeCustomUserData"
-      ],
-      "forbiddenDeclarations": [
-        "sanitizeCustomUserData"
-      ],
-      "allowedFiles": [
-        "src/services/capi-user-data-contract.ts"
-      ],
-      "test": "tests/unit/capi-user-data-contract.test.ts"
-    },
-    {
-      "id": "infra.sse_lifecycle",
-      "title": "Lifecycle koneksi Server-Sent Events (SSE)",
-      "description": "Seam tunggal pembuatan fungsi cleanup SSE yang idempoten: menghentikan heartbeat, melepas subscription hub, dan menutup socket hanya bila belum ditutup klien. Dipakai endpoint SSE admin Live Chat, staff Live Chat, dan Copilot.",
-      "canonical": "src/utils/sse-lifecycle.ts",
-      "exports": [
-        "createSseCleanup"
-      ],
-      "forbiddenDeclarations": [
-        "createSseCleanup"
-      ],
-      "allowedFiles": [
-        "src/utils/sse-lifecycle.ts"
-      ],
-      "test": "tests/unit/sse-lifecycle.test.ts"
-    },
-    {
-      "id": "whatsapp.send_failure",
-      "title": "Klasifikasi kegagalan kirim WhatsApp kanonis",
-      "description": "Klasifier murni kegagalan kirim WAHA/WABA menjadi PROVIDER_DOWN/RATE_LIMIT/RECIPIENT_INVALID/CONTENT_REJECTED/CUTOFF/UNKNOWN dengan httpStatus & retryable — satu seam agar driver tidak membuang status HTTP dan worker follow-up dapat membedakan gangguan provider dari kesalahan item.",
-      "canonical": "src/integrations/whatsapp/send-failure.ts",
-      "exports": [
-        "classifySendFailure",
-        "SendFailureKind",
-        "NormalizedSendFailure"
-      ],
-      "forbiddenDeclarations": [
-        "classifySendFailure",
-        "SendFailureKind",
-        "NormalizedSendFailure"
-      ],
-      "allowedFiles": [
-        "src/integrations/whatsapp/send-failure.ts",
-        "src/integrations/whatsapp/gateway.types.ts",
-        "src/integrations/whatsapp/waha.driver.ts",
-        "src/integrations/whatsapp/waba.driver.ts",
-        "src/services/typing.service.ts",
-        "src/services/follow-up-engine.service.ts",
-        "src/services/whatsapp-provider-health.service.ts"
-      ],
-      "test": "tests/unit/whatsapp-send-failure-classifier.test.ts"
-    },
-    {
-      "id": "followup.provider_health",
-      "title": "Kesehatan provider WhatsApp per tenant (suspend/probe follow-up)",
-      "description": "State persisten per tenant+provider (tabel whatsapp_provider_health) untuk kebijakan suspend/probe anti-flapping pengiriman follow-up: ALLOW/BLOCKED/PROBE, cooldown eksponensial, klaim probe atomik, dan alert transisi episode via last_alerted_at. Fail-open saat DB tidak tersedia.",
-      "canonical": "src/services/whatsapp-provider-health.service.ts",
-      "exports": [
-        "WhatsappProviderHealthService",
-        "SendPermission",
-        "ProviderHealthSnapshot"
-      ],
-      "forbiddenDeclarations": [
-        "WhatsappProviderHealthService",
-        "SendPermission",
-        "ProviderHealthSnapshot"
-      ],
-      "allowedFiles": [
-        "src/services/whatsapp-provider-health.service.ts",
-        "src/services/follow-up-engine.service.ts",
-        "src/routes/admin/follow-up.subroute.ts"
-      ],
-      "test": "tests/unit/whatsapp-provider-health.test.ts"
-    },
-    {
-      "id": "whatsapp.pin_state_domain",
-      "title": "Normalisasi status pin WhatsApp (domain pin-state)",
-      "description": "Normalisasi nilai pinned WAHA (timestamp ms/detik, null/0 = lepas, kunci absen/negatif/NaN = tidak diketahui), konstruksi JID target PN/LID dari nomor customer, dan resolusi baris otoritatif dengan prioritas LID lalu PN. Murni tanpa I/O.",
-      "canonical": "src/domain/pin-state.ts",
-      "exports": [
-        "NormalizedWahaPin",
-        "normalizeWahaPinnedValue",
-        "buildPinTargetJids",
-        "resolveAuthoritativePinRow"
-      ],
-      "forbiddenDeclarations": [
-        "NormalizedWahaPin",
-        "normalizeWahaPinnedValue",
-        "buildPinTargetJids",
-        "resolveAuthoritativePinRow"
-      ],
-      "allowedFiles": [
-        "src/domain/pin-state.ts"
-      ],
-      "test": "tests/unit/pin-state.test.ts"
-    },
-    {
-      "id": "whatsapp.pin_sync_service",
-      "title": "Sinkronisasi status pin WhatsApp targeted per percakapan",
-      "description": "Refresh & pre-check status pin satu percakapan dari WAHA secara targeted per tenant (getWahaClientForTenant, single-flight read, cache LID TTL): flag OFF/provider WABA = disabled tanpa panggilan WAHA; refresh menerapkan hasil lewat CAS conversationService.applyExternalPinState + grace lalu SSE conversation.updated; pre-check read-only tanpa grace/tulis/SSE. Tanpa scan daftar chat dan tanpa cron/polling.",
-      "canonical": "src/services/pin-sync.service.ts",
-      "exports": [
-        "PinSyncService",
-        "PinRefreshResult",
-        "PinPrecheckResult",
-        "pinSyncService"
-      ],
-      "forbiddenDeclarations": [
-        "PinSyncService",
-        "PinRefreshResult",
-        "PinPrecheckResult",
-        "pinSyncService"
-      ],
-      "allowedFiles": [
-        "src/services/pin-sync.service.ts"
-      ],
-      "test": "tests/unit/conversation-pin-refresh.test.ts"
-    },
-    {
-      "id": "whatsapp.chat_pagination",
-      "title": "Paginasi daftar chat WAHA",
-      "description": "Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats.",
-      "canonical": "src/integrations/waha/chat-pagination.ts",
-      "exports": [
-        "collectAllChats"
-      ],
-      "forbiddenDeclarations": [],
-      "allowedFiles": [
-        "src/integrations/waha/chat-pagination.ts"
-      ],
-      "test": "tests/unit/waha-chat-pagination.test.ts"
-    },
-    {
-      "id": "ui.panel_resize",
-      "title": "Geometri resize panel samping kanonis",
-      "description": "Batas minimum/maksimum lebar panel kanan, pembatasan terhadap viewport, dan konversi gerak drag ke lebar panel - murni tanpa DOM.",
-      "canonical": "packages/admin-dashboard/src/utils/panelResize.ts",
-      "exports": [
-        "RIGHT_SIDEBAR_DEFAULT_WIDTH",
-        "RIGHT_SIDEBAR_MIN_WIDTH",
-        "RIGHT_SIDEBAR_MAX_WIDTH",
-        "clampRightSidebarWidth",
-        "widthFromDrag"
-      ],
-      "forbiddenDeclarations": [
-        "clampRightSidebarWidth",
-        "widthFromDrag"
-      ],
-      "allowedFiles": [
-        "packages/admin-dashboard/src/utils/panelResize.ts"
-      ],
-      "test": "tests/unit/panel-resize.test.ts"
-    },
-    {
-      "id": "ui.day_schedule_layout",
-      "title": "Mesin layout jadwal harian kanonis (cluster, lane, menit ke piksel)",
-      "description": "Satu-satunya mesin penyusun event jadwal harian: clustering tumpang-tindih, pembagian lane side-by-side, konversi menit ke piksel, geser tanggal WIB, filter bidan, dan pilihan label kartu per varian - dipakai sidebar LiveChat, modal jadwal, dan halaman Reservations. Dilarang menulis ulang clustering/lane di komponen.",
-      "canonical": "packages/admin-dashboard/src/utils/staffTimeline.ts",
-      "exports": [
-        "buildDayGridEvents",
-        "toDayGridRect",
-        "buildStaffFilterOptions",
-        "shiftDateKey",
-        "filterEventsByStaff",
-        "selectCardLabels"
-      ],
-      "forbiddenDeclarations": [
-        "buildDayGridEvents",
-        "toDayGridRect",
-        "shiftDateKey",
-        "filterEventsByStaff",
-        "selectCardLabels"
-      ],
-      "allowedFiles": [
-        "packages/admin-dashboard/src/utils/staffTimeline.ts"
-      ],
-      "test": "tests/unit/staff-timeline-slots.test.ts"
-    },
-    {
-      "id": "loyalty.calculator",
-      "title": "Kalkulator domain murni Loyalty Program",
-      "description": "Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment.",
-      "canonical": "src/domain/loyalty-calculator.ts",
-      "exports": [
-        "computeLoyaltyState",
-        "calculateLoyaltyDiscountAmount",
-        "normalizeLoyaltyPhone"
-      ],
-      "forbiddenDeclarations": [
-        "computeLoyaltyState",
-        "calculateLoyaltyDiscountAmount"
-      ],
-      "allowedFiles": [
-        "src/domain/loyalty-calculator.ts"
-      ],
-      "test": "tests/unit/loyalty-calculator.test.ts"
-    },
-    {
-      "id": "loyalty.service",
-      "title": "Service Layer & Ledger Loyalty Program",
-      "description": "Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty.",
-      "canonical": "src/services/loyalty.service.ts",
-      "exports": [
-        "loyaltyService"
-      ],
-      "forbiddenDeclarations": [],
-      "allowedFiles": [
-        "src/services/loyalty.service.ts"
-      ],
-      "test": "tests/unit/loyalty-service.test.ts"
-    },
-    {
-      "id": "loyalty.guidance",
-      "title": "Pemilih Panduan Artikel KalaWeb Berbasis Usia",
-      "description": "Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam.",
-      "canonical": "src/domain/loyalty-guidance.ts",
-      "exports": [
-        "computeChildAgeMonths",
-        "selectGuidanceArticles"
-      ],
-      "forbiddenDeclarations": [
-        "computeChildAgeMonths",
-        "selectGuidanceArticles"
-      ],
-      "allowedFiles": [
-        "src/domain/loyalty-guidance.ts"
-      ],
-      "test": "tests/unit/loyalty-guidance.test.ts"
-    },
-    {
-      "id": "customer.search_contract",
-      "title": "Kontrak pencarian customer kanonis (DB + LiveChat)",
-      "description": "Seam murni tokenisasi/normalisasi/escape LIKE + builder where Prisma untuk pencarian customer (nama, HP varian, nama anak, pushname, alamat root/pending, kartu customer_addresses, tracking iklan, ID pref alamat JSON) dan predikat in-memory setara. resolvePreferenceMatchedIds adalah helper SQL parameterized ($queryRaw, ESCAPE '!') satu seam untuk alamat JSON preferences (D7, tanpa migrasi). Dipakai customer.service dan conversation.service.",
-      "canonical": "src/domain/customer-search.ts",
-      "exports": [
-        "tokenizeCustomerSearch",
-        "phoneSearchVariants",
-        "escapeLikePattern",
-        "buildTokenFieldClauses",
-        "buildCustomerSearchWhere",
-        "matchesCustomerSearchInMemory",
-        "buildCustomerSearchWhereForConversation",
-        "resolvePreferenceMatchedIds"
-      ],
-      "forbiddenDeclarations": [
-        "buildCustomerSearchWhere",
-        "tokenizeCustomerSearch"
-      ],
-      "allowedFiles": [
-        "src/domain/customer-search.ts"
-      ],
-      "test": "tests/unit/customer-search-contract.test.ts"
-    },
-    {
-      "id": "location.evidence_seam",
-      "title": "Seam bukti lokasi (Maps URL, geo: URI, pin teks)",
-      "description": "Ekstraksi bukti lokasi sinkron tanpa jaringan dari teks bebas: link Google Maps, geo: URI (RFC 5870), dan pin koordinat teks, plus predikat anti-halusinasi/riwayat evidenceMatchesIncoming. Satu kontrak dipakai webhook, human enrichment, refresh lokasi, reservation lifecycle, dan calculate_delivery V3.",
-      "canonical": "src/domain/location-evidence.ts",
-      "exports": [
-        "extractLocationEvidence",
-        "hasLocationEvidence",
-        "evidenceMatchesIncoming"
-      ],
-      "forbiddenDeclarations": [
-        "extractLocationEvidence",
-        "evidenceMatchesIncoming"
-      ],
-      "allowedFiles": [
-        "src/domain/location-evidence.ts"
-      ],
-      "test": "tests/unit/location-evidence-seam.test.ts"
-    },
-    {
-      "id": "location.task_navigation",
-      "title": "Resolver navigasi tugas tunggal (pin GPS profil lebih baru)",
-      "description": "Satu resolver koordinat navigasi kartu tugas staf, itinerary berantai, dan departure watchdog: pin GPS profil terverifikasi yang lebih baru dari kartu boleh dipakai untuk NAVIGASI (penanda profile_newer_pin) tanpa me-relink alamat booking maupun tagihan (A-015).",
-      "canonical": "src/domain/task-navigation.ts",
-      "exports": [
-        "resolveTaskNavCoords",
-        "TaskNavResolution",
-        "TaskAddressSource"
-      ],
-      "forbiddenDeclarations": [
-        "resolveTaskNavCoords"
-      ],
-      "allowedFiles": [
-        "src/domain/task-navigation.ts"
-      ],
-      "test": "tests/unit/task-nav-pin-precedence.test.ts"
-    },
-    {
-      "id": "staff.payment_proof",
-      "title": "Lampiran bukti bayar staf (tanpa mutasi kasir)",
-      "description": "Seam kanonis unggah bukti bayar oleh staf: validasi akses tenant/staf, tolak state TAGIH_DI_TEMPAT, izinkan LUNAS/ PERLU_VERIFIKASI, simpan bukti permanen, update hanya proof_url, audit STAFF_UPLOAD_PAYMENT_PROOF.",
-      "canonical": "src/services/staff-payment-proof.service.ts",
-      "exports": [
-        "attachStaffPaymentProof"
-      ],
-      "forbiddenDeclarations": [
-        "attachStaffPaymentProof"
-      ],
-      "allowedFiles": [
-        "src/services/staff-payment-proof.service.ts"
-      ],
-      "test": "tests/integration/staff-payment-proof-upload.test.ts"
-    },
-    {
-      "id": "reservation.payment_state",
-      "title": "State pembayaran reservasi (verifikasi kasir)",
-      "description": "Seam kanonis state kasir reservasi: LUNAS_TERVERIFIKASI hanya bila payment_verified_at ada; bukti pending/anomali lama => PERLU_VERIFIKASI; selain itu TAGIH_DI_TEMPAT. Pure domain, tanpa I/O.",
-      "canonical": "src/domain/reservation-payment.ts",
-      "exports": [
-        "isReservationPaid",
-        "getPaymentDisplayStatus",
-        "getPaymentDisplayLabel",
-        "isPaymentVerified",
-        "hasSubmittedProofEvidence",
-        "isLegacyUnverifiedPayment",
-        "getReservationPaymentState"
-      ],
-      "forbiddenDeclarations": [
-        "isReservationPaid",
-        "getPaymentDisplayStatus",
-        "getPaymentDisplayLabel",
-        "isPaymentVerified",
-        "hasSubmittedProofEvidence",
-        "isLegacyUnverifiedPayment",
-        "getReservationPaymentState"
-      ],
-      "allowedFiles": [
-        "src/domain/reservation-payment.ts",
-        "packages/admin-dashboard/src/utils/reservationPayment.ts"
-      ],
-      "test": "tests/unit/reservation-payment-state.test.ts"
-    },
-    {
-      "id": "reservation.legacy_payment_audit",
-      "title": "Klasifikasi & rencana resolusi anomali pembayaran lama",
-      "description": "Domain murni klasifikasi anomali payment_verified_at/purchase_occurred_at legacy (VERIFIED_EVIDENCE/PROOF_PENDING_REVIEW/UNVERIFIED_LEGACY/CONFLICT), rekomendasi, validasi allowlist, dan evaluasi apply/rollback deterministik. Tanpa I/O.",
-      "canonical": "src/domain/legacy-payment-audit.ts",
-      "exports": [
-        "classifyLegacyPaymentRow",
-        "evaluateLegacyApplyDecision",
-        "validateAllowlistFile",
-        "isLegacyPaymentAuditTarget",
-        "buildAllowlistRowHash",
-        "parseAuditPayload",
-        "buildCsv"
-      ],
-      "forbiddenDeclarations": [
-        "classifyLegacyPaymentRow",
-        "evaluateLegacyApplyDecision",
-        "validateAllowlistFile",
-        "isLegacyPaymentAuditTarget"
-      ],
-      "allowedFiles": [
-        "src/domain/legacy-payment-audit.ts"
-      ],
-      "test": "tests/unit/legacy-payment-audit.test.ts"
-    }
-  ]
+    "$schema":  "./reuse/module-registry.schema.json",
+    "version":  1,
+    "description":  "Registry modul kanonis sistem untuk reuse dan pencegahan duplikasi pengetahuan.",
+    "capabilities":  [
+                         {
+                             "id":  "capi.pure_helpers",
+                             "title":  "Helper murni Meta Conversions API",
+                             "description":  "Transformasi deterministik nilai CAPI, format _fbc, hash SHA-256, decrypt token, kanonikalisasi landing URL, ekstraksi nominal template, dan event_id Purchase Ã¢â‚¬â€ tanpa I/O.",
+                             "canonical":  "src/services/capi.helpers.ts",
+                             "exports":  [
+                                             "maskName",
+                                             "parseCapiValue",
+                                             "formatMetaFbc",
+                                             "sha256Hash",
+                                             "decryptCapiToken",
+                                             "resolveCanonicalLandingUrl",
+                                             "extractValueByFormat",
+                                             "normalizeCapiMatchingGeo",
+                                             "buildDeterministicPurchaseEventId",
+                                             "buildLegacyPurchaseEventId"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "maskName",
+                                                           "parseCapiValue",
+                                                           "formatMetaFbc",
+                                                           "sha256Hash",
+                                                           "decryptCapiToken",
+                                                           "resolveCanonicalLandingUrl",
+                                                           "extractValueByFormat",
+                                                           "normalizeCapiMatchingGeo",
+                                                           "buildDeterministicPurchaseEventId",
+                                                           "buildLegacyPurchaseEventId"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/capi.helpers.ts"
+                                              ],
+                             "test":  "tests/unit/capi-value-guard.test.ts"
+                         },
+                         {
+                             "id":  "date.parse_indonesian",
+                             "title":  "Parser tanggal bahasa Indonesia",
+                             "description":  "Parsing ekspresi tanggal bahasa alami Indonesia (hari, nama bulan teks/angka, relatif) menjadi objek Date standar.",
+                             "canonical":  "src/utils/indonesian-date-parser.ts",
+                             "exports":  [
+                                             "parseIndonesianDate",
+                                             "parseHistoricalIndonesianDate",
+                                             "applyBookingTimeToDate"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "parseIndonesianDate"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/indonesian-date-parser.ts"
+                                              ],
+                             "test":  "tests/unit/v3/indonesian-date-parser.test.ts"
+                         },
+                         {
+                             "id":  "child.display_selection",
+                             "title":  "Pemilihan anak kanonis untuk tampilan (reservasi vs profil customer)",
+                             "description":  "Seam domain murni pemilihan anak: anak yang terdaftar pada reservasi menjadi sumber kebenaran, anak profil customer hanya fallback untuk reservasi lama tanpa tautan; dedupe ternormalisasi + current_age via computeCurrentAge. Dipakai kartu tugas staf, Sheets sync, dan dispatch trip tanpa siklus import service.",
+                             "canonical":  "src/domain/child-display.ts",
+                             "exports":  [
+                                             "selectTaskChildren",
+                                             "StaffTaskChild",
+                                             "SelectableChild"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "selectTaskChildren"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/child-display.ts"
+                                              ],
+                             "test":  "tests/unit/reservation-child-fallback.test.ts"
+                         },
+                         {
+                             "id":  "json.extract",
+                             "title":  "Ekstraksi JSON dari output AI",
+                             "description":  "Mengekstrak blok JSON seimbang dari respons teks LLM yang mengandung markdown atau teks pelengkap.",
+                             "canonical":  "src/utils/json-extract.ts",
+                             "exports":  [
+                                             "extractBalancedJson",
+                                             "extractJsonContent",
+                                             "repairTruncatedJson"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "extractBalancedJson"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/json-extract.ts"
+                                              ],
+                             "test":  "tests/unit/json-extract.test.ts"
+                         },
+                         {
+                             "id":  "livechat.serialize",
+                             "title":  "Proyeksi DTO LiveChat",
+                             "description":  "Memetakan baris percakapan/kustomer/reservasi menjadi DTO LiveChat (badge reservasi, sumber lokasi, awaiting-reply) tanpa akses DB.",
+                             "canonical":  "src/services/live-chat.serializer.ts",
+                             "exports":  [
+                                             "serializeLiveChatConversation",
+                                             "buildLiveChatLocationFields",
+                                             "buildLiveChatLocationOverrides"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "serializeLiveChatConversation",
+                                                           "buildLiveChatLocationFields",
+                                                           "buildLiveChatLocationOverrides"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/live-chat.serializer.ts"
+                                              ],
+                             "test":  "tests/unit/livechat-payload-completeness.test.ts"
+                         },
+                         {
+                             "id":  "livechat.thread_pagination",
+                             "title":  "Paginasi dua arah thread pesan Live Chat",
+                             "description":  "Jendela fokus di sekitar pesan hasil pencarian dan paginasi dua arah (before/after) dengan penanda hasNewer/newestCursor, tenant-scoped dan tahan DB offline.",
+                             "canonical":  "src/services/message-thread.service.ts",
+                             "exports":  [
+                                             "messageThreadService"
+                                         ],
+                             "forbiddenDeclarations":  [
+
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/message-thread.service.ts"
+                                              ],
+                             "test":  "tests/unit/live-chat-paged-messages.test.ts"
+                         },
+                         {
+                             "id":  "log.date_key",
+                             "title":  "Kunci tanggal nama file log harian",
+                             "description":  "Menghasilkan tanggal YYYY-MM-DD dari komponen lokal server untuk penamaan file log harian (llm-*.jsonl, app-*.log).",
+                             "canonical":  "src/utils/log-date.ts",
+                             "exports":  [
+                                             "getLogDateString"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "getLogDateString"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/log-date.ts"
+                                              ],
+                             "test":  "tests/unit/log-date.test.ts"
+                         },
+                         {
+                             "id":  "location.clinic_question",
+                             "title":  "Klasifikasi pertanyaan lokasi klinik",
+                             "description":  "Mendeteksi apakah pesan customer menanyakan lokasi atau alamat klinik fisik.",
+                             "canonical":  "src/utils/location-classifier.ts",
+                             "exports":  [
+                                             "isClinicLocationQuestion"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "isClinicLocationQuestion"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/location-classifier.ts"
+                                              ],
+                             "test":  "tests/unit/location-classifier.test.ts"
+                         },
+                         {
+                             "id":  "phone.normalize",
+                             "title":  "Normalisasi nomor telepon Indonesia",
+                             "description":  "Normalisasi nomor HP format Indonesia (08x, +628x, 628x) ke format 628x standar atau E164.",
+                             "canonical":  "src/utils/phone-normalizer.ts",
+                             "exports":  [
+                                             "normalizePhoneID",
+                                             "normalizePhoneToE164"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "normalizePhone",
+                                                           "normalizePhoneID",
+                                                           "normalizePhoneToE164"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/phone-normalizer.ts"
+                                              ],
+                             "test":  "tests/unit/security-and-parsing-helpers.test.ts"
+                         },
+                         {
+                             "id":  "pii.mask_phone",
+                             "title":  "Masking nomor telepon (PII)",
+                             "description":  "Menyensor nomor HP untuk log internal, audit trail, dan tampilan staf.",
+                             "canonical":  "src/utils/pii-masker.ts",
+                             "exports":  [
+                                             "maskPhoneNumber",
+                                             "maskPhoneInText",
+                                             "maskPhoneWithTenantSuffix"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "maskPhone",
+                                                           "maskPhoneNumber",
+                                                           "maskPhoneInText",
+                                                           "maskPhoneWithTenantSuffix"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/pii-masker.ts"
+                                              ],
+                             "test":  "tests/unit/staff-chat-pii-masker.test.ts"
+                         },
+                         {
+                             "id":  "queue.job_age_gate",
+                             "title":  "Gerbang umur job antrean (anti-replay)",
+                             "description":  "Menentukan apakah job antrean pesan sudah kedaluwarsa dan harus dibuang tanpa diproses (insiden replay job test 2026-12-14, #386). Ambang default 6 jam via env QUEUE_JOB_MAX_AGE_MS; timestamp tidak valid/masa depan fail-safe ke memproses.",
+                             "canonical":  "src/utils/queue-job-age.ts",
+                             "exports":  [
+                                             "resolveQueueJobMaxAgeMs",
+                                             "isQueueJobStale"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveQueueJobMaxAgeMs",
+                                                           "isQueueJobStale"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/queue-job-age.ts"
+                                              ],
+                             "test":  "tests/unit/queue-job-age-gate.test.ts"
+                         },
+                         {
+                             "id":  "regex.escape",
+                             "title":  "Escape string untuk ekspresi reguler",
+                             "description":  "Meng-escape karakter khusus regex (.*+?^${}()|[\\]) agar aman digunakan di RegExp dinamis.",
+                             "canonical":  "src/utils/regex-escape.ts",
+                             "exports":  [
+                                             "escapeRegex"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "escapeRegex",
+                                                           "escapeRegExp"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/regex-escape.ts"
+                                              ],
+                             "test":  "tests/unit/regex-escape.test.ts"
+                         },
+                         {
+                             "id":  "reservation.payment_evaluation",
+                             "title":  "Evaluasi status pembayaran reservasi",
+                             "description":  "Menentukan status evaluasi pembayaran dan snapshot ongkir reservasi secara kanonis (murni, tanpa I/O).",
+                             "canonical":  "src/domain/payment-expected.ts",
+                             "exports":  [
+                                             "resolveReservationPaymentEvaluation",
+                                             "resolveDeliveryFeeSnapshot"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveReservationPaymentEvaluation",
+                                                           "resolveDeliveryFeeSnapshot"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/payment-expected.ts"
+                                              ],
+                             "test":  null
+                         },
+                         {
+                             "id":  "reservation.payment_response",
+                             "title":  "Response wrapper evaluasi pembayaran reservasi",
+                             "description":  "Menyematkan hasil kalkulasi paymentEvaluation ke dalam payload respons reservasi admin.",
+                             "canonical":  "src/routes/admin/shared/reservation-response.ts",
+                             "exports":  [
+                                             "withPaymentEvaluation"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "withPaymentEvaluation"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/routes/admin/shared/reservation-response.ts"
+                                              ],
+                             "test":  "tests/unit/reservation-payment-response.test.ts"
+                         },
+                         {
+                             "id":  "tenant.resolve",
+                             "title":  "Resolusi ID tenant admin",
+                             "description":  "Mendapatkan tenant_id dari request Fastify admin secara aman dengan fallback DEFAULT_TENANT_ID.",
+                             "canonical":  "src/routes/admin/settings-helpers.ts",
+                             "exports":  [
+                                             "resolveTenantId",
+                                             "requireTenantId"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveTenant",
+                                                           "resolveTenantId"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/routes/admin/settings-helpers.ts"
+                                              ],
+                             "test":  null
+                         },
+                         {
+                             "id":  "tenant.scope",
+                             "title":  "Isolasi tenant pembacaan baris",
+                             "description":  "Gerbang kanonis yang hanya mengembalikan baris milik tenant pemanggil (atau baris tanpa tenant_id/data lama), dan menolak baris milik tenant lain.",
+                             "canonical":  "src/utils/tenant-scope.ts",
+                             "exports":  [
+                                             "tenantScopedRow"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "tenantScopedRow"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/tenant-scope.ts"
+                                              ],
+                             "test":  "tests/unit/tenant-scope.test.ts"
+                         },
+                         {
+                             "id":  "text.strip_edges",
+                             "title":  "Pembersihan tepi token kata utuh",
+                             "description":  "Membuang karakter non-alfanumerik (a-z, 0-9) di awal dan akhir token hasil split spasi sebelum dicocokkan dengan himpunan kata.",
+                             "canonical":  "src/utils/text-edge.ts",
+                             "exports":  [
+                                             "stripNonAlnumEdges"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "stripNonAlnumEdges"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/text-edge.ts"
+                                              ],
+                             "test":  "tests/unit/text-edge.test.ts"
+                         },
+                         {
+                             "id":  "time.wib",
+                             "title":  "Waktu Indonesia Barat (WIB)",
+                             "description":  "Operasi waktu dan tanggal berbasis WIB (UTC+7), offset milidetik, konversi UTC, dan batasan hari WIB.",
+                             "canonical":  "src/utils/wib-time.ts",
+                             "exports":  [
+                                             "WIB_OFFSET_MS",
+                                             "getWibNow",
+                                             "wibDayBoundsUtc",
+                                             "formatWibTime",
+                                             "wibDayRangeToUtc",
+                                             "formatWibDateYYYYMMDD",
+                                             "getWibDayName"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "WIB_OFFSET_MS",
+                                                           "getWibNow",
+                                                           "wibDayBoundsUtc",
+                                                           "formatWibTime",
+                                                           "wibDayRangeToUtc"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/wib-time.ts",
+                                                  "src/utils/time-wib.ts"
+                                              ],
+                             "test":  "tests/unit/wib-time-consolidation.test.ts"
+                         },
+                         {
+                             "id":  "schedule.overlap",
+                             "title":  "Deteksi tumpang tindih slot jadwal",
+                             "description":  "Menghitung durasi efektif dan memeriksa tumpang-tindih interval reservasi atau janji temu.",
+                             "canonical":  "src/services/slot-overlap.service.ts",
+                             "exports":  [
+                                             "effectiveDuration",
+                                             "intervalsOverlap"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "effectiveDuration",
+                                                           "intervalsOverlap"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/slot-overlap.service.ts"
+                                              ],
+                             "test":  "tests/unit/slot-overlap-parity.test.ts"
+                         },
+                         {
+                             "id":  "log.staff_rejection",
+                             "title":  "Logging penolakan bisnis rute staf",
+                             "description":  "Logging terstruktur ke console.warn untuk penolakan bisnis (HTTP 400) rute staf agar otomatis diserap ke logs/app-YYYY-MM-DD.log.",
+                             "canonical":  "src/utils/staff-rejection-log.ts",
+                             "exports":  [
+                                             "logStaffRejection"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "logStaffRejection"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/staff-rejection-log.ts"
+                                              ],
+                             "test":  "tests/unit/staff-rejection-log.test.ts"
+                         },
+                         {
+                             "id":  "migration.staging",
+                             "title":  "Akses data staging migrasi \u0026 FAQ",
+                             "description":  "Query tenant-scoped untuk antrean staging migrasi legacy, LTV customer, serta staging FAQ medis/umum (termasuk batch chunk anti N+1).",
+                             "canonical":  "src/services/migration-staging.service.ts",
+                             "exports":  [
+                                             "listLegacyStaging",
+                                             "listLegacyStagingByStatus",
+                                             "updateLegacyStagingStatus",
+                                             "bulkApproveStagingPurchases",
+                                             "countTenantConversations",
+                                             "clearPendingFaqStaging",
+                                             "deleteAllFaqStaging",
+                                             "listFaqStaging",
+                                             "reviewMedicalFaqStaging",
+                                             "reviewGeneralFaqStaging"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "bulkApproveStagingPurchases",
+                                                           "listLegacyStaging",
+                                                           "listFaqStaging"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/migration-staging.service.ts"
+                                              ],
+                             "test":  "tests/unit/migration-staging.test.ts"
+                         },
+                         {
+                             "id":  "treatment.catalog_value",
+                             "title":  "Resolusi nilai treatment dari katalog",
+                             "description":  "Mencari harga treatment (promo/original) dari katalog tenant dengan pencocokan alias, bundle, multi-item, dan fallback kategori Ã¢â‚¬â€ tanpa DB langsung.",
+                             "canonical":  "src/services/treatment-value.service.ts",
+                             "exports":  [
+                                             "resolveTreatmentValue"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveTreatmentValue"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/treatment-value.service.ts"
+                                              ],
+                             "test":  "tests/unit/capi-value-no-hardcode.test.ts"
+                         },
+                         {
+                             "id":  "reservation.payment_verification",
+                             "title":  "Verifikasi bukti pembayaran reservasi",
+                             "description":  "Seam kanonis verifikasi pembayaran transfer/non-tunai: simpan bukti permanen, hitung tagihan kanonis (GROSS), catat pembayaran tanpa mengubah status kunjungan, audit tenant-aware Ã¢â‚¬â€ tanpa akses Prisma di route.",
+                             "canonical":  "src/services/reservation-payment-verification.service.ts",
+                             "exports":  [
+                                             "verifyReservationPayment"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "verifyReservationPayment"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/reservation-payment-verification.service.ts"
+                                              ],
+                             "test":  "tests/integration/admin-verify-payment.test.ts"
+                         },
+                         {
+                             "id":  "staff.payment_proof",
+                             "title":  "Lampiran bukti bayar staf (tanpa mutasi kasir)",
+                             "description":  "Seam kanonis unggah bukti bayar oleh staf: validasi akses tenant/staf, tolak state TAGIH_DI_TEMPAT, izinkan LUNAS/ PERLU_VERIFIKASI, simpan bukti permanen, update hanya proof_url, audit STAFF_UPLOAD_PAYMENT_PROOF.",
+                             "canonical":  "src/services/staff-payment-proof.service.ts",
+                             "exports":  [
+                                             "attachStaffPaymentProof"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "attachStaffPaymentProof"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/staff-payment-proof.service.ts"
+                                              ],
+                             "test":  "tests/integration/staff-payment-proof-upload.test.ts"
+                         },
+                         {
+                             "id":  "location.source_seam",
+                             "title":  "Sumber \u0026 label lokasi kanonis (anti-siklus)",
+                             "description":  "Normalisasi sumber lokasi (gps_pin/manual_staff/estimated_area) dan label dinamis sebagai seam bersama domain/services untuk memutus siklus import (Plan Lokasi Kepercayaan v2.2).",
+                             "canonical":  "src/domain/location-source.ts",
+                             "exports":  [
+                                             "resolveEffectiveLocationSource",
+                                             "resolveLocationSource",
+                                             "buildLocationSourceLabel",
+                                             "STAFF_VERIFIED_LOCATION_LABEL",
+                                             "FIELD_VERIFIED_LOCATION_LABEL"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveLocationSource",
+                                                           "STAFF_VERIFIED_LOCATION_LABEL"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/location-source.ts"
+                                              ],
+                             "test":  "tests/unit/staff-location-sync.test.ts"
+                         },
+                         {
+                             "id":  "location.adequacy",
+                             "title":  "Kecukupan, presisi, dan precedence lokasi tugas",
+                             "description":  "Resolver kanonis kecukupan/presisi/kepercayaan lokasi serta precedence titik tugas (pemilik koordinat) berbasis status; mencegah penurunan label \u0026 shareloc palsu.",
+                             "canonical":  "src/domain/location-adequacy.ts",
+                             "exports":  [
+                                             "resolveLocationAdequacy",
+                                             "resolveTaskLocationPrecedence",
+                                             "extractStaffVerifiedCoords",
+                                             "SAME_PLACE_TOLERANCE_M"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveLocationAdequacy",
+                                                           "resolveTaskLocationPrecedence"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/location-adequacy.ts"
+                                              ],
+                             "test":  "tests/unit/location-adequacy.test.ts"
+                         },
+                         {
+                             "id":  "location.trust_verification",
+                             "title":  "Verifikasi lapangan lokasi (field_verified)",
+                             "description":  "Kontrak derivasi field_verified dari bukti GPS lapangan nyata (foto + GPS segar/valid + rumah sama) dan riwayat verifikasi.",
+                             "canonical":  "src/domain/location-trust.ts",
+                             "exports":  [
+                                             "deriveFieldVerification",
+                                             "hasFieldVerifiedGpsHistory"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "deriveFieldVerification"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/location-trust.ts"
+                                              ],
+                             "test":  "tests/unit/staff-task-location-precedence.test.ts"
+                         },
+                         {
+                             "id":  "location.gps_tier",
+                             "title":  "Pemilihan tier kandidat GPS",
+                             "description":  "Pemilih deterministik kandidat koordinat berdasarkan hierarki tier dan kebaruan dalam tier yang sama.",
+                             "canonical":  "src/domain/gps-tier.ts",
+                             "exports":  [
+                                             "pickGpsTier"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "pickGpsTier"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/gps-tier.ts"
+                                              ],
+                             "test":  "tests/unit/location-ingest.test.ts"
+                         },
+                         {
+                             "id":  "location.travel_duration",
+                             "title":  "Estimasi durasi tempuh motor",
+                             "description":  "Estimasi durasi tempuh sepeda motor dari jarak km (kalibrasi + buffer) untuk kartu/itinerary staf.",
+                             "canonical":  "src/utils/travel-duration.ts",
+                             "exports":  [
+                                             "estimateTravelDurationMinutes"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "estimateTravelDurationMinutes"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/travel-duration.ts"
+                                              ],
+                             "test":  "tests/unit/staff-location-sync.test.ts"
+                         },
+                         {
+                             "id":  "location.heal_provenance",
+                             "title":  "Healing provenance kartu lokasi (data)",
+                             "description":  "Skrip idempoten (default dry-run, tenant-scoped) untuk memperbaiki provenance 1-kartu yang cocok dengan pin WA pelanggan; audit trail, tanpa tulis last_used_at.",
+                             "canonical":  "src/scripts/heal-single-card-provenance.ts",
+                             "exports":  [
+                                             "runHeal",
+                                             "hasWaGpsEvidence"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "runHeal"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/scripts/heal-single-card-provenance.ts"
+                                              ],
+                             "test":  "tests/unit/heal-single-card-provenance.test.ts"
+                         },
+                         {
+                             "id":  "followup.holiday_scheduling",
+                             "title":  "Kontrak \u0026 resolusi Mode Libur Follow-Up",
+                             "description":  "Parser konfigurasi libur tenant, resolver state (active/exit_pending/manual_expired), clamp jadwal ke hari buka pertama, dan epoch skema repeat 25/50/75 hari yang non-retroaktif.",
+                             "canonical":  "src/config/followup-scheduling.ts",
+                             "exports":  [
+                                             "parseFollowUpHolidayConfig",
+                                             "parseFollowUpHolidayInput",
+                                             "resolveFollowUpHolidayState",
+                                             "clampScheduledAtToPostHoliday",
+                                             "countWibDaysBetween",
+                                             "isRepeatSchemeEligible",
+                                             "NEXT_TREATMENT_SCHEME_EPOCH"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "parseFollowUpHolidayConfig",
+                                                           "parseFollowUpHolidayInput",
+                                                           "resolveFollowUpHolidayState",
+                                                           "clampScheduledAtToPostHoliday",
+                                                           "isRepeatSchemeEligible"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/config/followup-scheduling.ts"
+                                              ],
+                             "test":  "tests/unit/followup-holiday-state.test.ts"
+                         },
+                         {
+                             "id":  "followup.schedule_allocator",
+                             "title":  "Alokator slot follow-up beban-aware",
+                             "description":  "Membagi antrean follow-up ke slot jam kerja WIB secara deterministik, menghormati beban existing per hari, dan mengisi celah slot kosong untuk mencegah blasting.",
+                             "canonical":  "src/services/followup-schedule-allocator.ts",
+                             "exports":  [
+                                             "allocateFollowUpSlots",
+                                             "loadFollowUpDailyLoad",
+                                             "loadFollowUpDailyLoadDetailed",
+                                             "getWibMinutes"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "allocateFollowUpSlots",
+                                                           "loadFollowUpDailyLoad"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/followup-schedule-allocator.ts"
+                                              ],
+                             "test":  "tests/unit/followup-schedule-allocator.test.ts"
+                         },
+                         {
+                             "id":  "rbac.role_module_scopes",
+                             "title":  "Kebijakan Layer 1 RBAC \u0026 derivasi scope custom role",
+                             "description":  "Sumber kebenaran tunggal daftar batas keamanan Layer 1 RBAC (Super Admin only/write-only/restricted sub-paths) dan pemetaan deterministik modul UI ke role_api_scopes tanpa I/O.",
+                             "canonical":  "src/domain/role-module-scopes.ts",
+                             "exports":  [
+                                             "SUPER_ADMIN_ONLY_PREFIXES",
+                                             "SETTINGS_READ_ALLOWLIST",
+                                             "SUPER_ADMIN_WRITE_PREFIXES",
+                                             "SUPER_ADMIN_RESTRICTED_SUBPATHS",
+                                             "SUPER_ADMIN_ONLY_MODULE_PATHS",
+                                             "BASELINE_STAFF_API_SCOPES",
+                                             "MODULE_PATH_TO_API_SCOPES",
+                                             "isScopeFullyBlockedByLayer1",
+                                             "deriveApiScopesForAllowedPaths"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "deriveApiScopesForAllowedPaths",
+                                                           "isScopeFullyBlockedByLayer1"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/role-module-scopes.ts"
+                                              ],
+                             "test":  "tests/unit/rbac-route-contract-matrix.test.ts"
+                         },
+                         {
+                             "id":  "staff.scorecard_domain",
+                             "title":  "Domain penilaian bidan (bobot, komponen, grade)",
+                             "description":  "Perhitungan deterministik ketepatan waktu, volume kunjungan, kelayakan retensi, komposisi bobot, dan grade A-E. Tanpa I/O; komponen yang sampelnya kurang dikeluarkan dan bobotnya dinormalisasi.",
+                             "canonical":  "src/domain/staff-scorecard.ts",
+                             "exports":  [
+                                             "computePunctuality",
+                                             "computeVolume",
+                                             "evaluateRetentionEligibility",
+                                             "composeScore",
+                                             "gradeFromScore",
+                                             "validateWeights",
+                                             "DEFAULT_SCORECARD_WEIGHTS",
+                                             "DEFAULT_GRADE_THRESHOLDS"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "computePunctuality",
+                                                           "computeVolume",
+                                                           "evaluateRetentionEligibility",
+                                                           "composeScore",
+                                                           "gradeFromScore",
+                                                           "validateWeights"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/staff-scorecard.ts"
+                                              ],
+                             "test":  "tests/unit/staff-scorecard-domain.test.ts"
+                         },
+                         {
+                             "id":  "staff.visit_evidence",
+                             "title":  "Kontrak bukti kedatangan kunjungan",
+                             "description":  "Jendela bukti deterministik (jadwal s.d. min(tiba, durasi+buffer)), penyusunan bukti TAP/OTW/PHOTO/CHAT, dan kandidat chat yang wajib direview. Tanpa menulis arrived_at.",
+                             "canonical":  "src/domain/visit-evidence.ts",
+                             "exports":  [
+                                             "resolveEvidenceWindow",
+                                             "buildVisitEvidence",
+                                             "hasVisitEvidence",
+                                             "DEFAULT_WINDOW_BUFFER_MINUTES"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveEvidenceWindow",
+                                                           "buildVisitEvidence",
+                                                           "hasVisitEvidence"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/visit-evidence.ts",
+                                                  "src/services/visit-evidence.service.ts",
+                                                  "src/scripts/backfill-visit-evidence.ts"
+                                              ],
+                             "test":  "tests/unit/visit-evidence.test.ts"
+                         },
+                         {
+                             "id":  "staff.scorecard_policy",
+                             "title":  "Policy penilaian bidan (versioned)",
+                             "description":  "Validasi dan penyimpanan policy bobot, ambang waktu, target kunjungan, dan grade. Fallback default saat basis data offline; setiap perubahan menjadi versi baru yang tercatat di audit.",
+                             "canonical":  "src/services/staff-scorecard.service.ts",
+                             "exports":  [
+                                             "validateStaffScorecardPolicy",
+                                             "StaffScorecardService"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "validateStaffScorecardPolicy"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/staff-scorecard.service.ts",
+                                                  "src/routes/admin/staff-scorecard.subroute.ts"
+                                              ],
+                             "test":  "tests/integration/staff-scorecard-policy.test.ts"
+                         },
+                         {
+                             "id":  "staff.delay_watchdog_domain",
+                             "title":  "Prediksi keterlambatan dan deadline keberangkatan staf",
+                             "description":  "Domain murni untuk menentukan origin leg (rumah vs tugas sebelumnya), deadline keberangkatan, dan prediksi keterlambatan (on_time, warning, critical) tanpa I/O.",
+                             "canonical":  "src/domain/delay-watchdog.ts",
+                             "exports":  [
+                                             "resolveLegOrigin",
+                                             "computeDepartureDeadline",
+                                             "etaMinutesTo",
+                                             "predictTaskDelay",
+                                             "computeItineraryDelays"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveLegOrigin",
+                                                           "computeDepartureDeadline",
+                                                           "etaMinutesTo",
+                                                           "predictTaskDelay",
+                                                           "computeItineraryDelays"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/delay-watchdog.ts"
+                                              ],
+                             "test":  "tests/unit/delay-watchdog-domain.test.ts"
+                         },
+                         {
+                             "id":  "staff.delay_watchdog_config",
+                             "title":  "Resolusi konfigurasi delay watchdog per-tenant",
+                             "description":  "Resolver konfigurasi delay watchdog tenant-aware dengan TTL cache 5 menit dan fallback deterministik ke StaffScorecardPolicy atau default 30 menit.",
+                             "canonical":  "src/config/delay-watchdog-config.ts",
+                             "exports":  [
+                                             "getDelayWatchdogSettings",
+                                             "clearDelayWatchdogCache",
+                                             "DEFAULT_DELAY_WATCHDOG_SETTINGS"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "getDelayWatchdogSettings",
+                                                           "clearDelayWatchdogCache"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/config/delay-watchdog-config.ts"
+                                              ],
+                             "test":  "tests/unit/delay-watchdog-config.test.ts"
+                         },
+                         {
+                             "id":  "staff.departure_watchdog_service",
+                             "title":  "Service watchdog keterlambatan \u0026 notifikasi admin",
+                             "description":  "Evaluasi jadwal hari ini untuk deteksi keterlambatan staf serta pengiriman notifikasi WhatsApp ke nomor admin resmi dengan audit trail.",
+                             "canonical":  "src/services/staff-departure-watchdog.service.ts",
+                             "exports":  [
+                                             "StaffDepartureWatchdogService",
+                                             "staffDepartureWatchdogService"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "StaffDepartureWatchdogService",
+                                                           "staffDepartureWatchdogService"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/staff-departure-watchdog.service.ts"
+                                              ],
+                             "test":  "tests/unit/staff-departure-watchdog.test.ts"
+                         },
+                         {
+                             "id":  "location.trip_progress",
+                             "title":  "Rumus jarak, ETA, dan prediksi keterlambatan perjalanan",
+                             "description":  "Fungsi murni (tanpa I/O) untuk Haversine + ETA motor dan level keterlambatan; dipakai domain delay watchdog dan service trip tracking.",
+                             "canonical":  "src/utils/trip-progress.ts",
+                             "exports":  [
+                                             "calculateTripProgress",
+                                             "calculateDelayStatus",
+                                             "isValidCoord",
+                                             "WIB_TIME_FORMATTER",
+                                             "DELAY_WARN_MIN",
+                                             "DELAY_CRITICAL_MIN"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "calculateTripProgress",
+                                                           "calculateDelayStatus",
+                                                           "isValidCoord"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/trip-progress.ts"
+                                              ],
+                             "test":  "tests/unit/staff-trip-arrival-and-delay.test.ts"
+                         },
+                         {
+                             "id":  "staff.staff_role",
+                             "title":  "Predikat peran staf dan gerbang isolasi alert",
+                             "description":  "Predikat supervisor dan gerbang penerimaan alert staf (fail-closed untuk alert tanpa pemilik) tanpa I/O.",
+                             "canonical":  "src/domain/staff-role.ts",
+                             "exports":  [
+                                             "isStaffSupervisorRole",
+                                             "canReceiveStaffAlert"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "isStaffSupervisorRole",
+                                                           "canReceiveStaffAlert"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/staff-role.ts"
+                                              ],
+                             "test":  "tests/unit/staff-role-alert-delivery.test.ts"
+                         },
+                         {
+                             "id":  "staff.reservation_access",
+                             "title":  "Guard akses reservasi staf (tenant + anti-IDOR)",
+                             "description":  "Memuat reservasi dan menegakkan isolasi tenant serta kepemilikan bidan sebelum rute staf memproses perjalanan.",
+                             "canonical":  "src/services/staff-reservation-access.service.ts",
+                             "exports":  [
+                                             "loadAuthorizedReservation"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "loadAuthorizedReservation"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/staff-reservation-access.service.ts"
+                                              ],
+                             "test":  "tests/integration/staff-delay-notify.test.ts"
+                         },
+                         {
+                             "id":  "whatsapp.message_id",
+                             "title":  "Validasi \u0026 klasifikasi format WhatsApp Message ID",
+                             "description":  "Leaf util murni tanpa I/O untuk validasi format message ID reply_to per provider (WAHA serialized vs WABA wamid) dan deteksi error format ID untuk fallback fail-open.",
+                             "canonical":  "src/utils/whatsapp-message-id.ts",
+                             "exports":  [
+                                             "isValidReplyToForProvider",
+                                             "isReplyIdFormatError"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "isValidReplyToForProvider",
+                                                           "isReplyIdFormatError"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/whatsapp-message-id.ts"
+                                              ],
+                             "test":  "tests/unit/whatsapp-message-id.test.ts"
+                         },
+                         {
+                             "id":  "analytics.daily_baseline",
+                             "title":  "Perhitungan kurva baseline multi-bulan \u0026 profil kepadatan harian (domain murni)",
+                             "description":  "Perhitungan statistik baseline multi-bulan (weekday atau kalender moving average), komparasi bulan lalu, dan profil distribusi hari-sepekan (SeninÃ¢â‚¬â€œMinggu) serta per-tanggal (1Ã¢â‚¬â€œ31) untuk analitik tren tanpa I/O.",
+                             "canonical":  "src/domain/daily-baseline.ts",
+                             "exports":  [
+                                             "buildDailyBaseline",
+                                             "computeCumulativeAndForecast",
+                                             "daysInMonth",
+                                             "wibDateParts",
+                                             "AnalyticsProfiles",
+                                             "WeekdayProfileItem",
+                                             "DayOfMonthProfileItem"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "buildDailyBaseline"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/daily-baseline.ts"
+                                              ],
+                             "test":  "tests/unit/daily-baseline.test.ts"
+                         },
+                         {
+                             "id":  "analytics.baseline_settings",
+                             "title":  "Konfigurasi baseline analitik tenant-aware",
+                             "description":  "Pengaturan jendela bulan, mode weekday/kalender, dan moving average smoothing per tenant dengan normalisasi ketat dan cache memori 5 menit.",
+                             "canonical":  "src/config/analytics-baseline.ts",
+                             "exports":  [
+                                             "getAnalyticsBaselineSettings",
+                                             "normalizeAnalyticsBaselineSettings",
+                                             "resolveBaselineSettingsForRequest",
+                                             "ALLOWED_BASELINE_MONTHS"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "getAnalyticsBaselineSettings"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/config/analytics-baseline.ts"
+                                              ],
+                             "test":  "tests/unit/analytics-baseline-config.test.ts"
+                         },
+                         {
+                             "id":  "analytics.revenue_contract",
+                             "title":  "Kontrak kanonis revenue dan analitik dashboard",
+                             "description":  "Definisi tipe RevenueBasis, RevenueStatusFilter, RevenueQuery, RevenueAmounts, RevenueBasisMeta, dan helper filter status serta metadata basis analitik.",
+                             "canonical":  "src/domain/analytics-contract.ts",
+                             "exports":  [
+                                             "RevenueBasis",
+                                             "RevenueStatusFilter",
+                                             "RevenueQuery",
+                                             "RevenueAmounts",
+                                             "RevenueBasisMeta",
+                                             "DEFAULT_REVENUE_QUERY",
+                                             "isRevenueStatusIncluded",
+                                             "describeRevenueBasis",
+                                             "buildRevenueBasisMeta"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "isRevenueStatusIncluded",
+                                                           "describeRevenueBasis"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/analytics-contract.ts",
+                                                  "src/services/revenue-analytics.service.ts"
+                                              ],
+                             "test":  "tests/unit/analytics-contract.test.ts"
+                         },
+                         {
+                             "id":  "staff.otw_departure",
+                             "title":  "Kontrak keberangkatan OTW: kirim dulu, peta kemudian",
+                             "description":  "Urutan pengiriman OTW dengan batas tunggu 10 detik (bukan fire-and-forget), penyusunan payload ETA/GPS, keputusan kirim-ulang antrean pending berbasis jendela waktu server, dan kunci idempotensi per percobaan keberangkatan. Murni tanpa DOM/jaringan.",
+                             "canonical":  "packages/admin-dashboard/src/pages/staff/otwDeparture.ts",
+                             "exports":  [
+                                             "OTW_SEND_DEADLINE_MS",
+                                             "buildOtwPayload",
+                                             "sendOtwWithDeadline",
+                                             "resolveFlushDecision",
+                                             "createOtwRequestId",
+                                             "describeOtwError"
+                                         ],
+                             "forbiddenDeclarations":  [
+
+                                                       ],
+                             "allowedFiles":  [
+                                                  "packages/admin-dashboard/src/pages/staff/otwDeparture.ts",
+                                                  "packages/admin-dashboard/src/pages/staff/otwPendingStore.ts",
+                                                  "packages/admin-dashboard/src/pages/staff/otwFlush.ts"
+                                              ],
+                             "test":  "tests/unit/otw-departure.test.ts"
+                         },
+                         {
+                             "id":  "gesture.swipe",
+                             "title":  "Fisika \u0026 klasifikasi gestur swipe kanonis",
+                             "description":  "Redaman eksponensial, dominansi sumbu, arah swipe, dan pemetaan kelas slide tab Ã¢â‚¬â€ murni tanpa DOM.",
+                             "canonical":  "packages/admin-dashboard/src/utils/swipeGesture.ts",
+                             "exports":  [
+                                             "SWIPE_RATIO",
+                                             "EDGE_RATIO",
+                                             "TAB_SWIPE_MIN_PX",
+                                             "EDGE_OPEN_MIN_PX",
+                                             "EDGE_ZONE_PX",
+                                             "SWIPE_MAX_DURATION_MS",
+                                             "applyRubberBand",
+                                             "isDominantHorizontal",
+                                             "resolveSwipeDirection",
+                                             "slideClassFor"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "applyRubberBand",
+                                                           "isDominantHorizontal",
+                                                           "resolveSwipeDirection",
+                                                           "slideClassFor"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "packages/admin-dashboard/src/utils/swipeGesture.ts"
+                                              ],
+                             "test":  "tests/unit/swipe-gesture.test.ts"
+                         },
+                         {
+                             "id":  "security.tenant_id",
+                             "title":  "Validasi identitas tenant kanonik",
+                             "description":  "Pola tenant id kanonik dan guard untuk mencegah traversal/path injection saat tenant dipakai sebagai komponen path, kunci cache, atau filter query.",
+                             "canonical":  "src/utils/tenant-id.ts",
+                             "exports":  [
+                                             "TENANT_ID_PATTERN",
+                                             "isValidTenantId",
+                                             "assertValidTenantId"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "TENANT_ID_PATTERN",
+                                                           "isValidTenantId",
+                                                           "assertValidTenantId"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/tenant-id.ts"
+                                              ],
+                             "test":  "tests/unit/tenant-id.test.ts"
+                         },
+                         {
+                             "id":  "security.script_escape",
+                             "title":  "Escaping konteks script HTML",
+                             "description":  "Escaping nilai dinamis yang disisipkan ke dalam \u003cscript\u003e: netralkan \u003c/script\u003e, \u003c, \u003e, \u0026, dan U+2028/2029 tanpa merusak JSON JavaScript.",
+                             "canonical":  "src/utils/script-escape.ts",
+                             "exports":  [
+                                             "escapeScriptText",
+                                             "jsStringLiteral",
+                                             "safeJsonForScript"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "escapeScriptText",
+                                                           "jsStringLiteral",
+                                                           "safeJsonForScript"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/script-escape.ts"
+                                              ],
+                             "test":  "tests/unit/script-escape.test.ts"
+                         },
+                         {
+                             "id":  "ai.copilot_quota",
+                             "title":  "Kuota admission Copilot per principal",
+                             "description":  "Bucket 6 request/menit per principal (staf, sesi admin, atau API key) yang dipakai bersama oleh /chat dan /stream; identitas header klien tidak boleh menjadi principal.",
+                             "canonical":  "src/services/copilot/copilot-quota.ts",
+                             "exports":  [
+                                             "checkCopilotQuota",
+                                             "copilotPrincipalKey",
+                                             "resetCopilotQuota"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "checkCopilotQuota",
+                                                           "copilotPrincipalKey"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/copilot/copilot-quota.ts"
+                                              ],
+                             "test":  "tests/unit/f6-copilot-contract.test.ts"
+                         },
+                         {
+                             "id":  "ai.copilot_token_budget",
+                             "title":  "Anggaran token Copilot per turn dan harian",
+                             "description":  "Plafon 20k token/turn dan 500k token/hari/tenant (env-overridable) dengan agregasi llm_audit_logs terbatas task_type AI_COPILOT_CHAT dan lantai in-memory saat buffer audit belum ter-flush atau DB offline.",
+                             "canonical":  "src/services/copilot/copilot-budget.ts",
+                             "exports":  [
+                                             "assertCopilotDailyBudget",
+                                             "estimateTurnTokens",
+                                             "getCopilotDailyTokensUsed",
+                                             "maxTokensPerDay",
+                                             "maxTokensPerTurn",
+                                             "recordCopilotTokens",
+                                             "resetCopilotBudgetCache"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "assertCopilotDailyBudget",
+                                                           "getCopilotDailyTokensUsed",
+                                                           "recordCopilotTokens"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/copilot/copilot-budget.ts"
+                                              ],
+                             "test":  "tests/unit/f6-copilot-budget.test.ts"
+                         },
+                         {
+                             "id":  "security.inbound_event_dedup",
+                             "title":  "Klaim sekali-pakai event inbound non-pesan",
+                             "description":  "Dedup idempoten untuk event webhook yang dimutasi sebelum jalur idempotensi pesan (reaction, ack): klaim SET NX di DistributedKv dengan fallback memori, TTL 10 menit.",
+                             "canonical":  "src/services/inbound-event-dedup.service.ts",
+                             "exports":  [
+                                             "inboundEventDedup"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "inboundEventDedup"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/inbound-event-dedup.service.ts"
+                                              ],
+                             "test":  "tests/unit/f8-reaction-dedup.test.ts"
+                         },
+                         {
+                             "id":  "data.spreadsheet_escape",
+                             "title":  "Netralisasi formula spreadsheet",
+                             "description":  "Encoder sel CSV/Google Sheets yang menetralkan awalan formula (= + - @ TAB CR) untuk mencegah formula injection.",
+                             "canonical":  "src/utils/spreadsheet-escape.ts",
+                             "exports":  [
+                                             "neutralizeFormula",
+                                             "escapeCsvCell",
+                                             "escapeSheetCell"
+                                         ],
+                             "forbiddenDeclarations":  [
+
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/spreadsheet-escape.ts",
+                                                  "src/services/financial-analytics.service.ts"
+                                              ],
+                             "test":  "tests/unit/spreadsheet-escape.test.ts"
+                         },
+                         {
+                             "id":  "landing.field_contract",
+                             "title":  "Kontrak field landing",
+                             "description":  "Validasi dan sanitasi metaPixelId/whatsappNumber pada batas tulis dan render landing agar tidak masuk ke konteks script sebagai nilai bebas.",
+                             "canonical":  "src/utils/landing-fields.ts",
+                             "exports":  [
+                                             "parseMetaPixelId",
+                                             "parseWhatsappNumber",
+                                             "sanitizePixelForRender",
+                                             "sanitizePhoneForRender"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "parseMetaPixelId",
+                                                           "parseWhatsappNumber",
+                                                           "sanitizePixelForRender",
+                                                           "sanitizePhoneForRender"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/landing-fields.ts"
+                                              ],
+                             "test":  "tests/unit/landing-fields.test.ts"
+                         },
+                         {
+                             "id":  "analytics.financial_targets",
+                             "title":  "Resolusi target finansial bulanan per-tenant",
+                             "description":  "Resolver target omset dan booking bulanan tenant-aware dari Tenant.settings dengan cache 5 menit dan fallback aman.",
+                             "canonical":  "src/config/financial-targets.ts",
+                             "exports":  [
+                                             "getFinancialTargets",
+                                             "clearFinancialTargetsCache",
+                                             "DEFAULT_FINANCIAL_TARGETS"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "getFinancialTargets",
+                                                           "clearFinancialTargetsCache"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/config/financial-targets.ts"
+                                              ],
+                             "test":  "tests/unit/financial-targets-config.test.ts"
+                         },
+                         {
+                             "id":  "capi.event_id",
+                             "title":  "Kontrak kanonis event_id server Meta CAPI",
+                             "description":  "Satu rumus event_id untuk pengiriman CAPI dan preview antrean admin: deterministik Purchase, trackingCode murni untuk event browser, CTWA, dan bucket per jam untuk event organik (bukan created_at).",
+                             "canonical":  "src/services/capi-event-id.ts",
+                             "exports":  [
+                                             "buildServerEventId"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "buildServerEventId"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/capi-event-id.ts"
+                                              ],
+                             "test":  "tests/unit/capi-event-id-contract.test.ts"
+                         },
+                         {
+                             "id":  "capi.user_data_contract",
+                             "title":  "Kontrak sanitasi user_data Meta CAPI",
+                             "description":  "Sanitasi per-field customUserData untuk Meta CAPI: wajib hash SHA-256 + E.164 untuk field PII, tolak IP privat \u0026 external_id sintetis, validasi WABA tenant, dan drop key tak dikenal.",
+                             "canonical":  "src/services/capi-user-data-contract.ts",
+                             "exports":  [
+                                             "sanitizeCustomUserData"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "sanitizeCustomUserData"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/capi-user-data-contract.ts"
+                                              ],
+                             "test":  "tests/unit/capi-user-data-contract.test.ts"
+                         },
+                         {
+                             "id":  "infra.sse_lifecycle",
+                             "title":  "Lifecycle koneksi Server-Sent Events (SSE)",
+                             "description":  "Seam tunggal pembuatan fungsi cleanup SSE yang idempoten: menghentikan heartbeat, melepas subscription hub, dan menutup socket hanya bila belum ditutup klien. Dipakai endpoint SSE admin Live Chat, staff Live Chat, dan Copilot.",
+                             "canonical":  "src/utils/sse-lifecycle.ts",
+                             "exports":  [
+                                             "createSseCleanup"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "createSseCleanup"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/utils/sse-lifecycle.ts"
+                                              ],
+                             "test":  "tests/unit/sse-lifecycle.test.ts"
+                         },
+                         {
+                             "id":  "whatsapp.send_failure",
+                             "title":  "Klasifikasi kegagalan kirim WhatsApp kanonis",
+                             "description":  "Klasifier murni kegagalan kirim WAHA/WABA menjadi PROVIDER_DOWN/RATE_LIMIT/RECIPIENT_INVALID/CONTENT_REJECTED/CUTOFF/UNKNOWN dengan httpStatus \u0026 retryable Ã¢â‚¬â€ satu seam agar driver tidak membuang status HTTP dan worker follow-up dapat membedakan gangguan provider dari kesalahan item.",
+                             "canonical":  "src/integrations/whatsapp/send-failure.ts",
+                             "exports":  [
+                                             "classifySendFailure",
+                                             "SendFailureKind",
+                                             "NormalizedSendFailure"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "classifySendFailure",
+                                                           "SendFailureKind",
+                                                           "NormalizedSendFailure"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/integrations/whatsapp/send-failure.ts",
+                                                  "src/integrations/whatsapp/gateway.types.ts",
+                                                  "src/integrations/whatsapp/waha.driver.ts",
+                                                  "src/integrations/whatsapp/waba.driver.ts",
+                                                  "src/services/typing.service.ts",
+                                                  "src/services/follow-up-engine.service.ts",
+                                                  "src/services/whatsapp-provider-health.service.ts"
+                                              ],
+                             "test":  "tests/unit/whatsapp-send-failure-classifier.test.ts"
+                         },
+                         {
+                             "id":  "followup.provider_health",
+                             "title":  "Kesehatan provider WhatsApp per tenant (suspend/probe follow-up)",
+                             "description":  "State persisten per tenant+provider (tabel whatsapp_provider_health) untuk kebijakan suspend/probe anti-flapping pengiriman follow-up: ALLOW/BLOCKED/PROBE, cooldown eksponensial, klaim probe atomik, dan alert transisi episode via last_alerted_at. Fail-open saat DB tidak tersedia.",
+                             "canonical":  "src/services/whatsapp-provider-health.service.ts",
+                             "exports":  [
+                                             "WhatsappProviderHealthService",
+                                             "SendPermission",
+                                             "ProviderHealthSnapshot"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "WhatsappProviderHealthService",
+                                                           "SendPermission",
+                                                           "ProviderHealthSnapshot"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/whatsapp-provider-health.service.ts",
+                                                  "src/services/follow-up-engine.service.ts",
+                                                  "src/routes/admin/follow-up.subroute.ts"
+                                              ],
+                             "test":  "tests/unit/whatsapp-provider-health.test.ts"
+                         },
+                         {
+                             "id":  "whatsapp.pin_state_domain",
+                             "title":  "Normalisasi status pin WhatsApp (domain pin-state)",
+                             "description":  "Normalisasi nilai pinned WAHA (timestamp ms/detik, null/0 = lepas, kunci absen/negatif/NaN = tidak diketahui), konstruksi JID target PN/LID dari nomor customer, dan resolusi baris otoritatif dengan prioritas LID lalu PN. Murni tanpa I/O.",
+                             "canonical":  "src/domain/pin-state.ts",
+                             "exports":  [
+                                             "NormalizedWahaPin",
+                                             "normalizeWahaPinnedValue",
+                                             "buildPinTargetJids",
+                                             "resolveAuthoritativePinRow"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "NormalizedWahaPin",
+                                                           "normalizeWahaPinnedValue",
+                                                           "buildPinTargetJids",
+                                                           "resolveAuthoritativePinRow"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/pin-state.ts"
+                                              ],
+                             "test":  "tests/unit/pin-state.test.ts"
+                         },
+                         {
+                             "id":  "whatsapp.pin_sync_service",
+                             "title":  "Sinkronisasi status pin WhatsApp targeted per percakapan",
+                             "description":  "Refresh \u0026 pre-check status pin satu percakapan dari WAHA secara targeted per tenant (getWahaClientForTenant, single-flight read, cache LID TTL): flag OFF/provider WABA = disabled tanpa panggilan WAHA; refresh menerapkan hasil lewat CAS conversationService.applyExternalPinState + grace lalu SSE conversation.updated; pre-check read-only tanpa grace/tulis/SSE. Tanpa scan daftar chat dan tanpa cron/polling.",
+                             "canonical":  "src/services/pin-sync.service.ts",
+                             "exports":  [
+                                             "PinSyncService",
+                                             "PinRefreshResult",
+                                             "PinPrecheckResult",
+                                             "pinSyncService"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "PinSyncService",
+                                                           "PinRefreshResult",
+                                                           "PinPrecheckResult",
+                                                           "pinSyncService"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/pin-sync.service.ts"
+                                              ],
+                             "test":  "tests/unit/conversation-pin-refresh.test.ts"
+                         },
+                         {
+                             "id":  "whatsapp.chat_pagination",
+                             "title":  "Paginasi daftar chat WAHA",
+                             "description":  "Mengambil seluruh chat WAHA dengan limit/offset eksplisit (default WAHA hanya 20 chat per halaman) plus guard anti-infinite-loop, dedupe id, callback pembatalan/progres, batas aman maxChats, dan jeda antar halaman. Dipakai oleh WahaClient.getAllChats.",
+                             "canonical":  "src/integrations/waha/chat-pagination.ts",
+                             "exports":  [
+                                             "collectAllChats"
+                                         ],
+                             "forbiddenDeclarations":  [
+
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/integrations/waha/chat-pagination.ts"
+                                              ],
+                             "test":  "tests/unit/waha-chat-pagination.test.ts"
+                         },
+                         {
+                             "id":  "ui.panel_resize",
+                             "title":  "Geometri resize panel samping kanonis",
+                             "description":  "Batas minimum/maksimum lebar panel kanan, pembatasan terhadap viewport, dan konversi gerak drag ke lebar panel - murni tanpa DOM.",
+                             "canonical":  "packages/admin-dashboard/src/utils/panelResize.ts",
+                             "exports":  [
+                                             "RIGHT_SIDEBAR_DEFAULT_WIDTH",
+                                             "RIGHT_SIDEBAR_MIN_WIDTH",
+                                             "RIGHT_SIDEBAR_MAX_WIDTH",
+                                             "clampRightSidebarWidth",
+                                             "widthFromDrag"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "clampRightSidebarWidth",
+                                                           "widthFromDrag"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "packages/admin-dashboard/src/utils/panelResize.ts"
+                                              ],
+                             "test":  "tests/unit/panel-resize.test.ts"
+                         },
+                         {
+                             "id":  "ui.day_schedule_layout",
+                             "title":  "Mesin layout jadwal harian kanonis (cluster, lane, menit ke piksel)",
+                             "description":  "Satu-satunya mesin penyusun event jadwal harian: clustering tumpang-tindih, pembagian lane side-by-side, konversi menit ke piksel, geser tanggal WIB, filter bidan, dan pilihan label kartu per varian - dipakai sidebar LiveChat, modal jadwal, dan halaman Reservations. Dilarang menulis ulang clustering/lane di komponen.",
+                             "canonical":  "packages/admin-dashboard/src/utils/staffTimeline.ts",
+                             "exports":  [
+                                             "buildDayGridEvents",
+                                             "toDayGridRect",
+                                             "buildStaffFilterOptions",
+                                             "shiftDateKey",
+                                             "filterEventsByStaff",
+                                             "selectCardLabels"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "buildDayGridEvents",
+                                                           "toDayGridRect",
+                                                           "shiftDateKey",
+                                                           "filterEventsByStaff",
+                                                           "selectCardLabels"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "packages/admin-dashboard/src/utils/staffTimeline.ts"
+                                              ],
+                             "test":  "tests/unit/staff-timeline-slots.test.ts"
+                         },
+                         {
+                             "id":  "loyalty.calculator",
+                             "title":  "Kalkulator domain murni Loyalty Program",
+                             "description":  "Perhitungan deterministik posisi siklus, sisa pool diskon [10, 20, 30], kelayakan ulang tahun anak (WIB), aturan geser pool urut naik, dan potongan khusus subtotal treatment.",
+                             "canonical":  "src/domain/loyalty-calculator.ts",
+                             "exports":  [
+                                             "computeLoyaltyState",
+                                             "calculateLoyaltyDiscountAmount",
+                                             "normalizeLoyaltyPhone"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "computeLoyaltyState",
+                                                           "calculateLoyaltyDiscountAmount"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/loyalty-calculator.ts"
+                                              ],
+                             "test":  "tests/unit/loyalty-calculator.test.ts"
+                         },
+                         {
+                             "id":  "loyalty.service",
+                             "title":  "Service Layer \u0026 Ledger Loyalty Program",
+                             "description":  "Orkestrasi ledger LoyaltyRedemption (PENDING/CONFIRMED/VOIDED), anti-over-redemption atomik, baseline kartu offline, dan query publik/admin loyalty.",
+                             "canonical":  "src/services/loyalty.service.ts",
+                             "exports":  [
+                                             "loyaltyService"
+                                         ],
+                             "forbiddenDeclarations":  [
+
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/services/loyalty.service.ts"
+                                              ],
+                             "test":  "tests/unit/loyalty-service.test.ts"
+                         },
+                         {
+                             "id":  "loyalty.guidance",
+                             "title":  "Pemilih Panduan Artikel KalaWeb Berbasis Usia",
+                             "description":  "Pencocokan murni artikel KalaWeb terhadap usia anak (bulan) dan tahap ibu dengan Strict Relevance Gate anti-spam.",
+                             "canonical":  "src/domain/loyalty-guidance.ts",
+                             "exports":  [
+                                             "computeChildAgeMonths",
+                                             "selectGuidanceArticles"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "computeChildAgeMonths",
+                                                           "selectGuidanceArticles"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/loyalty-guidance.ts"
+                                              ],
+                             "test":  "tests/unit/loyalty-guidance.test.ts"
+                         },
+                         {
+                             "id":  "customer.search_contract",
+                             "title":  "Kontrak pencarian customer kanonis (DB + LiveChat)",
+                             "description":  "Seam murni tokenisasi/normalisasi/escape LIKE + builder where Prisma untuk pencarian customer (nama, HP varian, nama anak, pushname, alamat root/pending, kartu customer_addresses, tracking iklan, ID pref alamat JSON) dan predikat in-memory setara. resolvePreferenceMatchedIds adalah helper SQL parameterized ($queryRaw, ESCAPE \u0027!\u0027) satu seam untuk alamat JSON preferences (D7, tanpa migrasi). Dipakai customer.service dan conversation.service.",
+                             "canonical":  "src/domain/customer-search.ts",
+                             "exports":  [
+                                             "tokenizeCustomerSearch",
+                                             "phoneSearchVariants",
+                                             "escapeLikePattern",
+                                             "buildTokenFieldClauses",
+                                             "buildCustomerSearchWhere",
+                                             "matchesCustomerSearchInMemory",
+                                             "buildCustomerSearchWhereForConversation",
+                                             "resolvePreferenceMatchedIds"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "buildCustomerSearchWhere",
+                                                           "tokenizeCustomerSearch"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/customer-search.ts"
+                                              ],
+                             "test":  "tests/unit/customer-search-contract.test.ts"
+                         },
+                         {
+                             "id":  "address.root_projection",
+                             "title":  "Proyeksi kartu alamat primary ke root Customer",
+                             "description":  "Fungsi domain murni (tanpa I/O) yang memproyeksikan kartu alamat primary (SSOT customer_addresses) ke kolom root Customer dan preferences alamat. Mencegah data hibrida: nilai kartu dipakai apa adanya (termasuk null). Jika titik kartu sama dengan root (toleransi 1e-6), distance_km/ongkir/location_source null pada kartu dipertahankan dari root. Hasil changed:false bila tidak ada perubahan (idempoten).",
+                             "canonical":  "src/domain/customer-address/root-projection.ts",
+                             "exports":  [
+                                             "buildRootProjectionFromPrimary",
+                                             "RootProjectionColumns",
+                                             "RootProjectionPreferences",
+                                             "RootProjectionResult"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "buildRootProjectionFromPrimary"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/customer-address/root-projection.ts",
+                                                  "src/domain/customer-address/index.ts"
+                                              ],
+                             "test":  "tests/unit/customer-address-root-projection.test.ts"
+                         },
+                         {
+                             "id":  "address.active_location",
+                             "title":  "Resolver alamat aktif treatment (kartu reservasi aktif -> primary -> root)",
+                             "description":  "Seam domain murni (tanpa I/O) untuk memilih reservasi treatment aktif paling relevan (OTW aktif, lalu prioritas status, booking_date terdekat, created_at terbaru, id) dan meresolusikan tampilan alamat yang dipakai treatment. Prioritas sumber: kartu alamat reservasi aktif, lalu kartu primary, lalu root customer/preferences. Dipakai panel detail customer (GET /customers/:id) dan dispatch trip.",
+                             "canonical":  "src/domain/customer-address/active-location.ts",
+                             "exports":  [
+                                             "resolveCustomerAddressView",
+                                             "selectActiveTreatmentReservation",
+                                             "CustomerAddressView",
+                                             "CustomerAddressSource"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveCustomerAddressView",
+                                                           "selectActiveTreatmentReservation"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/customer-address/active-location.ts",
+                                                  "src/domain/customer-address/index.ts"
+                                              ],
+                             "test":  "tests/unit/active-location-resolver.test.ts"
+                         },
+                         {
+                             "id":  "location.evidence_seam",
+                             "title":  "Seam bukti lokasi (Maps URL, geo: URI, pin teks)",
+                             "description":  "Ekstraksi bukti lokasi sinkron tanpa jaringan dari teks bebas: link Google Maps, geo: URI (RFC 5870), dan pin koordinat teks, plus predikat anti-halusinasi/riwayat evidenceMatchesIncoming. Satu kontrak dipakai webhook, human enrichment, refresh lokasi, reservation lifecycle, dan calculate_delivery V3.",
+                             "canonical":  "src/domain/location-evidence.ts",
+                             "exports":  [
+                                             "extractLocationEvidence",
+                                             "hasLocationEvidence",
+                                             "evidenceMatchesIncoming"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "extractLocationEvidence",
+                                                           "evidenceMatchesIncoming"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/location-evidence.ts"
+                                              ],
+                             "test":  "tests/unit/location-evidence-seam.test.ts"
+                         },
+                         {
+                             "id":  "location.task_navigation",
+                             "title":  "Resolver navigasi tugas tunggal (pin GPS profil lebih baru)",
+                             "description":  "Satu resolver koordinat navigasi kartu tugas staf, itinerary berantai, dan departure watchdog: pin GPS profil terverifikasi yang lebih baru dari kartu boleh dipakai untuk NAVIGASI (penanda profile_newer_pin) tanpa me-relink alamat booking maupun tagihan (A-015).",
+                             "canonical":  "src/domain/task-navigation.ts",
+                             "exports":  [
+                                             "resolveTaskNavCoords",
+                                             "TaskNavResolution",
+                                             "TaskAddressSource"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "resolveTaskNavCoords"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/task-navigation.ts"
+                                              ],
+                             "test":  "tests/unit/task-nav-pin-precedence.test.ts"
+                         },
+                         {
+                             "id":  "reservation.payment_state",
+                             "title":  "State pembayaran reservasi (verifikasi kasir)",
+                             "description":  "Seam kanonis state kasir reservasi: LUNAS_TERVERIFIKASI hanya bila payment_verified_at ada; bukti pending/anomali lama =\u003e PERLU_VERIFIKASI; selain itu TAGIH_DI_TEMPAT. Pure domain, tanpa I/O.",
+                             "canonical":  "src/domain/reservation-payment.ts",
+                             "exports":  [
+                                             "isReservationPaid",
+                                             "getPaymentDisplayStatus",
+                                             "getPaymentDisplayLabel",
+                                             "isPaymentVerified",
+                                             "hasSubmittedProofEvidence",
+                                             "isLegacyUnverifiedPayment",
+                                             "getReservationPaymentState"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "isReservationPaid",
+                                                           "getPaymentDisplayStatus",
+                                                           "getPaymentDisplayLabel",
+                                                           "isPaymentVerified",
+                                                           "hasSubmittedProofEvidence",
+                                                           "isLegacyUnverifiedPayment",
+                                                           "getReservationPaymentState"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/reservation-payment.ts",
+                                                  "packages/admin-dashboard/src/utils/reservationPayment.ts"
+                                              ],
+                             "test":  "tests/unit/reservation-payment-state.test.ts"
+                         },
+                         {
+                             "id":  "reservation.legacy_payment_audit",
+                             "title":  "Klasifikasi \u0026 rencana resolusi anomali pembayaran lama",
+                             "description":  "Domain murni klasifikasi anomali payment_verified_at/purchase_occurred_at legacy (VERIFIED_EVIDENCE/PROOF_PENDING_REVIEW/UNVERIFIED_LEGACY/CONFLICT), rekomendasi, validasi allowlist, dan evaluasi apply/rollback deterministik. Tanpa I/O.",
+                             "canonical":  "src/domain/legacy-payment-audit.ts",
+                             "exports":  [
+                                             "classifyLegacyPaymentRow",
+                                             "evaluateLegacyApplyDecision",
+                                             "validateAllowlistFile",
+                                             "isLegacyPaymentAuditTarget",
+                                             "buildAllowlistRowHash",
+                                             "parseAuditPayload",
+                                             "buildCsv"
+                                         ],
+                             "forbiddenDeclarations":  [
+                                                           "classifyLegacyPaymentRow",
+                                                           "evaluateLegacyApplyDecision",
+                                                           "validateAllowlistFile",
+                                                           "isLegacyPaymentAuditTarget"
+                                                       ],
+                             "allowedFiles":  [
+                                                  "src/domain/legacy-payment-audit.ts"
+                                              ],
+                             "test":  "tests/unit/legacy-payment-audit.test.ts"
+                         }
+                     ]
 }

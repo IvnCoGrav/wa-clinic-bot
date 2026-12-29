@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import axios from 'axios';
 import { WahaClient } from '../../src/integrations/waha/client';
 import { reservationLifecycleService } from '../../src/services/reservation-lifecycle.service';
-import { clearLabelCache } from '../../src/integrations/waha/label-cache';
+import { clearLabelCache, invalidateCachedLabelsForChat } from '../../src/integrations/waha/label-cache';
 import { prisma } from '../../src/db/client';
 import { DEFAULT_TENANT_ID } from '../../src/config/tenant';
 
@@ -135,6 +135,24 @@ describe('WahaClient — label cache TTL & invalidate (Task 1)', () => {
     expect(p2).toBe('6285794210526');
     const lidCalls = mockedAxios.get.mock.calls.filter(([u]) => String(u).includes('/lids/') || String(u).includes('/contacts'));
     expect(lidCalls).toHaveLength(1);
+  });
+
+  it('invalidateCachedLabelsForChat menghapus entri @c.us saat event datang dengan @lid (alias PN)', async () => {
+    forceRealHttp();
+    installLabelApi({ '6288235780925@c.us': [{ id: '7', name: 'Hold' }] });
+    const client = new WahaClient();
+
+    const a = await client.getChatLabelObjectsOrNull('6288235780925@c.us');
+    expect(a).toEqual([{ id: '7', name: 'Hold' }]);
+    expect(chatLabelsGetCalls()).toHaveLength(1);
+
+    // Simulasi event WAHA label.chat.deleted yang datang dengan chatId LID.
+    // Invalidasi harus menghapus cache yang di-key sebagai PN @c.us.
+    invalidateCachedLabelsForChat('65154721022180@lid', '6288235780925@c.us', '6288235780925');
+
+    const b = await client.getChatLabelObjectsOrNull('6288235780925@c.us');
+    expect(b).toEqual([{ id: '7', name: 'Hold' }]);
+    expect(chatLabelsGetCalls()).toHaveLength(2); // cache miss -> fetch ulang
   });
 });
 

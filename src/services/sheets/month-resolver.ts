@@ -70,3 +70,17 @@ export function resolveYearlyFileName(
   const safeBase = (baseName || 'Rekapan Pasien').trim();
   return `${safeBase} ${year}`;
 }
+
+/**
+ * Resolusi ID file spreadsheet untuk tahun target dari peta config (DB), bukan tebakan.
+ * Pure/exported agar guard backfill reuse logika yang sama dengan SheetsSyncService.
+ */
+export function resolveSpreadsheetIdFromConfig(
+  config: { yearly_file_ids?: Record<string, string> | null } | null | undefined,
+  year: number,
+): string {
+  const map = config?.yearly_file_ids || {};
+  const id = map[String(year)];
+  if (id) return id;
+  throw new Error('SHEETS_YEAR_NOT_CONFIGURED');
+}

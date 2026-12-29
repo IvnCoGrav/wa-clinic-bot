@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFromCommit": "7ffcea6a",
+  "generatedFromCommit": "141149d9",
   "deadExports": [
     {
       "type": "DEAD_EXPORT",
@@ -231,7 +231,7 @@
       "name": "clearAdminStaticCache",
       "kind": "function",
       "file": "src/routes/admin.route.ts",
-      "line": 61
+      "line": 62
     },
     {
       "type": "DEAD_EXPORT",
@@ -336,28 +336,28 @@
       "name": "resolveTenantCapiCredentials",
       "kind": "function",
       "file": "src/services/capi.service.ts",
-      "line": 115
+      "line": 116
     },
     {
       "type": "DEAD_EXPORT",
       "name": "getTenantAutoSendPurchaseCapi",
       "kind": "function",
       "file": "src/services/capi.service.ts",
-      "line": 392
+      "line": 393
     },
     {
       "type": "DEAD_EXPORT",
       "name": "renderConversationBlocks",
       "kind": "function",
       "file": "src/services/chat-export.service.ts",
-      "line": 97
+      "line": 98
     },
     {
       "type": "DEAD_EXPORT",
       "name": "ChatExportService",
       "kind": "class",
       "file": "src/services/chat-export.service.ts",
-      "line": 185
+      "line": 186
     },
     {
       "type": "DEAD_EXPORT",
@@ -448,7 +448,7 @@
       "name": "GoogleContactsService",
       "kind": "class",
       "file": "src/services/google-contacts.service.ts",
-      "line": 69
+      "line": 70
     },
     {
       "type": "DEAD_EXPORT",
@@ -483,7 +483,7 @@
       "name": "LocationIngestService",
       "kind": "class",
       "file": "src/services/location-ingest.service.ts",
-      "line": 51
+      "line": 227
     },
     {
       "type": "DEAD_EXPORT",
@@ -595,28 +595,28 @@
       "name": "CapacityExceededError",
       "kind": "class",
       "file": "src/services/reservation-core.service.ts",
-      "line": 105
+      "line": 107
     },
     {
       "type": "DEAD_EXPORT",
       "name": "MissingBookingDateError",
       "kind": "class",
       "file": "src/services/reservation-core.service.ts",
-      "line": 122
+      "line": 124
     },
     {
       "type": "DEAD_EXPORT",
       "name": "runWithAdvisoryLock",
       "kind": "function",
       "file": "src/services/reservation-core.service.ts",
-      "line": 279
+      "line": 281
     },
     {
       "type": "DEAD_EXPORT",
       "name": "ReservationCoreService",
       "kind": "class",
       "file": "src/services/reservation-core.service.ts",
-      "line": 786
+      "line": 861
     },
     {
       "type": "DEAD_EXPORT",
@@ -644,21 +644,21 @@
       "name": "resolveLocation",
       "kind": "function",
       "file": "src/services/sheets/row-formatter.ts",
-      "line": 110
+      "line": 126
     },
     {
       "type": "DEAD_EXPORT",
       "name": "parseRowIndexFromRange",
       "kind": "function",
       "file": "src/services/sheets/sheets-client.ts",
-      "line": 94
+      "line": 96
     },
     {
       "type": "DEAD_EXPORT",
       "name": "columnLetter",
       "kind": "function",
       "file": "src/services/sheets/sheets-client.ts",
-      "line": 103
+      "line": 105
     },
     {
       "type": "DEAD_EXPORT",
@@ -931,7 +931,7 @@
       "name": "maskAddress",
       "kind": "function",
       "file": "src/utils/pii-masker.ts",
-      "line": 457
+      "line": 458
     },
     {
       "type": "DEAD_EXPORT",
@@ -1092,7 +1092,7 @@
       "name": "initKecamatanGazetteerSync",
       "kind": "function",
       "file": "src/v3/tools/calculate-delivery.tool.ts",
-      "line": 417
+      "line": 429
     },
     {
       "type": "DEAD_EXPORT",

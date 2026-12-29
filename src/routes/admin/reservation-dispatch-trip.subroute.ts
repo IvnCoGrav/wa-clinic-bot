@@ -3,7 +3,11 @@ import { prisma } from '../../db/client';
 import { tenantOf } from './route-helpers';
 import { auditService } from '../../services/audit.service';
 import { alertService, AlertType, AlertSeverity } from '../../services/alert.service';
-import { StaffReservationService } from '../../services/staff-reservation.service';
+import { StaffReservationService, buildEffectiveTaskAddress } from '../../services/staff-reservation.service';
+import { customerService } from '../../services/customer.service';
+import { resolveCustomerAddressView } from '../../domain/customer-address';
+import { resolveTaskNavCoords } from '../../domain/task-navigation';
+import { isActiveReservation } from '../../domain/reservation-status';
 import {
   staffTripTrackingService,
   calculateTripProgress,
@@ -47,8 +51,29 @@ export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
                 kota: true,
                 ongkir: true,
                 distance_km: true,
+                location_source: true,
+                share_location_sent: true,
                 preferences: true,
                 children: true,
+              },
+            },
+            customer_address: {
+              select: {
+                id: true,
+                tenant_id: true,
+                address: true,
+                kelurahan: true,
+                kecamatan: true,
+                kota: true,
+                lat: true,
+                lng: true,
+                distance_km: true,
+                ongkir: true,
+                landmark: true,
+                location_source: true,
+                is_primary: true,
+                created_at: true,
+                last_used_at: true,
               },
             },
             assigned_staff: { select: { name: true, phone: true, role: true } },
@@ -63,9 +88,53 @@ export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
       }
 
       const trip = staffTripTrackingService.getTrip(tenantId, reservationId);
-      const customerLat = reservation.customer?.lat;
-      const customerLng = reservation.customer?.lng;
       const now = Date.now();
+
+      // Resolusi tujuan (Fase 4): kartu reservasi -> primary -> root customer.
+      // Trip = reservasi yang dipantau (bukan selectActiveTreatmentReservation).
+      const boundCard =
+        reservation.customer_address && reservation.customer_address.tenant_id === tenantId
+          ? reservation.customer_address
+          : null;
+      let fallbackCard: any = null;
+      if (!boundCard && reservation.customer_id) {
+        try {
+          fallbackCard = await customerService.resolveActiveSavedAddress(reservation.customer_id, tenantId);
+        } catch {
+          fallbackCard = null;
+        }
+      }
+      const addressView = resolveCustomerAddressView({
+        customer: reservation.customer,
+        activeReservation: reservation,
+        reservationCard: boundCard,
+        primaryCard: fallbackCard,
+      });
+      const selectedCard = addressView.cardId
+        ? (boundCard && boundCard.id === addressView.cardId ? boundCard : fallbackCard)
+        : null;
+      // Normalisasi field camelCase (SavedCustomerAddress) ke snake_case yang
+      // dibaca buildEffectiveTaskAddress (distance_km/location_source/timestamp).
+      const cardForBuild = selectedCard
+        ? {
+            ...selectedCard,
+            distance_km: (selectedCard as any).distance_km ?? (selectedCard as any).distanceKm ?? null,
+            location_source: (selectedCard as any).location_source ?? (selectedCard as any).locationSource ?? null,
+            last_used_at: (selectedCard as any).last_used_at ?? (selectedCard as any).lastUsedAt ?? null,
+            created_at: (selectedCard as any).created_at ?? (selectedCard as any).createdAt ?? null,
+          }
+        : null;
+      const effectiveAddr = cardForBuild
+        ? buildEffectiveTaskAddress(cardForBuild, reservation.customer || null)
+        : (reservation.customer || {});
+      const nav = resolveTaskNavCoords({
+        effectiveAddr: selectedCard ? effectiveAddr : null,
+        rawCard: boundCard,
+        customer: reservation.customer || null,
+        isActive: isActiveReservation(reservation),
+      });
+      const customerLat = nav.lat ?? reservation.customer?.lat ?? null;
+      const customerLng = nav.lng ?? reservation.customer?.lng ?? null;
 
       let remainingKm: number | null = null;
       let etaMinutes: number | null = null;
@@ -160,19 +229,42 @@ export async function reservationDispatchTripRoutes(fastify: FastifyInstance) {
               }
             : null,
           customerCoords: { lat: customerLat ?? null, lng: customerLng ?? null },
+          destination: {
+            cardId: addressView.cardId,
+            isBoundCard: addressView.source === 'reservation_card',
+            source: addressView.source,
+            reservationId: addressView.reservationId,
+            label: addressView.label,
+            address: addressView.address || (effectiveAddr as any)?.address || null,
+            kelurahan: addressView.kelurahan,
+            kecamatan: addressView.kecamatan,
+            kota: addressView.kota,
+            lat: customerLat ?? null,
+            lng: customerLng ?? null,
+            addressSource: nav.addressSource ?? (addressView.cardId ? 'card' : 'profile'),
+            locationSource: nav.locationSource ?? addressView.locationSource ?? null,
+          },
           customer: {
             name: reservation.customer?.name || null,
             phone: reservation.customer?.phone || null,
-            kelurahan: reservation.customer?.kelurahan || null,
-            kecamatan: reservation.customer?.kecamatan || null,
-            kota: reservation.customer?.kota || null,
-            ongkir: reservation.customer?.ongkir ?? null,
-            distance_km: reservation.customer?.distance_km ?? null,
+            kelurahan: (effectiveAddr as any)?.kelurahan ?? reservation.customer?.kelurahan ?? null,
+            kecamatan: (effectiveAddr as any)?.kecamatan ?? reservation.customer?.kecamatan ?? null,
+            kota: (effectiveAddr as any)?.kota ?? reservation.customer?.kota ?? null,
+            ongkir: (effectiveAddr as any)?.ongkir ?? reservation.customer?.ongkir ?? null,
+            distance_km: (effectiveAddr as any)?.distance_km ?? reservation.customer?.distance_km ?? null,
             children: reservation.customer?.children || [],
             preferences: {
-              address: (reservation.customer as any)?.preferences?.address || null,
+              address:
+                (effectiveAddr as any)?.preferences?.address ||
+                (effectiveAddr as any)?.address ||
+                (reservation.customer as any)?.preferences?.address ||
+                null,
               full_address: (reservation.customer as any)?.preferences?.full_address || null,
-              landmark: (reservation.customer as any)?.preferences?.landmark || null,
+              landmark:
+                (effectiveAddr as any)?.preferences?.landmark ||
+                (effectiveAddr as any)?.landmark ||
+                (reservation.customer as any)?.preferences?.landmark ||
+                null,
               address_notes: (reservation.customer as any)?.preferences?.address_notes || null,
             },
           },
