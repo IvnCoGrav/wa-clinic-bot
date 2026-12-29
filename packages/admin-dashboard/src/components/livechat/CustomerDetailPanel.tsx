@@ -20,6 +20,7 @@ import {
 import { formatRupiahRingkas as formatRpShort } from '../../utils/money';
 import { formatWib } from '../../utils/dateWib';
 import { buildReservationHistorySummary } from '../../utils/reservationHistory';
+import { filterPatientLabels } from './labelUtils';
 
 export interface CustomerDetailPanelProps {
   customerDetailData: any;
@@ -129,10 +130,12 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
           <span>Label Pasien</span>
         </h4>
         <div className="flex flex-wrap gap-1.5">
-          {(customerDetailData?.labels || []).length === 0 ? (
-            <p className="text-ink-3 italic">Belum ada label kustom.</p>
-          ) : (
-            customerDetailData.labels.map((cl: any) => {
+          {(() => {
+            const visibleLabels = filterPatientLabels(customerDetailData?.labels || []);
+            if (visibleLabels.length === 0) {
+              return <p className="text-ink-3 italic">Belum ada label kustom.</p>;
+            }
+            return visibleLabels.map((cl: any) => {
               const lbl = cl.label || cl;
               return (
                 <span
@@ -144,8 +147,8 @@ export const CustomerDetailPanel: React.FC<CustomerDetailPanelProps> = ({
                   {lbl.name}
                 </span>
               );
-            })
-          )}
+            });
+          })()}
         </div>
       </div>
 

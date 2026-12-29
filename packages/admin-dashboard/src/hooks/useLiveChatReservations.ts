@@ -19,6 +19,7 @@ import {
   pickOwnedActiveReservations,
   filterOwnedReservations,
 } from '../utils/reservationOwnership';
+import { filterPatientLabels } from '../components/livechat/labelUtils';
 
 // Cache referensi wilayah (backend gazetteer) — diambil sekali per sesi invoice
 let cachedWilayahRef: WilayahReference | null = null;
@@ -203,7 +204,7 @@ export function useLiveChatReservations({
     setCustomerDetailLoading(true);
     const requestId = ++customerDetailRequestRef.current;
     // Instant preliminary data so UI never renders empty
-    const initialLabels = (chat.customerLabels || []).map((l) => ({ label: l }));
+    const initialLabels = filterPatientLabels(chat.customerLabels || []).map((l) => ({ label: l }));
     setCustomerDetailData({
       id: chat.customerId,
       name: chat.customerName,
