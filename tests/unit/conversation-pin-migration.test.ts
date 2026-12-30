@@ -80,6 +80,13 @@ const paymentVerifiedAtMigration = fs.existsSync(paymentVerifiedAtMigrationPath)
   ? fs.readFileSync(paymentVerifiedAtMigrationPath, 'utf8')
   : '';
 
+// Diperbarui 2026-12-30: default ON sinkronisasi Pin & Favorites (permintaan user).
+const DEFAULT_SYNC_FLAGS_MIGRATION_DIR_NAME = '20261230120000_default_sync_pin_favorites_on';
+const defaultSyncFlagsMigrationPath = path.join(root, 'prisma/migrations', DEFAULT_SYNC_FLAGS_MIGRATION_DIR_NAME, 'migration.sql');
+const defaultSyncFlagsMigration = fs.existsSync(defaultSyncFlagsMigrationPath)
+  ? fs.readFileSync(defaultSyncFlagsMigrationPath, 'utf8')
+  : '';
+
 const PIN_SYNC_MIGRATION_DIR_NAME = '20261214110000_add_tenant_sync_pin_whatsapp';
 const pinSyncMigrationPath = path.join(root, 'prisma/migrations', PIN_SYNC_MIGRATION_DIR_NAME, 'migration.sql');
 const pinSyncMigration = fs.existsSync(pinSyncMigrationPath)
@@ -131,14 +138,17 @@ describe('Migrasi kolom pin percakapan (P0)', () => {
       last,
       `Migrasi baru "${last}" ditemukan. Perbarui konstanta migrasi terbaru di test ini ` +
         `dan tambahkan assertion DDL-nya — jangan hanya menghapus assertion.`
-    ).toBe(NEW_LATEST_MIGRATION_DIR_NAME);
+    ).toBe(DEFAULT_SYNC_FLAGS_MIGRATION_DIR_NAME);
 
     // Migrasi pin kolom percakapan tetap ada dan mendahului migrasi terbaru.
     expect(dirs).toContain(MIGRATION_DIR_NAME);
-    expect(MIGRATION_DIR_NAME < NEW_LATEST_MIGRATION_DIR_NAME).toBe(true);
+    expect(MIGRATION_DIR_NAME < DEFAULT_SYNC_FLAGS_MIGRATION_DIR_NAME).toBe(true);
     // Migrasi loyalty slot juga harus mendahului migrasi terbaru.
     expect(dirs).toContain(LOYALTY_SLOT_MIGRATION_DIR_NAME);
-    expect(LOYALTY_SLOT_MIGRATION_DIR_NAME < NEW_LATEST_MIGRATION_DIR_NAME).toBe(true);
+    expect(LOYALTY_SLOT_MIGRATION_DIR_NAME < DEFAULT_SYNC_FLAGS_MIGRATION_DIR_NAME).toBe(true);
+    // Migrasi payment_verified_at tetap terdaftar dan mendahului migrasi terbaru.
+    expect(dirs).toContain(NEW_LATEST_MIGRATION_DIR_NAME);
+    expect(NEW_LATEST_MIGRATION_DIR_NAME < DEFAULT_SYNC_FLAGS_MIGRATION_DIR_NAME).toBe(true);
   });
 });
 
@@ -150,8 +160,8 @@ describe('Migrasi flag sinkronisasi pin WhatsApp (tenant, #387)', () => {
     );
   });
 
-  it('schema.prisma mendeklarasikan flag tersebut dengan default false (opt-in)', () => {
-    expect(schema).toMatch(/sync_pin_to_whatsapp\s+Boolean\s+@default\(false\)/);
+  it('schema.prisma mendeklarasikan flag tersebut dengan default true (default ON 2026-12-30)', () => {
+    expect(schema).toMatch(/sync_pin_to_whatsapp\s+Boolean\s+@default\(true\)/);
   });
 });
 
@@ -262,6 +272,36 @@ describe('Migrasi label-sync LID-aware (Fase 1, 2026-12-24)', () => {
     const labelModel = schema.match(/model Label \{[\s\S]*?\n\}/)?.[0] ?? '';
     expect(labelModel).toMatch(/\bwaha_label_id\s+String\?/);
     expect(schema).toMatch(/model WhatsappLidMap \{[\s\S]*?\n\}/);
+  });
+});
+
+describe('Migrasi default ON sinkronisasi Pin & Favorites (2026-12-30)', () => {
+  it('mengubah default kolom pin & favorites menjadi true secara idempoten', () => {
+    expect(defaultSyncFlagsMigration, `migrasi belum ada: ${DEFAULT_SYNC_FLAGS_MIGRATION_DIR_NAME}`).not.toBe('');
+    expect(defaultSyncFlagsMigration).toMatch(
+      /ALTER TABLE "tenants" ALTER COLUMN "sync_pin_to_whatsapp" SET DEFAULT true/i
+    );
+    expect(defaultSyncFlagsMigration).toMatch(
+      /ALTER TABLE "tenants" ALTER COLUMN "sync_favorites_to_whatsapp" SET DEFAULT true/i
+    );
+  });
+
+  it('mem-backfill tenant yang masih false menjadi true (idempoten), tanpa menyentuh sync_labels_to_whatsapp', () => {
+    expect(defaultSyncFlagsMigration).toMatch(
+      /UPDATE "tenants" SET "sync_pin_to_whatsapp" = true WHERE "sync_pin_to_whatsapp" = false/i
+    );
+    expect(defaultSyncFlagsMigration).toMatch(
+      /UPDATE "tenants" SET "sync_favorites_to_whatsapp" = true WHERE "sync_favorites_to_whatsapp" = false/i
+    );
+    expect(defaultSyncFlagsMigration).not.toMatch(/(ALTER|UPDATE)[^\n]*sync_labels_to_whatsapp/i);
+    // Migrasi awal tetap menyimpan default false (historis).
+    expect(pinSyncMigration).toMatch(/"sync_pin_to_whatsapp" BOOLEAN NOT NULL DEFAULT false/i);
+  });
+
+  it('schema.prisma mendeklarasikan default true untuk pin & favorites, label sync tetap false', () => {
+    expect(schema).toMatch(/sync_pin_to_whatsapp\s+Boolean\s+@default\(true\)/);
+    expect(schema).toMatch(/sync_favorites_to_whatsapp\s+Boolean\s+@default\(true\)/);
+    expect(schema).toMatch(/sync_labels_to_whatsapp\s+Boolean\s+@default\(false\)/);
   });
 });
 

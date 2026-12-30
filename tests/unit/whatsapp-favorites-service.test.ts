@@ -25,7 +25,7 @@ vi.mock('../../src/services/customer-label-state.service', () => ({
   },
 }));
 
-import { whatsappFavoritesService, persistFavoritesSnapshot } from '../../src/services/whatsapp-favorites.service';
+import { whatsappFavoritesService, persistFavoritesSnapshot, ensureFavoritesLabel } from '../../src/services/whatsapp-favorites.service';
 
 const TENANT = 'default-tenant';
 
@@ -36,6 +36,8 @@ describe('whatsappFavoritesService.applyFavoritesList', () => {
   const origSyncFindUnique = (prisma as any).whatsappFavoriteSync.findUnique;
   const origSyncUpsert = (prisma as any).whatsappFavoriteSync.upsert;
   const origLabelFindFirst = (prisma.label as any).findFirst;
+  const origLabelFindMany = (prisma.label as any).findMany;
+  const origLabelCreate = (prisma.label as any).create;
   const origCustomerFindMany = (prisma.customer as any).findMany;
   const origCustomerLabelFindMany = (prisma.customerLabel as any).findMany;
   const origTx = (prisma as any).$transaction;
@@ -63,6 +65,8 @@ describe('whatsappFavoritesService.applyFavoritesList', () => {
     (prisma as any).whatsappFavoriteSync.findUnique = vi.fn().mockResolvedValue(null);
     (prisma as any).whatsappFavoriteSync.upsert = vi.fn().mockResolvedValue({});
     (prisma.label as any).findFirst = vi.fn().mockResolvedValue({ id: 'fav-label-id', name: 'Favorites' });
+    (prisma.label as any).findMany = vi.fn().mockResolvedValue([]);
+    (prisma.label as any).create = vi.fn().mockResolvedValue({ id: 'fav-label-id', name: 'Favorites' });
     (prisma.customer as any).findMany = vi.fn().mockResolvedValue([]);
     (prisma.customerLabel as any).findMany = vi.fn().mockResolvedValue([]);
     (prisma as any).$transaction = vi.fn(async (cb: any) =>
@@ -82,6 +86,8 @@ describe('whatsappFavoritesService.applyFavoritesList', () => {
     (prisma as any).whatsappFavoriteSync.findUnique = origSyncFindUnique;
     (prisma as any).whatsappFavoriteSync.upsert = origSyncUpsert;
     (prisma.label as any).findFirst = origLabelFindFirst;
+    (prisma.label as any).findMany = origLabelFindMany;
+    (prisma.label as any).create = origLabelCreate;
     (prisma.customer as any).findMany = origCustomerFindMany;
     (prisma.customerLabel as any).findMany = origCustomerLabelFindMany;
     (prisma as any).$transaction = origTx;
@@ -284,8 +290,57 @@ describe('whatsappFavoritesService.applyFavoritesList', () => {
     expect((prisma as any).$transaction).not.toHaveBeenCalled();
   });
 
-  it('label internal Favorites tidak ada -> source tersimpan, partial, warning', async () => {
+  it('label internal Favorites belum ada -> auto-provision label lalu proyeksi add berhasil', async () => {
     (prisma.label as any).findFirst.mockResolvedValue(null);
+    (prisma.label as any).findMany.mockResolvedValue([]);
+    (prisma.label as any).create.mockResolvedValue({ id: 'new-fav-label-id', name: 'Favorites' });
+    (prisma.customer as any).findMany.mockResolvedValue([{ id: 'c1', phone: '628111111111' }]);
+    (prisma.customerLabel as any).findMany.mockResolvedValue([]);
+
+    const res = await whatsappFavoritesService.applyFavoritesList({
+      tenantId: TENANT,
+      rawList: ['628111111111@s.whatsapp.net'],
+      source: 'webhook',
+      eventTimestamp: Date.now(),
+    });
+
+    expect(res.status).toBe('applied');
+    expect(res.stored).toBe(1);
+    expect(res.projected).toBe(1);
+    expect((prisma.label as any).create).toHaveBeenCalledWith({
+      data: { tenant_id: TENANT, name: 'Favorites' },
+      select: { id: true, name: true },
+    });
+    const adds = applyLabelAssociationRowChangeMock.mock.calls.filter((c: any[]) => c[0].added === true);
+    expect(adds).toHaveLength(1);
+    expect(adds[0][0]).toEqual({ customerId: 'c1', labelId: 'new-fav-label-id', added: true });
+  });
+
+  it('label Favorites ada dengan kapitalisasi/karakter tak terlihat berbeda -> pakai existing, tidak create duplikat', async () => {
+    (prisma.label as any).findFirst.mockResolvedValue(null);
+    (prisma.label as any).findMany.mockResolvedValue([
+      { id: 'variant-label-id', name: '\u200eFAVORITES\u200f' },
+    ]);
+    (prisma.customer as any).findMany.mockResolvedValue([{ id: 'c1', phone: '628111111111' }]);
+    (prisma.customerLabel as any).findMany.mockResolvedValue([]);
+
+    const res = await whatsappFavoritesService.applyFavoritesList({
+      tenantId: TENANT,
+      rawList: ['628111111111@s.whatsapp.net'],
+      source: 'webhook',
+      eventTimestamp: Date.now(),
+    });
+
+    expect(res.status).toBe('applied');
+    expect((prisma.label as any).create).not.toHaveBeenCalled();
+    const adds = applyLabelAssociationRowChangeMock.mock.calls.filter((c: any[]) => c[0].added === true);
+    expect(adds).toHaveLength(1);
+    expect(adds[0][0]).toEqual({ customerId: 'c1', labelId: 'variant-label-id', added: true });
+  });
+
+  it('label gagal diprovision (DB error) -> source tersimpan, partial label_not_found, warning', async () => {
+    (prisma.label as any).findFirst.mockResolvedValue(null);
+    (prisma.label as any).findMany.mockRejectedValue(new Error('Database offline'));
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const res = await whatsappFavoritesService.applyFavoritesList({
@@ -296,6 +351,7 @@ describe('whatsappFavoritesService.applyFavoritesList', () => {
     });
 
     expect(res.status).toBe('partial');
+    expect(res.reason).toBe('label_not_found');
     expect(res.stored).toBe(1);
     expect(res.projected).toBe(0);
     expect((prisma as any).$transaction).toHaveBeenCalledTimes(1);
@@ -882,5 +938,163 @@ describe('whatsappFavoritesService.setFavoriteForConversation', () => {
 
     expect(res).toEqual(expect.objectContaining({ status: 'ok', isFavorite: false, wahaSync: 'ok' }));
     expect(setFavoritesMock).toHaveBeenCalledWith([], ['628111111111@s.whatsapp.net']);
+  });
+});
+
+describe('ensureFavoritesLabel (auto-provision idempoten)', () => {
+  const origLabelFindFirst = (prisma.label as any).findFirst;
+  const origLabelFindMany = (prisma.label as any).findMany;
+  const origLabelCreate = (prisma.label as any).create;
+
+  beforeEach(() => {
+    (prisma.label as any).findFirst = vi.fn().mockResolvedValue(null);
+    (prisma.label as any).findMany = vi.fn().mockResolvedValue([]);
+    (prisma.label as any).create = vi.fn();
+  });
+
+  afterEach(() => {
+    (prisma.label as any).findFirst = origLabelFindFirst;
+    (prisma.label as any).findMany = origLabelFindMany;
+    (prisma.label as any).create = origLabelCreate;
+    vi.restoreAllMocks();
+  });
+
+  it('membuat label saat belum ada', async () => {
+    (prisma.label as any).create.mockResolvedValue({ id: 'new-id', name: 'Favorites' });
+
+    const res = await ensureFavoritesLabel('tenant-a');
+
+    expect(res).toEqual({ id: 'new-id', name: 'Favorites' });
+    expect((prisma.label as any).create).toHaveBeenCalledTimes(1);
+    expect((prisma.label as any).create).toHaveBeenCalledWith({
+      data: { tenant_id: 'tenant-a', name: 'Favorites' },
+      select: { id: true, name: true },
+    });
+  });
+
+  it('idempoten: label sudah ada -> tidak create duplikat', async () => {
+    (prisma.label as any).findFirst.mockResolvedValue({ id: 'existing-id', name: 'Favorites' });
+
+    const res = await ensureFavoritesLabel('tenant-a');
+
+    expect(res).toEqual({ id: 'existing-id', name: 'Favorites' });
+    expect((prisma.label as any).create).not.toHaveBeenCalled();
+  });
+
+  it('variasi kapitalisasi/karakter tak terlihat -> memakai existing, tidak create duplikat', async () => {
+    (prisma.label as any).findFirst.mockResolvedValue(null);
+    (prisma.label as any).findMany.mockResolvedValue([{ id: 'variant-id', name: '\u200efavorites\u200f' }]);
+
+    const res = await ensureFavoritesLabel('tenant-a');
+
+    expect(res).toEqual({ id: 'variant-id', name: '\u200efavorites\u200f' });
+    expect((prisma.label as any).create).not.toHaveBeenCalled();
+  });
+
+  it('balapan unique constraint (P2002) -> ambil label yang sudah dibuat proses lain', async () => {
+    (prisma.label as any).create.mockRejectedValue(Object.assign(new Error('duplicate'), { code: 'P2002' }));
+    (prisma.label as any).findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'raced-id', name: 'Favorites' });
+
+    const res = await ensureFavoritesLabel('tenant-a');
+
+    expect(res).toEqual({ id: 'raced-id', name: 'Favorites' });
+  });
+
+  it('tenant berbeda mendapat label Favorites sendiri (tenant-scoped)', async () => {
+    (prisma.label as any).create.mockImplementation(async ({ data }: any) => ({
+      id: `id-${data.tenant_id}`,
+      name: data.name,
+    }));
+
+    const a = await ensureFavoritesLabel('tenant-a');
+    const b = await ensureFavoritesLabel('tenant-b');
+
+    expect(a).toEqual({ id: 'id-tenant-a', name: 'Favorites' });
+    expect(b).toEqual({ id: 'id-tenant-b', name: 'Favorites' });
+    expect((prisma.label as any).create).toHaveBeenCalledTimes(2);
+    expect((prisma.label as any).create.mock.calls.map((c: any[]) => c[0].data.tenant_id)).toEqual([
+      'tenant-a',
+      'tenant-b',
+    ]);
+  });
+});
+
+describe('reconcileFromWaha boot self-heal label Favorites', () => {
+  const origTenantFindUnique = (prisma.tenant as any).findUnique;
+  const origLabelFindFirst = (prisma.label as any).findFirst;
+  const origLabelFindMany = (prisma.label as any).findMany;
+  const origLabelCreate = (prisma.label as any).create;
+  const origCustomerFindMany = (prisma.customer as any).findMany;
+  const origCustomerLabelFindMany = (prisma.customerLabel as any).findMany;
+  const origFavFindMany = (prisma as any).whatsappFavorite.findMany;
+  const origSyncFindUnique = (prisma as any).whatsappFavoriteSync.findUnique;
+  const origTx = (prisma as any).$transaction;
+
+  beforeEach(() => {
+    resolvePhoneForLidMock.mockReset();
+    getWahaClientForTenantMock.mockReset();
+    runExclusiveMock.mockReset().mockImplementation(async (_key: string, fn: () => Promise<any>) => fn());
+    applyLabelAssociationRowChangeMock.mockReset();
+
+    (prisma.tenant as any).findUnique = vi.fn().mockResolvedValue({ whatsapp_provider: 'WAHA' });
+    (prisma.label as any).findFirst = vi.fn().mockResolvedValue(null);
+    (prisma.label as any).findMany = vi.fn().mockResolvedValue([]);
+    (prisma.label as any).create = vi.fn().mockResolvedValue({ id: 'boot-fav-label-id', name: 'Favorites' });
+    (prisma.customer as any).findMany = vi.fn().mockResolvedValue([]);
+    (prisma.customerLabel as any).findMany = vi.fn().mockResolvedValue([]);
+    (prisma as any).whatsappFavorite.findMany = vi.fn().mockResolvedValue([]);
+    (prisma as any).whatsappFavoriteSync.findUnique = vi.fn().mockResolvedValue(null);
+    (prisma as any).$transaction = vi.fn(async (cb: any) =>
+      cb({
+        whatsappFavorite: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }), createMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        whatsappFavoriteSync: { upsert: vi.fn().mockResolvedValue({}) },
+      })
+    );
+  });
+
+  afterEach(() => {
+    (prisma.tenant as any).findUnique = origTenantFindUnique;
+    (prisma.label as any).findFirst = origLabelFindFirst;
+    (prisma.label as any).findMany = origLabelFindMany;
+    (prisma.label as any).create = origLabelCreate;
+    (prisma.customer as any).findMany = origCustomerFindMany;
+    (prisma.customerLabel as any).findMany = origCustomerLabelFindMany;
+    (prisma as any).whatsappFavorite.findMany = origFavFindMany;
+    (prisma as any).whatsappFavoriteSync.findUnique = origSyncFindUnique;
+    (prisma as any).$transaction = origTx;
+    vi.restoreAllMocks();
+  });
+
+  it('reconcile boot saat label belum ada -> ensure label + proyeksi customer_labels', async () => {
+    getWahaClientForTenantMock.mockResolvedValue({
+      getFavoriteChatIds: vi.fn().mockResolvedValue({ ok: true, ids: ['628111111111@s.whatsapp.net'] }),
+    });
+    (prisma.customer as any).findMany.mockResolvedValue([{ id: 'c1', phone: '628111111111' }]);
+
+    const res = await whatsappFavoritesService.reconcileFromWaha(TENANT, 'boot');
+
+    expect(res.status).toBe('ok');
+    expect((prisma.label as any).create).toHaveBeenCalledTimes(1);
+    const adds = applyLabelAssociationRowChangeMock.mock.calls.filter((c: any[]) => c[0].added === true);
+    expect(adds).toHaveLength(1);
+    expect(adds[0][0]).toEqual({ customerId: 'c1', labelId: 'boot-fav-label-id', added: true });
+  });
+
+  it('reconcile boot saat WAHA unavailable tetap self-heal dari whatsapp_favorites tersimpan', async () => {
+    getWahaClientForTenantMock.mockResolvedValue({
+      getFavoriteChatIds: vi.fn().mockResolvedValue({ ok: false, error: 'timeout' }),
+    });
+    (prisma as any).whatsappFavorite.findMany.mockResolvedValue([{ jid: '628111111111@s.whatsapp.net' }]);
+    (prisma.customer as any).findMany.mockResolvedValue([{ id: 'c1', phone: '628111111111' }]);
+
+    const res = await whatsappFavoritesService.reconcileFromWaha(TENANT, 'boot');
+
+    expect(res.status).toBe('unavailable');
+    expect((prisma.label as any).create).toHaveBeenCalledTimes(1);
+    const adds = applyLabelAssociationRowChangeMock.mock.calls.filter((c: any[]) => c[0].added === true);
+    expect(adds).toHaveLength(1);
+    expect(adds[0][0]).toEqual({ customerId: 'c1', labelId: 'boot-fav-label-id', added: true });
   });
 });

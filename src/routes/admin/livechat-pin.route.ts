@@ -13,8 +13,8 @@ import { pinSyncService, type PinPrecheckResult } from '../../services/pin-sync.
  * Dipisah dari `livechat.subroute.ts` (2026-12-14) agar file induk tetap di
  * bawah batas 1500 baris (mandat Anti-Bloat / anti God Object). Pin percakapan
  * tersimpan internal (DB + SSE). Sinkronisasi ke WhatsApp via WAHA App State
- * HANYA bila flag tenant `sync_pin_to_whatsapp` aktif (#387) — default OFF
- * karena mutasi App State pernah memicu logout perangkat.
+ * HANYA bila flag tenant `sync_pin_to_whatsapp` aktif (#387) — default ON
+ * sejak 2026-12-30 (permintaan user), sebelumnya OFF (#387).
  *
  * Route ini sengaja tidak mengakses Prisma: seluruh baca/tulis lewat
  * `conversationService` (architecture gate: budget Prisma route = 0).
