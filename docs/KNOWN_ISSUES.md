@@ -3,6 +3,16 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 418. [Sheets Sync] Validasi nama header keras memblokir sinkronisasi saat admin rename kolom (2026-12-30, FIXED IN SOURCE — lokal, siap deploy)
+
+- **Status:** FIXED IN SOURCE (lokal, branch di atas live `7590f4a6`; belum deploy). Data 13 reservasi belum dipulihkan (menunggu deploy + approval).
+- **Gejala:** Outbox `sheets_sync_outbox` 10 pending + 3 failed `EXCEEDED_MAX_DEFERRALS: SHEET_LAYOUT_MISMATCH:Des:header:P:Column 19`; 13 reservasi completed (5 tgl 28/12, 8 tgl 29/12) tidak masuk tab `Des` (`sheets_row_index` NULL). Worker/cron/Google sehat.
+- **Akar masalah (terbukti kode live):** commit `b588de9e` (di `7590f4a6` live, tidak ada di lokal `2e1b88bc`) menambah `SHEET_HEADER_LABELS` (`row-formatter.ts:32-47`) dan membandingkan teks header A-Q di `assertHeaderLayout` (`sheets-client.ts:160-170`). Admin me-rename P/Q tab `Des` → mismatch → `SHEET_LAYOUT_MISMATCH` masuk `isDataNotReadyError` → defer 10x → dead-letter. Label header (presentasi milik admin) dijadikan kontrak keras, padahal kontrak data sebenarnya adalah posisi kolom A-Q.
+- **Perbaikan:** hapus `SHEET_HEADER_LABELS` + `normalizeHeaderLabel` + loop nama header; `assertHeaderLayout` hanya gerbang struktural (17 sel header tak kosong di A-Q). Test regresi tab `Des` ter-rename + variasi rename + edge case.
+- **Batas diterima / sisa risiko:** rename teks apa pun aman; bila admin menyisipkan/menghapus/menukar urutan kolom (bukan rename), penulisan posisional bisa salah kolom dan tidak terdeteksi kode (tanpa mengikat ulang ke teks header). Koordinasikan perubahan struktur kolom; `reconcileRowIndex` tetap cek nama customer kolom C. Sel header tidak boleh dikosongkan (count 17 wajib).
+- **Pemulihan data (menunggu approval):** deploy app+worker → 10 pending auto-retry; 3 failed via `POST /api/admin/integrations/google/sheets/outbox/requeue`; untuk baris yang sudah ada di sheet (2 baris 28/12) set `sheets_row_index/tab/spreadsheet_id` terkontrol sebelum retry agar update (bukan append duplikat); verifikasi 13 reservasi punya row index & tidak duplikat.
+- **Rujukan:** Plan `plans/2026-12-30-sheets-adaptive-header-plan.md`; commit live `7590f4a6` (`b588de9e`); file `src/services/sheets/row-formatter.ts`, `src/services/sheets/sheets-client.ts`, `tests/unit/sheets-column-layout.test.ts`.
+
 ## 417. [Favorites/Pin] Favorit tersimpan di `whatsapp_favorites` tetapi tidak tampil terfavorite + default sinkronisasi Pin & Favorites ON (2026-12-30, FIXED IN SOURCE)
 
 - **Status:** FIXED IN SOURCE (lokal, siap deploy + migrasi). User menyetujui perbaikan ("oke jalakan") dan meminta default sinkronisasi Pin & Favorites ON.

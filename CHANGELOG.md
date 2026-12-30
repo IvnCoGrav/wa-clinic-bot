@@ -6,6 +6,13 @@ dan proyek ini menggunakan [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+#### 2026-12-30 - Google Sheets Sync: Validasi header adaptif — tahan rename label admin (#418, LOKAL — siap deploy)
+
+- **Konteks:** Live `7590f4a6` (commit `b588de9e`) memvalidasi **teks nama header A-Q** (`SHEET_HEADER_LABELS`) di `assertHeaderLayout` (`src/services/sheets/sheets-client.ts`). Admin me-rename header tab `Des` (P="Column 19", Q="Nominal Catatan ") → `SHEET_LAYOUT_MISMATCH:Des:header:P:Column 19` → outbox defer 10x → dead-letter (10 pending, 3 failed; 13 reservasi completed belum masuk sheet). Admin menegaskan spreadsheet agile: header tidak dikembalikan. Plan: `plans/2026-12-30-sheets-adaptive-header-plan.md`. Known Issue: #418.
+- **Perubahan:** `src/services/sheets/row-formatter.ts` hapus `SHEET_HEADER_LABELS`; `src/services/sheets/sheets-client.ts` hapus `normalizeHeaderLabel` + loop perbandingan nama header. `assertHeaderLayout` kini hanya gerbang struktural: 17 kolom pertama (A-Q) wajib punya sel header tak kosong (`SHEET_LAYOUT_MISMATCH:<tab>:<count>`); teks label bebas di-rename admin. Kontrak data tetap posisi 17 kolom A-Q (`SHEET_COLUMN_COUNT=17`, proteksi K/O/P/Q) — tidak ada perubahan format baris/penulisan. `isDataNotReadyError` tetap men-defer mismatch struktural (bounded).
+- **Test:** `tests/unit/sheets-column-layout.test.ts` — regresi tab `Des` ter-rename lolos, 17 header bebas, kolom A rename, variasi kapitalisasi/spasi/slash, whitespace-only ditolak, Q spasi ditolak; test 16 kolom/kosong/hole/kolom ekstra tetap. Gate: `npm run typecheck` + `npm run build` + `npm run check:reuse` + `npm run check:architecture` + `npm run check:silent-catch` + targeted suite + full `npm test` (lihat log `logs/after-sheets-adaptive-20261230.txt`).
+- **Status deploy:** BELUM DEPLOY. Butuh approval eksplisit user + deploy app & worker (`--no-deps`, tanpa menyentuh WAHA) + pemulihan outbox (10 pending auto-retry; 3 failed requeue via endpoint) + verifikasi 13 baris.
+
 #### 2026-12-29 - Live Chat: Hardening Favorites + Paritas Reservasi Aktif + Header Hamburger (#414, LOKAL — belum deploy)
 
 - **Konteks:** Perbaikan 5 poin uji lokal 2026-12-29 (Favorites redundan/race, kartu PENDING/BUKTI TRANSFER reservasi basi, header Live Chat tumpang tindih). Plan: `plans/2026-12-29-fix-livechat-ui-favorites-pending-plan.md` (FASE 1–5). Known Issue: #414.

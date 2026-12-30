@@ -1,6 +1,6 @@
 import { google } from 'googleapis';
 import { googleOAuthClientManager } from '../../integrations/google-contacts/google-oauth.client';
-import { SHEET_COLUMN_COUNT, SHEET_HEADER_LABELS } from './row-formatter';
+import { SHEET_COLUMN_COUNT } from './row-formatter';
 
 /**
  * sheets-client.ts — Adaptor tipis di atas Google Sheets API v4 memakai token
@@ -113,16 +113,6 @@ export function columnLetter(count: number): string {
   return s;
 }
 
-/** Normalisasi label header untuk perbandingan toleran (case/trim/spasi/slash). */
-function normalizeHeaderLabel(value: unknown): string {
-  return String(value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/\//g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export class GoogleSheetsGateway implements SheetsGateway {
   private async getSheets(tenantId: string): Promise<any> {
     const auth = await googleOAuthClientManager.getAuthenticatedClient(tenantId);
@@ -150,23 +140,15 @@ export class GoogleSheetsGateway implements SheetsGateway {
         valueRenderOption: 'FORMATTED_VALUE',
       });
       const header = ((res?.data?.values?.[0] || []) as unknown[]).map((v) => String(v ?? '').trim());
-      // Validasi HANYA 17 kolom pertama (A-Q). Kolom manual admin di kanan Q (R+)
-      // diabaikan agar tidak memicu SHEET_LAYOUT_MISMATCH palsu.
+      // Kontrak data = POSISI kolom A-Q (SHEET_COLUMN_COUNT). Teks label header milik
+      // admin (spreadsheet agile) dan boleh di-rename kapan pun -> teks TIDAK divalidasi.
+      // Gerbang struktural minimal: 17 kolom pertama (A-Q) wajib punya sel header tak kosong
+      // (menolak tab layout lama <17 kolom / baris header kosong). Kolom manual admin di
+      // kanan Q (R+) diabaikan.
       const first17 = header.slice(0, SHEET_COLUMN_COUNT);
       const count = first17.filter((v) => v !== '').length;
       if (count !== SHEET_COLUMN_COUNT) {
         throw new Error(`${SHEET_LAYOUT_MISMATCH}:${resolvedTabName}:${count}`);
-      }
-      // Validasi NAMA header A-Q (case-insensitive, trim, toleran spasi/slash).
-      // Mencegah tab bulan baru hasil duplikasi template lama (M="Bidan") dipakai
-      // sehingga data baru (M=nominal) bergeser ke kolom yang salah.
-      for (let i = 0; i < SHEET_COLUMN_COUNT; i++) {
-        const actual = String(header[i] ?? '').trim();
-        const expected = SHEET_HEADER_LABELS[i];
-        if (normalizeHeaderLabel(actual) !== normalizeHeaderLabel(expected)) {
-          const col = columnLetter(i + 1);
-          throw new Error(`${SHEET_LAYOUT_MISMATCH}:${resolvedTabName}:header:${col}:${actual}`);
-        }
       }
     };
 

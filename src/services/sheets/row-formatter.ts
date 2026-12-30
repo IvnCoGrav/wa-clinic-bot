@@ -29,23 +29,6 @@ const SHEET_COLUMNS: readonly SheetColumnKey[] = [
 ];
 export const SHEET_COLUMN_COUNT = SHEET_COLUMNS.length; // 17
 
-/**
- * Kontrak label header kanonis A–Q (layout sheet). Urutan WAJIB sama dengan
- * SHEET_COLUMNS. Perbandingan di gateway toleran huruf besar/kecil, trim, dan
- * spasi (termasuk spasi sekitar "/") — jadi "bukti bayar"/"Bukti Bayar" dan
- * "Bayi/Layanan"/"Bayi / Layanan" sama-sama lolos.
- * Ini kontrak layout sheet (bukan hardcode data bisnis/runtime).
- */
-export const SHEET_HEADER_LABELS: readonly string[] = [
-  'Tanggal', 'Hari', 'Customer', 'Lokasi', 'Bayi/Layanan', 'Tipe Customer',
-  'Layanan Detail', 'Ongkir', 'Total', 'Diskon', 'Harga akhir', 'Metode Bayar',
-  'bukti bayar', 'Bidan', 'Tip', 'Follow up', 'Catatan',
-] as const;
-
-if (SHEET_HEADER_LABELS.length !== SHEET_COLUMN_COUNT) {
-  throw new Error(`SHEET_HEADER_LABELS length mismatch: ${SHEET_HEADER_LABELS.length} != ${SHEET_COLUMN_COUNT}`);
-}
-
 const PROTECTED_COLUMN_KEYS: readonly SheetColumnKey[] = ['harga_akhir', 'tip', 'follow_up', 'catatan'];
 /** Indeks 0-based: K(10), O(14), P(15), Q(16). */
 export const SHEET_PROTECTED_COLUMN_INDEXES: ReadonlySet<number> = new Set(
