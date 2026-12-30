@@ -12,6 +12,70 @@ import {
   phoneDigitsFromFavoriteJid,
 } from '../domain/favorites-list';
 
+export type FavoritesLabelRow = { id: string; name: string };
+
+async function findFavoritesLabel(tenantId: string): Promise<FavoritesLabelRow | null> {
+  // Jalur cepat: nama kanonis (case-insensitive).
+  const exact = await prisma.label.findFirst({
+    where: {
+      tenant_id: tenantId,
+      name: { equals: FAVORITES_LABEL_NAME, mode: 'insensitive' },
+    },
+    select: { id: true, name: true },
+  });
+  if (exact) return exact;
+
+  // Jalur toleran: kapitalisasi / karakter tak terlihat (UUID mark) yang lolos dari equality.
+  const rows = await prisma.label.findMany({
+    where: { tenant_id: tenantId },
+    select: { id: true, name: true },
+  });
+  const lenient = ((rows || []) as FavoritesLabelRow[]).find((r) => isFavoritesLabelName(r?.name));
+  if (lenient) return lenient;
+
+  return null;
+}
+
+/**
+ * Pastikan label sistem internal `Favorites` untuk tenant ada (auto-provision idempoten).
+ * Mengembalikan null bila gagal (mis. DB error) agar pemanggil tetap bisa menyimpan source
+ * dan melaporkan status `partial` tanpa berpura-pura sukses.
+ */
+export async function ensureFavoritesLabel(tenantId: string): Promise<FavoritesLabelRow | null> {
+  const cleanTenantId = String(tenantId || '').trim();
+  if (!cleanTenantId) return null;
+
+  try {
+    const existing = await findFavoritesLabel(cleanTenantId);
+    if (existing) return existing;
+
+    try {
+      const created = await prisma.label.create({
+        data: { tenant_id: cleanTenantId, name: FAVORITES_LABEL_NAME },
+        select: { id: true, name: true },
+      });
+      console.log(
+        `[FAVORITES SYNC] label sistem Favorites di-provision tenant=${cleanTenantId} id=${created?.id}`
+      );
+      return created;
+    } catch (createErr: any) {
+      // Balapan: proses lain sudah membuat label (unique tenant_id+name) -> ambil yang ada.
+      if (createErr?.code === 'P2002') {
+        const raced = await findFavoritesLabel(cleanTenantId);
+        if (raced) return raced;
+      }
+      throw createErr;
+    }
+  } catch (err) {
+    logBestEffortError('favorites.ensureFavoritesLabel', err, { tenantId: cleanTenantId });
+    console.warn(
+      `[FAVORITES SYNC] gagal memastikan label sistem Favorites tenant=${cleanTenantId}:`,
+      (err as any)?.message || err
+    );
+    return null;
+  }
+}
+
 type FavoritesApplySource = 'webhook' | 'waha_api' | 'boot' | 'admin';
 
 export type ApplyFavoritesListResult = {
@@ -259,18 +323,12 @@ class WhatsappFavoritesService {
           // grup/non-phone lain: tidak diproyeksikan
         });
 
-        // Cari label internal Favorites
-        const favLabel = await prisma.label.findFirst({
-          where: {
-            tenant_id: tenantId,
-            name: { equals: FAVORITES_LABEL_NAME, mode: 'insensitive' },
-          },
-          select: { id: true, name: true },
-        });
+        // Pastikan label internal Favorites tersedia (auto-provision idempoten)
+        const favLabel = await ensureFavoritesLabel(tenantId);
 
         if (!favLabel) {
           console.warn(
-            `[FAVORITES SYNC] label internal Favorites belum ada untuk tenant=${tenantId}; source tetap disimpan tanpa proyeksi`
+            `[FAVORITES SYNC] label internal Favorites tidak tersedia untuk tenant=${tenantId}; source tetap disimpan tanpa proyeksi`
           );
         }
 
@@ -574,6 +632,26 @@ class WhatsappFavoritesService {
     }
   }
 
+  private async healProjectionFromStoredFavorites(tenantId: string): Promise<void> {
+    try {
+      const stored = await this.getStoredFavorites(tenantId);
+      const ids = (stored.items || [])
+        .map((it) => normalizeFavoriteJid(it.jid))
+        .filter((v): v is string => typeof v === 'string' && v.length > 0);
+      if (ids.length === 0) return;
+      await this.applyFavoritesList({
+        tenantId,
+        rawList: ids,
+        source: 'boot',
+        eventTimestamp: null,
+        eventId: null,
+        observedAt: new Date(),
+      });
+    } catch (err) {
+      logBestEffortError('favorites.healProjectionFromStored', err, { tenantId });
+    }
+  }
+
   async reconcileFromWaha(
     tenantId: string,
     origin: 'admin_sync' | 'boot' = 'admin_sync'
@@ -592,6 +670,12 @@ class WhatsappFavoritesService {
 
       if (tenant.whatsapp_provider === 'WABA') {
         return { status: 'disabled', reason: 'provider_waba' };
+      }
+
+      // Self-heal boot: proyeksikan whatsapp_favorites tersimpan ke customer_labels
+      // walau WAHA GET gagal/tidak tersedia (label Favorites juga di-ensure di dalam).
+      if (origin === 'boot') {
+        await this.healProjectionFromStoredFavorites(tenantId);
       }
 
       const client = await getWahaClientForTenant(tenantId);

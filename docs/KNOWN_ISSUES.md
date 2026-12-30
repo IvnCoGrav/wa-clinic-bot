@@ -3,6 +3,18 @@
 Catatan temuan yang sengaja dipisah dari fitur aktif, supaya tidak hilang dan
 tidak disalahartikan sebagai bug dari perubahan terbaru.
 
+## 417. [Favorites/Pin] Favorit tersimpan di `whatsapp_favorites` tetapi tidak tampil terfavorite + default sinkronisasi Pin & Favorites ON (2026-12-30, FIXED IN SOURCE)
+
+- **Status:** FIXED IN SOURCE (lokal, siap deploy + migrasi). User menyetujui perbaikan ("oke jalakan") dan meminta default sinkronisasi Pin & Favorites ON.
+- **Gejala:** Favorit (Meria, jid `45260499644533@lid`) tersimpan di `whatsapp_favorites`, audit `FAVORITES_TOGGLE` ok, WAHA PUT 200, event `favorites.update` masuk, tetapi UI Live Chat selalu menampilkan "tidak favorit".
+- **Akar masalah (terbukti kode):** `labels` tenant `default-tenant` tidak punya label internal `Favorites`; `applyFavoritesList` (`src/services/whatsapp-favorites.service.ts`) mengembalikan `partial` + `reason=label_not_found` tanpa proyeksi ke `customer_labels`. Serializer (`src/services/live-chat.serializer.ts:250`) menentukan `isFavorite` hanya dari `customer_labels`. Label `Favorites` tidak ada di seed/DEFAULT dan service tidak pernah auto-create.
+- **Perbaikan (fondasional, TDD):**
+  - `ensureFavoritesLabel(tenantId)` idempoten di `src/services/whatsapp-favorites.service.ts`: cari label kanonis case-insensitive, fallback `label.findMany` + `isFavoritesLabelName` (toleran kapitalisasi/karakter tak terlihat), create bila belum ada, tangani balapan unique constraint `P2002` dengan re-query. Dipanggil sebelum proyeksi di `applyFavoritesListLocked` (semua sumber: webhook/admin/boot/waha_api). Bila gagal provision (DB error) tetap `partial` + `label_not_found` + warning jujur (tidak pura-pura sukses).
+  - Self-heal boot: `reconcileFromWaha(tenant, 'boot')` memanggil `healProjectionFromStoredFavorites` sebelum GET WAHA, sehingga `whatsapp_favorites` yang sudah tersimpan tetap di-ensure+proyeksikan walau WAHA GET gagal. `whatsapp_favorites` tidak dihapus.
+  - **Default ON (permintaan user):** `prisma/schema.prisma` Tenant `sync_pin_to_whatsapp`/`sync_favorites_to_whatsapp` `@default(true)`; migrasi aditif idempoten `prisma/migrations/20261230120000_default_sync_pin_favorites_on/migration.sql` (SET DEFAULT true + backfill `false` → `true`). `sync_labels_to_whatsapp` tetap default OFF. Pin bukan label (berbasis `conversations.is_pinned` + WAHA `pinChat`) — tidak ada label `Pin` di sistem.
+  - Test: `tests/unit/whatsapp-favorites-service.test.ts` (auto-provision, idempoten, varian kapitalisasi/karakter tak terlihat, P2002, tenant-scoped, gagal DB → partial, boot heal via WAHA & via stored), `tests/unit/conversation-pin-migration.test.ts` (tripwire migrasi terbaru + default schema + backfill).
+- **Sisa risiko / catatan:** deploy live butuh `prisma migrate deploy` dengan image baru SEBELUM recreate app/worker; tidak ada perubahan tabel destruktif.
+
 ## 416. [Alamat/Live Chat/Dispatch] "Jadikan Alamat Utama" tidak mengubah Detail Customer; widget perjalanan hanya area bidan (2026-12-29, FIXED IN SOURCE - lokal, belum deploy)
 
 - **Status:** FIXED IN SOURCE (lokal, belum deploy). Verifikasi data produksi kasus 6285168615559 **BLOCKED** (DB lokal tidak memuat data produksi; tidak ada klaim fix pada data live).
